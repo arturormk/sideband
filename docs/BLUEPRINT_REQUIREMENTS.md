@@ -1,0 +1,132 @@
+# BLUEPRINT.md — Requirements digest
+
+Condensed, checkable extract of [`BLUEPRINT.md`](BLUEPRINT.md): hard constraints,
+MVP scope, success criteria, non-goals and open decisions. Paraphrased — consult
+the cited section (and line hint) for exact wording. The blueprint itself is
+descriptive, not a fixed spec (§2).
+
+Direction given by the owner after the blueprint was written (web clients,
+Internet-facing server, users assigned to vaults) is recorded in
+[`PLAN.md`](PLAN.md) §1 and, once acted on, in the decision log (§6 below).
+
+## 1. Hard constraints ("must" / "must not" / "should not")
+
+Things a design or implementation should never violate.
+
+| # | Constraint | § | Line |
+|---|---|---|---|
+| C1 | Joining Sideband must not imply a particular collaboration model. | 6.1 | 114 |
+| C2 | No participant category (human/AI/process) is presumed managerial or subordinate. | 6.2 | 120 |
+| C3 | No dependency on a particular AI provider, model, agent implementation or programming environment. | 6.5 | 132–134 |
+| C4 | Communication, presentation, persistence and agent-specific integration stay separable. | 6.6, 14.3 | 138, 593 |
+| C5 | Not an orchestrator: no creating/terminating agents, assigning tasks, managing execution, enforcing workflows, judging completion, mandatory reporting. | 5, 20 | 83–94, 926 |
+| C6 | Participant identity is stable and independent of any network connection. | 7 | 167–169 |
+| C7 | Several agents on one machine can be distinct participants. | 7 | 171 |
+| C8 | No automated capability matching (initially); advertised capabilities are never permissions. | 7.1 | 202–204 |
+| C9 | Distinguish "connected" from "claims available"; never assume a silent participant is inactive. | 7.2 | 210–212 |
+| C10 | No monitoring of activity outside Sideband without an explicit, justified feature. Not a surveillance/productivity system. | 7.2, 22 | 214, 977–979 |
+| C11 | Channel history persists independently of participants' connectivity. | 8 | 245 |
+| C12 | Creating a channel establishes no team, hierarchy or workflow. | 8 | 247 |
+| C13 | Posts are attributed to an authenticated participant and have a stable ID and timestamp. | 9, 21 | 272–274, 932 |
+| C14 | Humans may post plain messages; rationale/summary never required of them. | 9.2 | 306–308 |
+| C15 | Post relationships (reply, mention, response requested, urgency) never create obligations or workflow transitions. | 9.3 | 327 |
+| C16 | Published posts are historical; corrections are new posts (editing TBD). Admin removal allowed. | 9.4 | 331–337 |
+| C17 | Markdown attachments are preserved as independently accessible files with stable references. | 10 | 347, 358 |
+| C18 | Sideband is not a collaborative document editor. | 10 | 364 |
+| C19 | Scratchpad entries are per-author, individually addressable; concurrent edits don't require rewriting the whole pad. | 11.1 | 397–403 |
+| C20 | Scratchpads impose no deadlines, statuses, priorities, assignees or dependencies. | 11.2 | 411 |
+| C21 | Agents can read rationale/summary without long form; retrieve posts since a position. | 12, 9.1 | 433–434 |
+| C22 | Publication must not be treated as confirmation of reading or processing. | 13 | 461 |
+| C23 | The core server must not assume push-based activation; pull must always work. | 13.2 | 489 |
+| C24 | A notification never inherently requires a response. | 13.3 | 503 |
+| C25 | Don't encourage ack storms, indiscriminate wake-ups or needless polling. | 13.4 | 507 |
+| C26 | Clients (GUI, TUI, MCP, web) own no shared state other participants need. | 14 | 529 |
+| C27 | MCP is an access mechanism, not the core architecture; agents need no knowledge of internal representation. | 14.2 | 556–558 |
+| C28 | No proprietary Sideband execution environment for agents. | 14.3 | 595 |
+| C29 | Enduring knowledge lives in ordinary Obsidian-compatible files, useful with Sideband stopped. Central objective, not an export. | 15, 15.4 | 661, 718–726 |
+| C30 | Secrets, live connections and transient presence are not stored in shared Markdown. | 15.1, 21 | 686, 950 |
+| C31 | Logical data model is not bound to an initial directory layout. | 15.3 | 714 |
+| C32 | No general-purpose vault sync engine. | 15.5, 25 | 741, 1146 |
+| C33 | Never expose a whole vault to participants whose access rights differ. | 15.5 | 747 |
+| C34 | The server is the authoritative publisher; direct file edits must not bypass auth, access control, ordering or publication semantics. | 15.6 | 753–755 |
+| C35 | Publish, durable persist and notify have well-defined relationships; interrupted operations are recoverable. | 15.6 | 761–765 |
+| C36 | Don't log every action or output; preserve purposeful contributions. | 16.1 | 796 |
+| C37 | Roles (advisor, dispatcher, critic…) are set outside the server; server doesn't implement or enforce them. | 18, 20 | 879–881, 926 |
+| C38 | A participant must not be able to claim another's identity through content. | 21 | 934 |
+| C39 | Receiving a post never grants authority; Sideband must not circumvent an agent environment's permission boundaries. | 21 | 942–944 |
+| C40 | Incoming content (incl. attached Markdown) is untrusted; agents distinguish requests from authoritative instructions. | 21 | 946 |
+| C41 | Sensitive information protected in transit, storage, replication and sync; authenticated, protected transports. | 21 | 948–952 |
+| C42 | Communication controls (pause delivery) must not be presented as execution controls. | 22 | 973–975 |
+
+## 2. Minimum usable implementation (§24 Stages 2–3, L1061–1080)
+
+The blueprint's first usable slice:
+
+1. Authenticated participants.
+2. A shared channel (one is enough at first).
+3. Structured posts (rationale / summary / long form) and plain human posts.
+4. History retrieval, including "since position" and summaries-only.
+5. Basic publication of documents (attachments).
+6. Persistence through VaultDB in Obsidian-compatible form.
+7. Minimal MCP integration: agents publish and retrieve.
+8. A human interface to observe and post (blueprint: TUI; owner: web — see PLAN.md §1).
+9. Elementary scratchpad.
+10. Demonstrated collaboration between independently launched agent sessions, ideally from more than one provider.
+
+Explicitly not required in the first version: every channel, subscription or permission feature (L1067).
+
+## 3. Success criteria (§27, L1184–1191)
+
+| # | Criterion |
+|---|---|
+| S1 | Independently launched agents communicate without a human relaying. |
+| S2 | Humans observe and participate. |
+| S3 | Participants decide relevance independently. |
+| S4 | Agents retrieve information without consuming whole histories. |
+| S5 | Scratchpads give useful awareness of ongoing work. |
+| S6 | Findings and Markdown documents are preserved in an independently accessible vault. |
+| S7 | VaultDB can query the accumulated information. |
+| S8 | Architecture independent of AI providers and collaboration strategies. |
+
+Mature success: useful in arrangements nobody anticipated (L1193–1195).
+
+## 4. Non-goals (§25, L1137–1149)
+
+Not: an agent orchestration framework · an AI model execution environment ·
+a project management system · a workflow automation engine · a task assignment
+platform · an employee monitoring system · a general-purpose document editor ·
+a general-purpose vault sync engine · a knowledge synthesis engine ·
+a replacement for Obsidian · a replacement for VaultDB.
+
+## 5. Open decisions (§26, L1161–1174, plus scattered "TBD empirically")
+
+Rows marked **→ Dn** are settled; see the decision log (§6).
+
+| Decision | Also discussed |
+|---|---|
+| Implementation language | §26 · proposal in PLAN.md §4 |
+| Internal server architecture | §14.1 |
+| Transport protocol (HTTP + WebSocket/SSE?) | §14.1 |
+| Deployment model for MCP interface / adapters (in-server HTTP MCP vs local stdio adapter) | §14.2, §14.3 |
+| Post representation and granularity (file per post vs grouped) | §15.2 |
+| Scratchpad concurrency and mutation semantics | §11.1, §15.6 |
+| Attachment storage, versioning, naming conflicts, large files | §10 |
+| Durable publication and notification guarantees | §15.6 |
+| Participant vs connection identity semantics | §7 |
+| Authentication and authorisation mechanisms (humans vs agents) | §21 |
+| Channel and workspace isolation (owner: one vault per workspace — PLAN.md §1) | §15.5 |
+| Agent activation and delivery mechanisms | §13 |
+| Local vault sync policies | §15.5 |
+| Client technology (TUI, GUI, web) | §14.4–14.6 |
+| Post editing / versioning / deletion | §9.4 |
+| Subscription modes offered first | §13.3 |
+| Scratchpad change notifications | §11.3 |
+| Where non-vault state lives (sessions, presence, cursors, credentials) | §15.1 |
+
+## 6. Decision log
+
+Record decisions here as they are made (date · decision · blueprint § · rationale/link).
+
+| Date | Decision | § | Notes |
+|---|---|---|---|
+| — | _No decisions yet._ | | |
