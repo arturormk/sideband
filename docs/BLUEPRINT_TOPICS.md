@@ -87,14 +87,14 @@ See [`BLUEPRINT_INDEX.md`](BLUEPRINT_INDEX.md) for line ranges of each section.
 
 | Topic | Sections |
 |---|---|
-| VaultDB as storage infrastructure | **§15**, §16, §24 S1, §24 S2, §24 S4 |
+| VaultDB as storage infrastructure | **§15**, §16, §24 S1, §24 S2, §24 S4 · used through its JSON API ([`VaultDB-API.md`](VaultDB-API.md)), decision D1 |
 | What goes in the vault vs runtime store | **§15.1** |
 | Markdown + YAML frontmatter representation | **§15.2** |
 | One file per post vs grouped | **§15.2**, §26 |
 | Vault directory layout | **§15.3** |
 | Independent accessibility (Obsidian, editors, VaultDB) | **§15.4**, §6.7, §23.8 |
 | Local sync / copies / backup | **§15.5**, §19, §24 S5 |
-| Server authority vs external file edits | **§15.6** |
+| Server authority vs external file edits | **§15.6** · followed with VaultDB's `changes` (PLAN.md §2) |
 | Index freshness vs reliable new-post retrieval | **§15.6** |
 | Durable publish → persist → notify; crash recovery | **§15.6**, §26 |
 | Knowledge preservation | **§16**, §1, §28 |

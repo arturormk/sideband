@@ -104,13 +104,14 @@ Rows marked **→ Dn** are settled; see the decision log (§6).
 
 | Decision | Also discussed |
 |---|---|
-| Implementation language | §26 · proposal in PLAN.md §4 |
+| Implementation language | §26 · reopened by D1; finalists in PLAN.md §4 |
+| How Sideband uses VaultDB (library, crate, server) | §15 · **→ D1: `vaultdb serve` JSON API** |
 | Internal server architecture | §14.1 |
 | Transport protocol (HTTP + WebSocket/SSE?) | §14.1 |
 | Deployment model for MCP interface / adapters (in-server HTTP MCP vs local stdio adapter) | §14.2, §14.3 |
 | Post representation and granularity (file per post vs grouped) | §15.2 |
 | Scratchpad concurrency and mutation semantics | §11.1, §15.6 |
-| Attachment storage, versioning, naming conflicts, large files | §10 |
+| Attachment storage, versioning, naming conflicts, large files | §10 · partly D1 (VaultDB uploads up to 4 GB with `PUT /files`/tus, downloads with ranges and thumbnails via `GET /files`; attachments under `Documents/<post id>/`, PLAN.md §2–2.1) |
 | Durable publication and notification guarantees | §15.6 |
 | Participant vs connection identity semantics | §7 |
 | Authentication and authorisation mechanisms (humans vs agents) | §21 |
@@ -129,4 +130,4 @@ Record decisions here as they are made (date · decision · blueprint § · rati
 
 | Date | Decision | § | Notes |
 |---|---|---|---|
-| — | _No decisions yet._ | | |
+| 2026-12-14 | **D1.** Sideband uses VaultDB only through its server: one `vaultdb serve` per vault, called over the JSON API ([`VaultDB-API.md`](VaultDB-API.md)) on loopback with the vault's token, on the same Linux host. No library or crate dependency. Only Sideband holds VaultDB tokens; browsers and agents reach vault content through Sideband's own API and MCP, and attachment bytes through Sideband proxying VaultDB's `GET /files`, `PUT /files` and tus `/uploads`, with Sideband choosing every path. VaultDB signed links are not given to browsers. Values in Sideband's queries go only through VaultDB's `params` placeholders (its D26), never into SQL text. External vault edits are followed with VaultDB's `changes` (its D31); Sideband recognises its own writes by the revisions they returned, not by `origin`. Publishing follows PLAN.md §2.1: attachments first, into the draft's `Documents/<id>/`; the post and its Markdown attachments are written in one VaultDB `batch`, the commit point, and Sideband's own sequence log orders posts. | §15, §15.6; C33, C34, C35 | Owner decision. Keeps one engine, index and write path per vault, as VaultDB requires, and decouples Sideband's language and release cycle from VaultDB's. Costs: a process per vault, an HTTP hop per write, and the gaps in PLAN.md §2.3 (changes are followed by polling `changes` with `wait`, not pushed; VaultDB 1.x changes only by additions, its D30). |

@@ -14,6 +14,7 @@ Companion indexes:
 - [`BLUEPRINT_TOPICS.md`](BLUEPRINT_TOPICS.md) — concept / keyword → section lookup.
 - [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) — hard constraints, MVP scope, success criteria, non-goals, open decisions, decision log.
 - [`PLAN.md`](PLAN.md) — development plan, including the owner's direction that post-dates the blueprint.
+- [`VaultDB-API.md`](VaultDB-API.md) — the VaultDB server's JSON API, Sideband's only way into a vault (D1).
 
 _Indexed against BLUEPRINT.md as of 2026-12-14 (1,213 lines, 51,538 bytes)._
 
