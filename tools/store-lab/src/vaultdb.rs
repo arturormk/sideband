@@ -20,7 +20,7 @@ pub enum TokenSource {
 }
 
 impl TokenSource {
-    async fn read(&self) -> Result<String, Error> {
+    pub async fn read(&self) -> Result<String, Error> {
         let raw = match self {
             TokenSource::File(p) => tokio::fs::read_to_string(p)
                 .await
@@ -129,6 +129,26 @@ impl VaultDb {
         Ok(db)
     }
 
+    /// A URL under VaultDB's base, such as `uploads/<id>`.
+    pub fn url(&self, rel: &str) -> Url {
+        self.base.join(rel).unwrap()
+    }
+
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    /// The current token, for a request whose streamed body can't be rebuilt.
+    /// After a 401 on such a request, call `refresh_token` and let the client retry.
+    pub async fn token(&self) -> String {
+        self.token.read().await.clone()
+    }
+
+    pub async fn refresh_token(&self) -> Result<(), Error> {
+        *self.token.write().await = self.source.read().await?;
+        Ok(())
+    }
+
     async fn get_api(&self) -> Result<Value, Error> {
         let url = self.base.join("api").unwrap();
         let resp = self
@@ -139,7 +159,7 @@ impl VaultDb {
 
     /// Send with the current token; on 401 re-read the token once and retry
     /// (`--rotate-token` replaces it). Only for requests whose body can be rebuilt.
-    async fn send_authed(
+    pub async fn send_authed(
         &self,
         build: impl Fn(&str) -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, Error> {
@@ -195,7 +215,8 @@ impl VaultDb {
         self.call("changes", args).await
     }
 
-    fn file_url(&self, path: &str) -> Url {
+    /// `/files/<path>`, each segment percent-encoded.
+    pub fn file_url(&self, path: &str) -> Url {
         let mut u = self.base.join("files/").unwrap();
         u.path_segments_mut()
             .unwrap()

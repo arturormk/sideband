@@ -1,0 +1,88 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>file-lab</title>
+<!-- Spike 1 part 2 test page. Driven by browser-test.mjs; usable by hand too. -->
+<script src="/vendor/tus.min.js"></script>
+<p><input type="file" id="f"> <button id="go">Upload</button> <span id="status"></span></p>
+<video id="v" controls muted width="640"></video>
+<p><img id="i"></p>
+<script>
+const lab = (window.lab = { state: "idle", sent: 0, total: 0, events: [] });
+const $ = (id) => document.getElementById(id);
+const once = (el, ev) => new Promise((ok, no) => {
+  el.addEventListener(ev, ok, { once: true });
+  el.addEventListener("error", () => no(new Error(`media error ${el.error && el.error.code}`)), { once: true });
+});
+
+// Upload the chosen file into a draft's folder through Sideband's /uploads (tus).
+lab.upload = async ({ channel, draft, chunkSize, resume }) => {
+  const file = $("f").files[0];
+  const up = new tus.Upload(file, {
+    endpoint: "/uploads",
+    chunkSize,
+    retryDelays: [0, 500, 1000, 2000, 4000, 8000, 8000, 8000],
+    metadata: { channel, draft, filename: file.name },
+    removeFingerprintOnSuccess: true,
+    onUploadUrlAvailable: () => { lab.url = up.url; },
+    onProgress: (sent, total) => {
+      lab.sent = sent; lab.total = total;
+      $("status").textContent = `${(100 * sent / total).toFixed(1)} %`;
+    },
+    onShouldRetry: (err, attempt) => {
+      const s = err.originalResponse ? err.originalResponse.getStatus() : 0;
+      lab.events.push({ t: Math.round(performance.now()), retry: attempt, status: s,
+                        msg: String(err.message || err).slice(0, 160) });
+      return !(s >= 400 && s < 500 && s !== 409 && s !== 423);
+    },
+    onSuccess: () => { lab.state = "done"; lab.t1 = performance.now(); },
+    onError: (e) => { lab.state = "error"; lab.error = String(e).slice(0, 400); },
+  });
+  if (resume) {
+    const prev = await up.findPreviousUploads();
+    lab.events.push({ resumable: prev.length });
+    if (prev.length) up.resumeFromPreviousUpload(prev[0]);
+  }
+  lab.state = "running";
+  lab.t0 = performance.now();
+  up.start();
+};
+$("go").onclick = () => lab.upload({ channel: "lab", draft: lab.newDraft(), chunkSize: 32 << 20 });
+
+// Play a vault video through Sideband and seek in it.
+lab.seek = async (src, fractions) => {
+  const v = $("v");
+  const t0 = performance.now();
+  v.src = src;
+  await once(v, "loadedmetadata");
+  const out = { metadata_ms: Math.round(performance.now() - t0), duration: v.duration, seeks: [] };
+  await v.play();
+  for (const f of fractions) {
+    const t = performance.now();
+    v.currentTime = v.duration * f;
+    await once(v, "seeked");
+    const seeked = performance.now() - t;
+    await new Promise((ok) => setTimeout(ok, 1000));
+    out.seeks.push({ to: +(v.duration * f).toFixed(1), seeked_ms: Math.round(seeked),
+                     after_1s: +v.currentTime.toFixed(2), playing: !v.paused });
+  }
+  v.pause();
+  return out;
+};
+
+lab.image = (src) => new Promise((ok, no) => {
+  const i = $("i");
+  i.onload = () => ok({ w: i.naturalWidth, h: i.naturalHeight });
+  i.onerror = () => no(new Error("image failed"));
+  i.src = src;
+});
+
+// A ULID for a new draft (48-bit time, 80 random bits, Crockford base32).
+lab.newDraft = () => {
+  const A = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+  let t = Date.now(), s = "";
+  for (let k = 0; k < 10; k++) { s = A[t % 32] + s; t = Math.floor(t / 32); }
+  const r = crypto.getRandomValues(new Uint8Array(16));
+  for (let k = 0; k < 16; k++) s += A[r[k] % 32];
+  return s;
+};
+</script>

@@ -1,0 +1,22 @@
+[package]
+name = "file-lab"
+version = "0.1.0"
+description = "Spike 1 part 2: Sideband's file routes (download proxy, tus relay) in front of VaultDB, and a delay forwarder."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+store-lab = { path = "../store-lab" }
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["stream", "rustls"] }
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time", "sync", "signal"] }
+tower-http = { version = "0.6", features = ["fs"] }
+ulid = "1"

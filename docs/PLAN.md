@@ -99,9 +99,11 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     then returns them `immutable`, and browsers cache them for good. Sideband passes `ETag` /
     `If-None-Match` through for files that can change (scratchpads, profiles).
   - Timelines and previews use `?size=256` or `?size=1024` thumbnails, generated and cached
-    by VaultDB.
-  - Sideband keeps VaultDB's `nosniff`, sandboxing CSP, `Referrer-Policy` and
-    `Content-Disposition` headers, and serves attachments from a separate origin if Spike 4
+    by VaultDB, **only for PNG, JPEG, GIF and WebP**: for anything else VaultDB returns the
+    original, so a video's "thumbnail" would be the whole video (spike 1). Other files get an
+    icon.
+  - Sideband returns only a listed set of VaultDB's headers, VaultDB's `nosniff`,
+    sandboxing CSP, `Referrer-Policy` and `Content-Disposition` among them, and serves attachments from a separate origin if Spike 4
     finds that safer.
   - VaultDB's **signed links** are not handed to browsers. They point at 127.0.0.1, which
     Internet browsers can't reach, and a link is a bearer credential that would bypass the auth
@@ -113,8 +115,13 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
   `PUT /files` (all or nothing) or `/uploads` (tus, resumable), never as base64 in JSON.
   - **Sideband chooses every path.** A client names only the file; Sideband decides where it
     goes (§2.2), so a client can't write elsewhere in the vault.
-  - For tus, the web client uses `tus-js-client` against Sideband's own `/uploads`. Sideband
-    sets `Upload-Metadata: path` itself and relays the pieces to VaultDB.
+  - For tus, the web client uses `tus-js-client` against Sideband's own `/uploads`, naming
+    the channel, draft and file. Sideband sets `Upload-Metadata: path` itself and relays the
+    pieces to VaultDB. It keeps VaultDB's upload id as its own, with the owner in its state,
+    so only the owner can continue, query or cancel the upload, also after Sideband restarts.
+    The last piece of a large upload is answered only after VaultDB has made the file durable
+    (4.2 s for 4 GiB), so relayed `PATCH`es get no short timeout. Spike 1 uploaded 4 GiB from
+    Chrome in 32 MB pieces through a Sideband restart and a closed tab.
   - Sideband enforces one limit: **4 GiB per file** (D7), VaultDB's hard limit. Normal
     attachments are below 100 MB, but large files (raw video) are allowed rather than pushed
     elsewhere. There are no per-participant or per-vault quotas. Sideband refuses a larger
@@ -260,6 +267,10 @@ What Sideband expects of that configuration:
 
 The VaultDB host must be Linux; the Sideband host need not be.
 
+Cost (spike 1, with an added delay): one round trip per publish and per file request, and
+file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publish takes
+~160 ms and a video seek ~200 ms.
+
 ### 2.5 VaultDB gaps to raise (VaultDB feedback)
 
 | Gap | Effect on Sideband | Interim workaround |
@@ -268,8 +279,9 @@ The VaultDB host must be Linux; the Sideband host need not be.
 | ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes`; keep the cursor; reconcile on `reset`. |
 | ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1. |
 | ~~Raise the 4 GiB upload limit (V2).~~ Declined: a hard limit (`MAX_UPLOAD`), not configurable. | D7 is 4 GiB. | Not a gap any more: Sideband's limit matches; a 413 is final. |
-| An upload's commit holds the vault write lock about 1.5 s per GB (spike 1). | At 4 GiB other posts wait ~6 s. | **Coming in VaultDB (V1):** hashing and fsync before the lock, so new attachments no longer stall the vault. Replacing a large file will still hold the lock for a while; Sideband never replaces attachments (they are immutable), so this matters only for other VaultDB clients. |
-| `create_note` sorts properties alphabetically (spike 1). | Post files read worse (`type` last). | **Coming in VaultDB (V3):** the given order kept in `create_note` and `batch`. Sideband already sends a deliberate order. |
+| ~~An upload's commit holds the vault write lock about 1.5 s per GB (spike 1).~~ Done: VaultDB D32 (V1). | — | Measured: posts during a 4 GiB commit wait at most 0.38 s (was 6.0 s). Replacing a large file still holds the lock for a while; Sideband never replaces attachments. |
+| ~~`create_note` sorts properties alphabetically (spike 1).~~ Done: VaultDB D33 (V3). | — | Posts now start with `type`, `id`, `channel`, `seq`. |
+| `size=` on a file that isn't a scalable image returns the whole file (spike 1). | A careless client downloads a video as its "thumbnail". | Sideband asks for `size` only for PNG, JPEG, GIF and WebP. Optional for VaultDB (V5): a way to ask for a thumbnail only. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
 
 ## 3. Milestones
@@ -283,9 +295,9 @@ Blueprint indexes, requirements digest, this plan, `CLAUDE.md`, git repository. 
 Short experiments in Rust, each with a report in `docs/spikes/NN-*.md` and a decision-log entry,
 as VaultDB did.
 
-1. **VaultDB server as Sideband's store.** _Part 1 (storage core) done: see
-   [`spikes/01-vaultdb-server-store.md`](spikes/01-vaultdb-server-store.md) and D8. Part 2
-   (files to a browser, VaultDB on another computer) open._ Implement the publish sequence of §2.1 against the
+1. **VaultDB server as Sideband's store.** _Done: see
+   [`spikes/01-vaultdb-server-store.md`](spikes/01-vaultdb-server-store.md), D8 and D9.
+   Left for the server: rebuilding Sideband's view after a `reset`, expired drafts._ Implement the publish sequence of §2.1 against the
    JSON API, attachments included, with VaultDB on the same computer and on another one
    (§2.4). Measure publish latency, behaviour under concurrent posters (serialized writes,
    `503 busy`), and recovery after killing Sideband between steps 3 and 5 and with expired
@@ -360,7 +372,7 @@ experiments: local models, dispatchers, human-only teams.
 | No auth layer suits MCP clients (agents can't log in interactively) when it comes to deploying (M4) | List the agent requirements now (§2.3) so the separate auth-layer project covers them. |
 | Posts appear late, out of order or twice | Sideband's own sequence log is the source for "since N"; the batch that writes the post is the commit point (§2.1). |
 | VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
-| Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. The ~6 s stall at 4 GiB measured in spike 1 goes away with VaultDB's V1. |
+| Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. VaultDB's V1 removed the stall: posts wait at most 0.38 s during a 4 GiB commit. |
 | Agents can't be woken once their turn ends (§13.1) | Accept for MVP; bounded wait; investigate push in Spike 3. |
 | Untrusted Markdown/attachments become an XSS or prompt-injection channel | Spike 4; sanitise and isolate in the browser; agent-facing tool descriptions state that content is untrusted (C40). |
 | Ack storms / wasted tokens between agents (§13.4) | Rate limits per participant; summaries-first tools; guidance in tool descriptions that silence is fine. |

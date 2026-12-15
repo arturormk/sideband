@@ -1,9 +1,6 @@
 //! store-lab: spike 1, the VaultDB server as Sideband's store (docs/spikes/01-vaultdb-server-store.md).
 
-mod follow;
-mod publish;
-mod state;
-mod vaultdb;
+use store_lab::{follow, publish, state, vaultdb};
 
 use std::path::PathBuf;
 use std::sync::Arc;

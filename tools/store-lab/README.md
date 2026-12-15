@@ -14,6 +14,9 @@ The modules are meant to be lifted into the Sideband server:
 | `publish.rs` | Drafts, attachments, publishing, settling pending seqs, startup reconcile. |
 | `follow.rs` | The `changes` follower: own vs external by revision, held while in flight, suggested policy per path. |
 
+The modules are also a library (`src/lib.rs`), which `tools/file-lab` uses for its VaultDB
+client.
+
 ## Running
 
 ```sh

@@ -7,8 +7,8 @@ Obsidian-compatible vault through VaultDB.
 Core principle: **Sideband distributes information. Participants determine its relevance.**
 It is **not** an agent orchestrator (§5).
 
-Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 part 1 (storage core) done,
-D8; part 2 (files to a browser) open. Decisions D1–D8.
+Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
+done: D8 (publishing), D9 (file routes). Next: spike 2. Decisions D1–D9.
 
 ## Design documents
 
@@ -71,7 +71,11 @@ Cargo workspace (Rust 2024 edition, MSRV 1.89); members are `tools/*` for now.
 - `tools/store-lab/`: spike 1, the VaultDB server as Sideband's store: VaultDB client
   (`vaultdb.rs`), Sideband's SQLite state (`state.rs`), publishing and recovery
   (`publish.rs`, D8), the `changes` follower (`follow.rs`). Its modules are meant to move
-  into the server. See its README for running it against a scratch `vaultdb serve`.
+  into the server. Also a library, used by file-lab. See its README for running it against a
+  scratch `vaultdb serve`.
+- `tools/file-lab/`: spike 1 part 2, Sideband's file routes (download proxy, tus relay, D9),
+  a browser test page driven by `browser-test.mjs` (Playwright, headless Chrome), and a
+  delay forwarder for VaultDB on another computer. Node packages go under `target/`.
 - Scratch vaults and large test files go under `target/` (git-ignored), e.g. `target/spike1/`.
 
 Commands: `cargo build --release`, `cargo clippy --all-targets`, `cargo fmt`.
