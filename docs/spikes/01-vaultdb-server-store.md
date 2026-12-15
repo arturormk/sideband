@@ -47,7 +47,7 @@ order of seqs the order of commits.
 |---|---|
 | Sideband exits after allocating, before writing | `reconcile`: no post on disk → seq released; the next post reuses it. **No gap.** |
 | Sideband exits after the batch, before marking | `reconcile`: post on disk, id matches → published. |
-| VaultDB killed (SIGKILL) during 8 concurrent posters | VaultDB rolled back the interrupted batch on restart (journal gone, no partial post). After the fixes below: exactly one seq pending (the batch in flight); `reconcile` released it; log == vault. |
+| VaultDB killed (SIGKILL) during 8 concurrent posters | VaultDB rolled back the interrupted batch on restart (no partial post) and said so on stderr: `vaultdb: finished 0 and undid 1 interrupted change(s)`. After the fixes below: exactly one seq pending (the batch in flight); `reconcile` released it; log == vault. |
 
 ### Following `changes`
 
@@ -94,8 +94,9 @@ The commit blocks every other write to the vault for **about 1.5 s per GB**.
    other's in-flight posts and hit SQLite lock errors (fixed with `BEGIN IMMEDIATE`).
    The server must take an exclusive lock on its state at startup.
 7. **Large commits stall the vault.** ~1.5 s per GB with the write lock held. At
-   4 GB (VaultDB's limit) a post waits ~6 s: acceptable. At D7's 16 GB it would be
-   ~24 s, past VaultDB's 10 s lock wait: concurrent posts would fail with `busy`.
+   4 GiB (VaultDB's limit) a post waits ~6 s. Larger uploads would have passed
+   VaultDB's 10 s lock wait and made concurrent posts fail with `busy`, but 4 GiB is
+   now a hard limit (D7, revised).
 8. **Markdown attachments keep their own frontmatter.** A body passed to
    `create_note` without `properties` is written byte for byte, frontmatter
    included, and VaultDB indexes it (`status`, `kind` were queryable). Links in the
@@ -107,12 +108,12 @@ The commit blocks every other write to the vault for **about 1.5 s per GB**.
 
 ## Feedback for VaultDB
 
-| # | Request | Why |
-|---|---|---|
-| V1 | **Hash and fsync an upload before taking the vault write lock**; hold the lock only to verify and rename. | Finding 7. Needed before uploads can grow past 4 GB (D7: 16 GB). |
-| V2 | Raise or make configurable the 4 GB upload limit (16 GB for Sideband). | D7; depends on V1. |
-| V3 | `create_note` (and `batch`): **keep properties in the order given**. | Finding 9; notes are human-read artefacts (VaultDB C9). |
-| V4 | Log the recovery of an interrupted transaction at startup (rolled back or completed). | It happened silently: the journal just disappeared. |
+| # | Request | Why | VaultDB's answer (2026-12-15) |
+|---|---|---|---|
+| V1 | **Hash and fsync an upload before taking the vault write lock**; hold the lock only to verify and rename. | Finding 7. | **Will be done.** The ~6 s stall at 4 GiB goes away for new attachments; replacing a large file still holds the lock for a while. |
+| V2 | Raise or make configurable the 4 GB upload limit (16 GB for Sideband). | D7 as first decided. | **Declined:** 4 GiB (`MAX_UPLOAD`) is a hard limit. D7 is now 4 GiB, and a 413 is final. |
+| V3 | `create_note` (and `batch`): **keep properties in the order given**. | Finding 9; notes are human-read artefacts (VaultDB C9). | **Will be done.** |
+| V4 | Log the recovery of an interrupted transaction at startup. | I reported it as silent. | **Already exists:** `vaultdb: finished N and undid M interrupted change(s)` on `vaultdb serve`'s stderr. My mistake: I searched only the `--log` file; the captured stderr had the line after both restarts. Capture stderr in deployment. |
 
 ## Decision
 

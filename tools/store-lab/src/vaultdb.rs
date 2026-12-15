@@ -86,6 +86,10 @@ impl Error {
     }
 }
 
+/// VaultDB's hard upload limit (`MAX_UPLOAD`, 4 GiB), which is also Sideband's (D7).
+/// Checked before sending; a 413 from VaultDB is final and never retried.
+pub const MAX_UPLOAD: u64 = 4 << 30;
+
 pub struct VaultDb {
     base: Url,
     http: reqwest::Client,
@@ -213,6 +217,13 @@ impl VaultDb {
                 .await
                 .map_err(|e| Error::Transport(e.to_string()))?
                 .len();
+            if len > MAX_UPLOAD {
+                return Err(Error::Api {
+                    status: 413,
+                    kind: "too_large".into(),
+                    message: format!("{len} bytes is over the 4 GiB limit (D7); not sent"),
+                });
+            }
             let t = self.token.read().await.clone();
             let resp = self
                 .http

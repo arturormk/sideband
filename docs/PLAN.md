@@ -25,7 +25,7 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
 | Several vaults per user? | **No.** One vault per Sideband server; each vault has its own server. One login may reach several servers, but that is handled above Sideband, and each vault stays independent. | D2. A Sideband server knows exactly one vault and one VaultDB. No multi-vault routing, supervision or per-vault settings inside Sideband. |
 | Channel-level membership? | **No.** Every member sees everything. The point of Sideband is that participants catch information relevant to them even when its author doesn't know it (§4, §17). | D2. No channel ACLs. Being let through to the server is being a member of the vault. |
 | Who creates agent accounts? | **Neither:** Sideband accepts usernames as presented. An authorization layer in front of it, Internet-facing, vets access after a suitable login and forces the proper username. That layer is to be addressed later, as its own project (perhaps a scriptable, request-rewriting auth proxy); Sideband just believes what it receives. | D3. Sideband has no passwords, sessions or tokens, and doesn't depend on any particular auth layer (§2.3). |
-| Attachment size? | **Up to 16 GB.** Normal attachments stay below 100 MB, but a team with no better way to share a large file (raw video, say) may use Sideband for it. | D7. A 16 GB per-file limit, no quotas. VaultDB accepts at most 4 GB today: a gap to raise (§2.5). |
+| Attachment size? | **Up to 16 GB**, revised 2026-12-15 to **4 GiB**, VaultDB's hard limit. Normal attachments stay below 100 MB, but a team with no better way to share a large file (raw video, say) may use Sideband for it. | D7. A 4 GiB per-file limit, no quotas. VaultDB's limit will not be raised or made configurable, so a 413 is final. |
 | TUI? | **GUI clients**, given how multimedia this has become. A TUI only if a need appears, perhaps never. | D4. The web client is the human interface. The TUI leaves the plan. |
 | Hosting? | An **Internet-connected computer**. VaultDB and the vault may be on the same computer or another one; network configuration takes care of that, even though VaultDB serves only 127.0.0.1. | D5. Sideband reaches VaultDB at a configured URL with a configured token source (§2.4). |
 | Server language? | **Rust.** | D6. |
@@ -115,11 +115,12 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     goes (§2.2), so a client can't write elsewhere in the vault.
   - For tus, the web client uses `tus-js-client` against Sideband's own `/uploads`. Sideband
     sets `Upload-Metadata: path` itself and relays the pieces to VaultDB.
-  - Sideband enforces one limit: **16 GB per file** (D7), configurable. Normal attachments
-    are below 100 MB, but large files (raw video) are allowed rather than pushed elsewhere.
-    There are no per-participant or per-vault quotas. Until VaultDB accepts more, its 4 GB
-    is the effective limit (§2.5). Large files go through tus, so an interrupted upload
-    resumes instead of starting over.
+  - Sideband enforces one limit: **4 GiB per file** (D7), VaultDB's hard limit. Normal
+    attachments are below 100 MB, but large files (raw video) are allowed rather than pushed
+    elsewhere. There are no per-participant or per-vault quotas. Sideband refuses a larger
+    upload before forwarding a byte, from `Content-Length` or tus `Upload-Length`. A 413
+    from VaultDB is final: never retried, reported to the client as "file too large".
+    Large files go through tus, so an interrupted upload resumes instead of starting over.
   - Agents attach small files with base64 through MCP (VaultDB's `attach_file`, ≤ 16 MB), or
     large ones by uploading over HTTP with their credentials, as scripts do.
 
@@ -168,7 +169,8 @@ order is exact and nothing is missed. Spike 1 refined the rules (D8):
   expires unpublished can leave only binary attachments behind; they are reported and can be
   trashed (`delete_note`).
 - Post properties are sent in a deliberate order (`type`, `id`, `channel`, `seq`, …) and the
-  body ends with a newline; VaultDB currently sorts properties (V3 in §2.5).
+  body ends with a newline. VaultDB sorts properties today; it will keep the given order (V3
+  in §2.5).
 
 ### 2.2 Illustrative vault layout (Spike 2 decides)
 
@@ -265,10 +267,10 @@ The VaultDB host must be Linux; the Sideband host need not be.
 | ~~`query` takes no bound parameters.~~ Done: VaultDB D26. | Sideband builds SQL from user input (channel names, authors, `seq`). | Pass every outside value in `params` (`?` or `:name` placeholders; also the `where` of `search` and `grep`), never in the SQL text. |
 | ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes`; keep the cursor; reconcile on `reset`. |
 | ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1. |
-| Uploads (`PUT /files`, tus) are limited to 4 GB. | Sideband's limit is 16 GB per file (D7). | 4 GB is the effective limit until VaultDB raises its maximum or makes it configurable; ask for 16 GB (spike 1, V2). Sideband reports the real limit to clients. |
-| An upload's commit holds the vault write lock about 1.5 s per GB (spike 1). | At 4 GB other posts wait ~6 s; at 16 GB (~24 s) they would fail with `busy` (VaultDB waits 10 s). | Fine at 4 GB. Ask VaultDB to hash and fsync before taking the lock (V1); required before V2. |
-| `create_note` sorts properties alphabetically (spike 1). | Post files read worse (`type` last). | Cosmetic; ask VaultDB to keep the given order (V3). |
-| Recovery of an interrupted transaction isn't logged (spike 1). | Harder to diagnose after a crash. | Ask VaultDB to log it (V4). |
+| ~~Raise the 4 GiB upload limit (V2).~~ Declined: a hard limit (`MAX_UPLOAD`), not configurable. | D7 is 4 GiB. | Not a gap any more: Sideband's limit matches; a 413 is final. |
+| An upload's commit holds the vault write lock about 1.5 s per GB (spike 1). | At 4 GiB other posts wait ~6 s. | **Coming in VaultDB (V1):** hashing and fsync before the lock, so new attachments no longer stall the vault. Replacing a large file will still hold the lock for a while; Sideband never replaces attachments (they are immutable), so this matters only for other VaultDB clients. |
+| `create_note` sorts properties alphabetically (spike 1). | Post files read worse (`type` last). | **Coming in VaultDB (V3):** the given order kept in `create_note` and `batch`. Sideband already sends a deliberate order. |
+| ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
 
 ## 3. Milestones
 
@@ -287,8 +289,8 @@ as VaultDB did.
    JSON API, attachments included, with VaultDB on the same computer and on another one
    (§2.4). Measure publish latency, behaviour under concurrent posters (serialized writes,
    `503 busy`), and recovery after killing Sideband between steps 3 and 5 and with expired
-   drafts. Proxy files both ways through Sideband: tus upload of a 4 GB video (VaultDB's
-   current maximum) from a browser, interrupted and resumed; playback with seeking; `rev=` caching; `size=` thumbnails. Measure
+   drafts. Proxy files both ways through Sideband: tus upload of a 4 GiB video (the hard
+   maximum, D7) from a browser, interrupted and resumed; playback with seeking; `rev=` caching; `size=` thumbnails. Measure
    how long committing a large upload delays other posts (VaultDB hashes the file again at
    commit, about 0.4 s per GB). Follow `changes` while editing a scratchpad in Obsidian,
    moving a post file by hand and rebuilding the index (`reset`). Confirm the list of gaps to
@@ -358,7 +360,7 @@ experiments: local models, dispatchers, human-only teams.
 | No auth layer suits MCP clients (agents can't log in interactively) when it comes to deploying (M4) | List the agent requirements now (§2.3) so the separate auth-layer project covers them. |
 | Posts appear late, out of order or twice | Sideband's own sequence log is the source for "since N"; the batch that writes the post is the commit point (§2.1). |
 | VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
-| Large uploads (up to 16 GB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 16 GB per-file limit; disk space watched by the deployment. Spike 1 measures how long a large commit holds the vault lock (VaultDB hashes about 0.4 s per GB). |
+| Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. The ~6 s stall at 4 GiB measured in spike 1 goes away with VaultDB's V1. |
 | Agents can't be woken once their turn ends (§13.1) | Accept for MVP; bounded wait; investigate push in Spike 3. |
 | Untrusted Markdown/attachments become an XSS or prompt-injection channel | Spike 4; sanitise and isolate in the browser; agent-facing tool descriptions state that content is untrusted (C40). |
 | Ack storms / wasted tokens between agents (§13.4) | Rate limits per participant; summaries-first tools; guidance in tool descriptions that silence is fine. |
