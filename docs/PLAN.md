@@ -149,13 +149,26 @@ the post is published.
    subscribers.
 
 "Since position N" is answered from Sideband's sequence log, never by polling VaultDB, so the
-order is exact and nothing is missed. On startup Sideband reconciles: a *pending* `seq` whose
-post file exists becomes *published*, and one without a post file becomes *void*. A void `seq`
-leaves a visible gap that clients must tolerate. Because of the batch, a post never exists
-without its Markdown attachments. A draft that expires unpublished can leave only binary
-attachments behind; they are reported and can be trashed (`delete_note`). A `503 busy`
-(vault lock held > 10 s) is retried a bounded number of times, then reported as a failed
-publish: never as success (VaultDB's C14 carries through).
+order is exact and nothing is missed. Spike 1 refined the rules (D8):
+
+- **A per-channel lock** is held from allocating the seq to marking it published, so seqs are
+  committed in order. It costs no throughput: VaultDB applies writes one at a time anyway.
+- **Seqs stay gapless.** Under the lock, before allocating, Sideband settles any pending seq of
+  the channel from the disk: post there (id matches) → published; no post → released and
+  reused. If VaultDB can't be reached, the publish is refused without allocating.
+- **Two kinds of failure.** A request that never reached VaultDB (connection refused) wrote
+  nothing: release the seq. A request sent without a readable answer is unknown: leave it
+  pending for the rule above. A VaultDB error (`busy` after bounded retries, `conflict`, …)
+  wrote nothing either (C14): release.
+- **On startup**, Sideband reconciles every pending seq and every in-flight write before
+  serving.
+- **One Sideband process per vault**, holding an exclusive lock on its state: the channel
+  locks are in-process.
+- Because of the batch, a post never exists without its Markdown attachments. A draft that
+  expires unpublished can leave only binary attachments behind; they are reported and can be
+  trashed (`delete_note`).
+- Post properties are sent in a deliberate order (`type`, `id`, `channel`, `seq`, …) and the
+  body ends with a newline; VaultDB currently sorts properties (V3 in §2.5).
 
 ### 2.2 Illustrative vault layout (Spike 2 decides)
 
@@ -252,20 +265,25 @@ The VaultDB host must be Linux; the Sideband host need not be.
 | ~~`query` takes no bound parameters.~~ Done: VaultDB D26. | Sideband builds SQL from user input (channel names, authors, `seq`). | Pass every outside value in `params` (`?` or `:name` placeholders; also the `where` of `search` and `grep`), never in the SQL text. |
 | ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes`; keep the cursor; reconcile on `reset`. |
 | ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1. |
-| Uploads (`PUT /files`, tus) are limited to 4 GB. | Sideband's limit is 16 GB per file (D7). | 4 GB is the effective limit until VaultDB raises its maximum or makes it configurable; ask for 16 GB. Sideband reports the real limit to clients. |
+| Uploads (`PUT /files`, tus) are limited to 4 GB. | Sideband's limit is 16 GB per file (D7). | 4 GB is the effective limit until VaultDB raises its maximum or makes it configurable; ask for 16 GB (spike 1, V2). Sideband reports the real limit to clients. |
+| An upload's commit holds the vault write lock about 1.5 s per GB (spike 1). | At 4 GB other posts wait ~6 s; at 16 GB (~24 s) they would fail with `busy` (VaultDB waits 10 s). | Fine at 4 GB. Ask VaultDB to hash and fsync before taking the lock (V1); required before V2. |
+| `create_note` sorts properties alphabetically (spike 1). | Post files read worse (`type` last). | Cosmetic; ask VaultDB to keep the given order (V3). |
+| Recovery of an interrupted transaction isn't logged (spike 1). | Harder to diagnose after a crash. | Ask VaultDB to log it (V4). |
 
 ## 3. Milestones
 
 Mapped onto the blueprint's stages (§24). Each milestone ends with something usable.
 
 ### M0 — Preparation (done)
-Blueprint indexes, requirements digest, this plan, `CLAUDE.md`, git repository. D1–D6.
+Blueprint indexes, requirements digest, this plan, `CLAUDE.md`, git repository. D1–D7.
 
 ### M1 — Spikes (Stage 1)
 Short experiments in Rust, each with a report in `docs/spikes/NN-*.md` and a decision-log entry,
 as VaultDB did.
 
-1. **VaultDB server as Sideband's store.** Implement the publish sequence of §2.1 against the
+1. **VaultDB server as Sideband's store.** _Part 1 (storage core) done: see
+   [`spikes/01-vaultdb-server-store.md`](spikes/01-vaultdb-server-store.md) and D8. Part 2
+   (files to a browser, VaultDB on another computer) open._ Implement the publish sequence of §2.1 against the
    JSON API, attachments included, with VaultDB on the same computer and on another one
    (§2.4). Measure publish latency, behaviour under concurrent posters (serialized writes,
    `503 busy`), and recovery after killing Sideband between steps 3 and 5 and with expired
