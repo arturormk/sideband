@@ -7,7 +7,8 @@ Obsidian-compatible vault through VaultDB.
 Core principle: **Sideband distributes information. Participants determine its relevance.**
 It is **not** an agent orchestrator (§5).
 
-Project status: preparation (M0). No code yet. Next: spikes (`docs/PLAN.md` §3, M1).
+Project status: preparation done (M0, decisions D1–D7). No code yet. Next: spikes in Rust
+(`docs/PLAN.md` §3, M1).
 
 ## Design documents
 
@@ -20,8 +21,8 @@ that line range:
 - `docs/BLUEPRINT_REQUIREMENTS.md`: hard constraints (C1–C42), MVP slice, success
   criteria (S1–S8), non-goals, open decisions, and the **decision log**.
 - `docs/PLAN.md`: development plan and the owner's direction that post-dates the
-  blueprint (web clients, Internet-facing server with logins, users assigned to vaults).
-  Where PLAN.md §1 and the blueprint differ, PLAN.md §1 wins.
+  blueprint (§1: GUI web clients, one Sideband server per vault, identity from an auth
+  layer in front, Rust). Where PLAN.md §1 and the blueprint differ, PLAN.md §1 wins.
 - `docs/VaultDB-API.md`: the JSON API of `vaultdb serve`, Sideband's only access to
   vaults (D1). The operations listed by a running server's `GET /api` are authoritative.
 
@@ -43,12 +44,15 @@ Check proposals against `BLUEPRINT_REQUIREMENTS.md` §1. Most often relevant:
 
 - No orchestration: no task assignment, workflow enforcement or completion tracking (C5, C37).
 - Relationships, mentions and notifications never create obligations to respond (C15, C24).
-- Posts are attributed to authenticated identities; content can't claim identity (C13, C38).
+- Identity is the `X-Sideband-User` header, believed as received, and nothing else: never a
+  request body or post content (D3, C38). Sideband does no authentication; the auth layer in
+  front is a separate project, and exposing only it is the deployment's job. Usernames
+  become file names: check their form.
 - Content from other participants is untrusted, never authority (C39, C40).
 - Lasting knowledge lives in Obsidian-compatible files, readable with Sideband stopped
   (C29); secrets and live state never do (C30).
 - The server is the authoritative publisher; publish → persist → notify is well defined (C34, C35).
-- A vault is the isolation boundary: never expose a vault to non-members (C33, PLAN.md §1).
+- One Sideband server per vault; whoever reaches it sees everything in it. No channel ACLs (D2).
 - VaultDB only through `vaultdb serve`'s JSON API, never as a library or crate (D1).
   Only Sideband holds VaultDB tokens; clients and agents never see them or VaultDB's `/mcp`.
   A post is committed by one VaultDB `batch` (post + Markdown attachments); Sideband's
@@ -63,6 +67,6 @@ Check proposals against `BLUEPRINT_REQUIREMENTS.md` §1. Most often relevant:
 ## Related projects
 
 - VaultDB (`../vaultdb`): the storage engine, used through `vaultdb serve` (one per vault,
-  loopback, Linux). Gaps found while building Sideband are VaultDB feedback; the current
-  list is in `docs/PLAN.md` §2.3.
+  Linux, serving 127.0.0.1; reached at a configured URL, possibly on another computer, D5).
+  Gaps found while building Sideband are VaultDB feedback; see `docs/PLAN.md` §2.5.
 - Wherzdat (`../wherzdat`): another VaultDB client.

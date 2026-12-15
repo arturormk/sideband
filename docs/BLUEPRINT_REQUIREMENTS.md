@@ -62,14 +62,14 @@ Things a design or implementation should never violate.
 
 The blueprint's first usable slice:
 
-1. Authenticated participants.
+1. Authenticated participants (authenticated by the auth layer in front of Sideband, D3).
 2. A shared channel (one is enough at first).
 3. Structured posts (rationale / summary / long form) and plain human posts.
 4. History retrieval, including "since position" and summaries-only.
 5. Basic publication of documents (attachments).
 6. Persistence through VaultDB in Obsidian-compatible form.
 7. Minimal MCP integration: agents publish and retrieve.
-8. A human interface to observe and post (blueprint: TUI; owner: web — see PLAN.md §1).
+8. A human interface to observe and post (blueprint: TUI; owner: a GUI web client, D4).
 9. Elementary scratchpad.
 10. Demonstrated collaboration between independently launched agent sessions, ideally from more than one provider.
 
@@ -104,25 +104,26 @@ Rows marked **→ Dn** are settled; see the decision log (§6).
 
 | Decision | Also discussed |
 |---|---|
-| Implementation language | §26 · reopened by D1; finalists in PLAN.md §4 |
+| Implementation language | §26 · **→ D6: Rust** |
 | How Sideband uses VaultDB (library, crate, server) | §15 · **→ D1: `vaultdb serve` JSON API** |
 | Internal server architecture | §14.1 |
 | Transport protocol (HTTP + WebSocket/SSE?) | §14.1 |
 | Deployment model for MCP interface / adapters (in-server HTTP MCP vs local stdio adapter) | §14.2, §14.3 |
+| Where VaultDB runs relative to Sideband | §15 · **→ D5: same computer or another; network configuration makes it reachable** |
 | Post representation and granularity (file per post vs grouped) | §15.2 |
 | Scratchpad concurrency and mutation semantics | §11.1, §15.6 |
-| Attachment storage, versioning, naming conflicts, large files | §10 · partly D1 (VaultDB uploads up to 4 GB with `PUT /files`/tus, downloads with ranges and thumbnails via `GET /files`; attachments under `Documents/<post id>/`, PLAN.md §2–2.1) |
+| Attachment storage, versioning, naming conflicts, large files | §10 · size limit **→ D7: 16 GB**; partly D1 (VaultDB uploads up to 4 GB with `PUT /files`/tus, downloads with ranges and thumbnails via `GET /files`; attachments under `Documents/<post id>/`, PLAN.md §2–2.1) |
 | Durable publication and notification guarantees | §15.6 |
-| Participant vs connection identity semantics | §7 |
-| Authentication and authorisation mechanisms (humans vs agents) | §21 |
-| Channel and workspace isolation (owner: one vault per workspace — PLAN.md §1) | §15.5 |
+| Participant vs connection identity semantics | §7 · partly D3 (a participant is the username the auth layer presents) |
+| Authentication and authorisation mechanisms (humans vs agents) | §21 · **→ D3: an auth layer in front of Sideband** (its own mechanisms: Spike 5) |
+| Channel and workspace isolation | §15.5 · **→ D2: one Sideband server per vault; no channel ACLs** |
 | Agent activation and delivery mechanisms | §13 |
 | Local vault sync policies | §15.5 |
-| Client technology (TUI, GUI, web) | §14.4–14.6 |
+| Client technology (TUI, GUI, web) | §14.4–14.6 · **→ D4: GUI web client; TUI only if needed** |
 | Post editing / versioning / deletion | §9.4 |
 | Subscription modes offered first | §13.3 |
 | Scratchpad change notifications | §11.3 |
-| Where non-vault state lives (sessions, presence, cursors, credentials) | §15.1 |
+| Where non-vault state lives (sessions, presence, cursors, credentials) | §15.1 · partly D3 (credentials and sessions in the auth layer; Sideband's SQLite holds operational state) |
 
 ## 6. Decision log
 
@@ -130,4 +131,10 @@ Record decisions here as they are made (date · decision · blueprint § · rati
 
 | Date | Decision | § | Notes |
 |---|---|---|---|
-| 2026-12-14 | **D1.** Sideband uses VaultDB only through its server: one `vaultdb serve` per vault, called over the JSON API ([`VaultDB-API.md`](VaultDB-API.md)) on loopback with the vault's token, on the same Linux host. No library or crate dependency. Only Sideband holds VaultDB tokens; browsers and agents reach vault content through Sideband's own API and MCP, and attachment bytes through Sideband proxying VaultDB's `GET /files`, `PUT /files` and tus `/uploads`, with Sideband choosing every path. VaultDB signed links are not given to browsers. Values in Sideband's queries go only through VaultDB's `params` placeholders (its D26), never into SQL text. External vault edits are followed with VaultDB's `changes` (its D31); Sideband recognises its own writes by the revisions they returned, not by `origin`. Publishing follows PLAN.md §2.1: attachments first, into the draft's `Documents/<id>/`; the post and its Markdown attachments are written in one VaultDB `batch`, the commit point, and Sideband's own sequence log orders posts. | §15, §15.6; C33, C34, C35 | Owner decision. Keeps one engine, index and write path per vault, as VaultDB requires, and decouples Sideband's language and release cycle from VaultDB's. Costs: a process per vault, an HTTP hop per write, and the gaps in PLAN.md §2.3 (changes are followed by polling `changes` with `wait`, not pushed; VaultDB 1.x changes only by additions, its D30). |
+| 2026-12-14 | **D1.** Sideband uses VaultDB only through its server: one `vaultdb serve` per vault, called over the JSON API ([`VaultDB-API.md`](VaultDB-API.md)) with the vault's token, at a URL the network configuration provides (D5). No library or crate dependency. Only Sideband holds VaultDB tokens; browsers and agents reach vault content through Sideband's own API and MCP, and attachment bytes through Sideband proxying VaultDB's `GET /files`, `PUT /files` and tus `/uploads`, with Sideband choosing every path. VaultDB signed links are not given to browsers. Values in Sideband's queries go only through VaultDB's `params` placeholders (its D26), never into SQL text. External vault edits are followed with VaultDB's `changes` (its D31); Sideband recognises its own writes by the revisions they returned, not by `origin`. Publishing follows PLAN.md §2.1: attachments first, into the draft's `Documents/<id>/`; the post and its Markdown attachments are written in one VaultDB `batch`, the commit point, and Sideband's own sequence log orders posts. | §15, §15.6; C33, C34, C35 | Owner decision. Keeps one engine, index and write path per vault, as VaultDB requires, and decouples Sideband's language and release cycle from VaultDB's. Costs: a process per vault, an HTTP hop per write, and the gaps in PLAN.md §2.5 (changes are followed by polling `changes` with `wait`, not pushed; VaultDB 1.x changes only by additions, its D30). |
+| 2026-12-15 | **D2.** One Sideband server per vault. A server knows exactly one vault and one VaultDB. A login that reaches several vaults is handled above Sideband (D3), and each vault stays independent. There is no membership finer than the vault: every participant who reaches a server sees all of its channels, posts, scratchpads and profiles. | §8, §15.5, §17; C33 | Owner decision. Sideband exists so participants can catch information whose relevance its author didn't see (§4, §17); channel ACLs would defeat that. Removes multi-vault routing and supervision from Sideband (PLAN.md §1.2). |
+| 2026-12-15 | **D3.** Sideband does no authentication and believes the identity it receives: the `X-Sideband-User` header, as presented, set by an auth layer in front. It never takes identity from request content; a request without the header is refused; usernames are checked only for being safe as file names. A new username becomes a participant with an empty profile. Keeping Sideband reachable only through the auth layer (loopback or a private address) is the deployment's job. The auth layer is a separate project, addressed later (an idea: a standard auth proxy that rewrites HTTP requests as a script directs). | §7, §21; C13, C30, C38, C41 | Owner decision. Keeps credentials out of Sideband, lets one login serve several vaults, and leaves Sideband independent of any particular auth layer. Agent requirements for it are listed in PLAN.md §2.3. |
+| 2026-12-15 | **D4.** Human participants use GUI clients, first a web client. The TUI is dropped from the plan, to be built only if a need appears. | §14.4–14.6 | Owner decision: posts carry images, PDFs and video, which a terminal shows poorly. |
+| 2026-12-15 | **D5.** VaultDB and the vault may run on Sideband's computer or on another Linux computer. Network configuration makes VaultDB reachable, although VaultDB itself serves only 127.0.0.1; Sideband is configured with VaultDB's URL and a token source (the vault's token file locally, otherwise a file or command the deployment provides), re-read after a 401. The configuration must deliver requests with a loopback `Host`, as VaultDB requires, and protect traffic between computers. | §15, §21; C41 | Owner decision (PLAN.md §2.4). |
+| 2026-12-15 | **D6.** The Sideband server is written in Rust (tokio, axum, `rmcp`, SQLite). It still uses no VaultDB crates (D1). | §26 | Owner decision. Same toolchain and MCP library as VaultDB. Crate choices are recorded in `CHOOSING-TECH-STACK.md` after M1. |
+| 2026-12-15 | **D7.** Attachments may be up to 16 GB each (configurable), with no per-participant or per-vault quotas. Normal attachments are expected below 100 MB; large files such as raw video are allowed rather than pushed to other channels. Large uploads use tus so they resume after interruption. VaultDB accepts at most 4 GB today, which is the effective limit until it is raised (PLAN.md §2.5). | §10 | Owner decision: if a team has no better way to share a large file, let them. |

@@ -27,13 +27,13 @@ See [`BLUEPRINT_INDEX.md`](BLUEPRINT_INDEX.md) for line ranges of each section.
 | Profiles, capabilities, expertise | **§7.1**, §20 |
 | Capability matching (not automated) | §7.1, §20 |
 | Presence, availability, "silence ≠ inactive" | **§7.2**, §13.4, §15.1 |
-| Authentication, attribution, anti-spoofing | **§21**, §7, §9, §14.1 |
+| Authentication, attribution, anti-spoofing | **§21**, §7, §9, §14.1 · done by the auth layer, D3 (PLAN.md §2.3) |
 | Authorization: membership, publish, attachments, scratchpads | **§21**, §8, §11.1, §14.1, §15.5 |
 | Admin vs conversational authority vs expertise | **§21** |
 | Untrusted content, prompt injection, permission boundaries | **§21**, §22 |
 | Secrets (not in Markdown) | **§21**, §15.1 |
 | Transport security / remote access | **§21**, §14.1, §24 S5 |
-| Workspace / vault isolation | §15.5, §26 |
+| Workspace / vault isolation | §15.5, §26 · one Sideband server per vault, D2 |
 
 ## Content model
 
@@ -77,11 +77,11 @@ See [`BLUEPRINT_INDEX.md`](BLUEPRINT_INDEX.md) for line ranges of each section.
 | MCP interface and tool set | **§14.2**, §24 S1, §24 S3 |
 | Claude Code / Codex / local model interop | §6.5, **§14.2**, §24 S3 |
 | Adapters (host-specific) | **§14.3**, §13.2 |
-| TUI | **§14.4**, §24 S3, §24 S5 |
+| TUI | **§14.4**, §24 S3, §24 S5 · dropped unless needed, D4 |
 | GUI | **§14.5**, §24 S6 |
 | Web client | §14.6 (as "additional client"); see PLAN.md for the owner's later direction |
 | Clients own no shared state | §14 |
-| Implementation language / stack | **§26** |
+| Implementation language / stack | **§26** · Rust, D6 |
 
 ## Persistence and knowledge
 

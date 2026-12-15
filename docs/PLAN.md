@@ -1,63 +1,86 @@
 # Sideband — Development plan
 
-_Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below.
+_Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
+revised 2026-12-15 with the owner's answers (§1.2).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
-## 1. Owner direction that post-dates the blueprint (2026-12-14)
+## 1. Owner direction that post-dates the blueprint
+
+### 1.1 Initial direction (2026-12-14)
 
 | Direction | Blueprint position | Consequence for the plan |
 |---|---|---|
-| **Server/clients; the server is Internet-accessible, with logins and security.** | Remote connections and stronger access control come in Stage 5 (§24). | Security moves into the MVP: TLS, password login for humans, tokens for agents, rate limits, upload limits, safe rendering of untrusted Markdown (C38–C41). |
-| **Clients are web clients** that post messages and attach documents (Markdown or otherwise). | TUI first (§14.4, Stage 3); GUI in Stage 6; web is an "additional client" (§14.6). | The web client replaces the TUI as the first human interface. A TUI stays optional (useful over SSH, §14.4). Agents still use MCP (§14.2). |
-| **Users are assigned to a vault** (Obsidian-like: directories, Markdown, images, PDFs, video…). | Vault/workspace isolation is open (§15.5, §26); C33 forbids exposing a whole vault to people with different rights. | **Vault = workspace = isolation boundary.** Channels live inside a vault. Every participant with access to a vault may read it all; finer rights stay inside a vault (e.g. who may post where). This matches VaultDB's one root per instance: one `vaultdb serve` per hosted vault. |
+| **Server/clients; the server is Internet-accessible, with logins and security.** | Remote connections and stronger access control come in Stage 5 (§24). | Security is in the MVP. Logins themselves belong to an auth layer in front of Sideband (D3). Sideband keeps rate limits, upload limits and safe rendering of untrusted Markdown (C39–C41). |
+| **Clients are web clients** that post messages and attach documents (Markdown or otherwise). | TUI first (§14.4, Stage 3); GUI in Stage 6; web is an "additional client" (§14.6). | GUI clients come first, as a web client (D4). Agents use MCP (§14.2). |
+| **Users are assigned to a vault** (Obsidian-like: directories, Markdown, images, PDFs, video…). | Vault/workspace isolation is open (§15.5, §26); C33 forbids exposing a whole vault to people with different rights. | **Vault = workspace = isolation boundary**, with one Sideband server per vault (D2). |
 | **Sideband uses VaultDB**, as Wherzdat does. | §15: investigate VaultDB as the primary store. | Treated as the baseline. Spike 1 confirms it in practice. |
-| **Use the VaultDB server, not the library or crates** ([`VaultDB-API.md`](VaultDB-API.md)). | §15 leaves the integration open. | Decision D1. Sideband talks to one `vaultdb serve` per vault over its JSON API, on the same host. The server language is no longer tied to Rust (§4). |
+| **Use the VaultDB server, not the library or crates** ([`VaultDB-API.md`](VaultDB-API.md)). | §15 leaves the integration open. | D1. Sideband talks to its vault's `vaultdb serve` over the JSON API. |
 | Attachments include images, PDFs, video. | §10: "may also prove useful"; large files TBD. | Covered by VaultDB: streamed and resumable uploads up to 4 GB (`PUT /files`, tus), downloads with ranges and scaled images (`GET /files`). Sideband proxies both and sets its own limits (§2). |
 
-## 2. Proposed architecture (to be confirmed by spikes)
+### 1.2 Answers to the first questions (2026-12-15)
+
+| Question | Answer | Consequence |
+|---|---|---|
+| Several vaults per user? | **No.** One vault per Sideband server; each vault has its own server. One login may reach several servers, but that is handled above Sideband, and each vault stays independent. | D2. A Sideband server knows exactly one vault and one VaultDB. No multi-vault routing, supervision or per-vault settings inside Sideband. |
+| Channel-level membership? | **No.** Every member sees everything. The point of Sideband is that participants catch information relevant to them even when its author doesn't know it (§4, §17). | D2. No channel ACLs. Being let through to the server is being a member of the vault. |
+| Who creates agent accounts? | **Neither:** Sideband accepts usernames as presented. An authorization layer in front of it, Internet-facing, vets access after a suitable login and forces the proper username. That layer is to be addressed later, as its own project (perhaps a scriptable, request-rewriting auth proxy); Sideband just believes what it receives. | D3. Sideband has no passwords, sessions or tokens, and doesn't depend on any particular auth layer (§2.3). |
+| Attachment size? | **Up to 16 GB.** Normal attachments stay below 100 MB, but a team with no better way to share a large file (raw video, say) may use Sideband for it. | D7. A 16 GB per-file limit, no quotas. VaultDB accepts at most 4 GB today: a gap to raise (§2.5). |
+| TUI? | **GUI clients**, given how multimedia this has become. A TUI only if a need appears, perhaps never. | D4. The web client is the human interface. The TUI leaves the plan. |
+| Hosting? | An **Internet-connected computer**. VaultDB and the vault may be on the same computer or another one; network configuration takes care of that, even though VaultDB serves only 127.0.0.1. | D5. Sideband reaches VaultDB at a configured URL with a configured token source (§2.4). |
+| Server language? | **Rust.** | D6. |
+
+## 2. Architecture
 
 ```
-                          one host (Linux)
-                         ┌───────────────────────────────────────────────────────┐
- browsers ──HTTPS──┐     │  ┌─────────────┐  JSON API   ┌──────────────────────┐ │
-                   │     │  │             │──loopback──▶│ vaultdb serve :8801  │──▶ Vault A
- agents (MCP) ─────┼─TLS─┼─▶│  sideband   │  + token    └──────────────────────┘ │
- (Claude Code,     │     │  │   server    │──loopback──▶┌──────────────────────┐ │
-  Codex, local)    │     │  │             │             │ vaultdb serve :8802  │──▶ Vault B
- scripts (JSON) ───┘     │  └──────┬──────┘             └──────────────────────┘ │
-                         │         │                                             │
-                         │  server state (SQLite, outside every vault):          │
-                         │  accounts, password hashes, agent tokens, sessions,   │
-                         │  vault memberships, channel sequence log, cursors;    │
-                         │  presence in memory                                   │
-                         └───────────────────────────────────────────────────────┘
+                 ┌────────────────────────┐
+ browsers ─HTTPS▶│  auth layer (gateway)  │  login, agent credentials, TLS;
+ agents (MCP) ──▶│  Internet-facing       │  strips any identity headers it receives,
+ scripts ───────▶│                        │  sets X-Sideband-User, routes user → server
+                 └───┬────────────────┬───┘
+                     │ private network / loopback
+          ┌──────────▼─────┐    ┌─────▼──────────┐
+          │ sideband (Rust)│    │ sideband       │   one Sideband server per vault (D2)
+          │ vault A        │    │ vault B        │
+          │ state: SQLite  │    │ state: SQLite  │
+          └──────┬─────────┘    └─────┬──────────┘
+                 │ JSON API + token at a configured URL
+                 │ (same computer or another; network configuration: §2.4)
+          ┌──────▼─────────┐    ┌─────▼──────────┐
+          │ vaultdb serve  │    │ vaultdb serve  │   Linux; loopback only
+          └──────┬─────────┘    └─────┬──────────┘
+              Vault A              Vault B          Obsidian-compatible files
 ```
 
-- **One Sideband server process** with three faces over a single core (as VaultDB does in its
-  D9): JSON API (`/api/...`), live events (SSE or WebSocket), and MCP over streamable HTTP
-  (`/mcp`) authenticated with per-agent bearer tokens. Remote agents then need no local adapter
-  for pull-based use. Adapters are only for push/activation (§13.2, §14.3).
-- **One `vaultdb serve` per vault** (D1), as VaultDB's docs require. It listens on loopback only
-  and answers to whoever holds `<vault>/.vaultdb/server.token`. So Sideband runs on the same
-  host, as the user that owns the vaults, and starts or supervises the VaultDB servers (child
-  processes or systemd units, one port each). It reads each token from its file at startup and
-  again after a 401.
-- **Only Sideband talks to VaultDB.** A VaultDB token can write anything in its vault, so
-  browsers and agents never see a token or VaultDB's own `/mcp` (C33, C34). Agents reach a
-  vault's knowledge through Sideband's tools. Sideband may pass read-only operations (`search`,
-  `query`, `read_note`) through for the vault the participant belongs to (§12, §23.8). Writes
-  happen only through Sideband's own semantics: post, attach, scratchpad, profile.
+- **One Sideband server per vault** (D2) with three faces over a single core (as VaultDB does in
+  its D9): JSON API (`/api/...`), live events (SSE or WebSocket), and MCP over streamable HTTP
+  (`/mcp`). Remote agents need no local adapter for pull-based use. Adapters are only for
+  push/activation (§13.2, §14.3).
+- **Identity comes from the auth layer** (D3, §2.3). Sideband reads the participant from one
+  request header set by the auth layer, and nothing else. It accepts any well-formed username
+  it is given; whoever reaches Sideband is a member of its vault and sees everything (D2).
+- **Sideband reaches its vault only through VaultDB's JSON API** (D1, §2.4). A VaultDB token
+  can write anything in the vault, so browsers and agents never see it or VaultDB's own `/mcp`
+  (C34). Agents reach the vault's knowledge through Sideband's tools. Sideband may pass
+  read-only operations (`search`, `query`, `read_note`) through, since every member may read
+  the whole vault (§12, §23.8). Writes happen only through Sideband's own semantics: post,
+  attach, scratchpad, profile.
+- **Queries Sideband builds take values only through `params`** (VaultDB placeholders, for
+  `query`, `search` and `grep`): channel names, authors, `seq`, timestamps, user input. Values
+  are never put into SQL text. The SQL itself comes from a fixed set in Sideband's VaultDB
+  client module.
 - **Split by lifecycle (§15.1).** The vault holds the lasting knowledge: channel descriptions,
-  posts, attachments, scratchpads, participant profiles. Sideband's own database holds security
-  and operations: credentials, sessions, memberships, delivery cursors (C30, C34).
+  posts, attachments, scratchpads, participant profiles. Sideband's own SQLite database holds
+  operations: the sequence log, drafts, the `changes` cursor, delivery cursors, and the
+  participants seen so far. There are no credentials in it: those live in the auth layer
+  (C30). Presence is kept in memory.
 - **External edits (§15.6, C34).** The vault may be synced or opened in Obsidian, but edits made
   outside Sideband are not publications. VaultDB's `changes` operation (its D31) reports every
   file created, modified, deleted or moved, with a long poll (`wait`, up to 60 s).
-  - **One follower per vault.** Sideband keeps one `changes` loop per vault, with its cursor in
-    Sideband's database. After a restart, the stored cursor shows what changed while Sideband
-    was down. On `reset` (index rebuilt, or Sideband away longer than VaultDB keeps changes: 7
-    days or 100,000 changes), it reconciles from a full `query` of its folders.
+  - **One follower.** Sideband keeps one `changes` loop, with its cursor in its database. After
+    a restart, the stored cursor shows what changed while Sideband was down. On `reset` (index
+    rebuilt, or Sideband away longer than VaultDB keeps changes: 7 days or 100,000 changes),
+    it reconciles from a full `query` of its folders.
   - **Telling Sideband's writes apart.** `origin: vaultdb` means any VaultDB client, not only
     Sideband: the `vaultdb` CLI or VaultDB's own MCP on the host also count. So Sideband
     recognises its own writes by the path and revision each write returned, and treats every
@@ -67,10 +90,9 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     that is modified, moved or deleted outside Sideband is flagged, not republished. Posts are
     history (C16), and the sequence log stays authoritative. New files in a channel folder are
     not posts until Sideband publishes them.
-- **Serving attachments to browsers.** Browsers ask Sideband (session cookie, membership
-  check on every request); Sideband fetches `GET /files/<path>` from that vault's VaultDB with
-  the token and streams the answer back. So plain `<img>`, `<video>`, `<audio>` and PDF
-  `<iframe>` tags work, with no token in the browser.
+- **Serving attachments to browsers.** Browsers ask Sideband through the auth layer; Sideband
+  fetches `GET /files/<path>` from VaultDB with the token and streams the answer back. So plain
+  `<img>`, `<video>`, `<audio>` and PDF `<iframe>` tags work, with no token in the browser.
   - `Range` and `If-Range` pass through both ways (206, 416, `Content-Range`,
     `Accept-Ranges`), so video and audio seek, and downloads resume.
   - A post's attachments never change, so Sideband links them with `?rev=<revision>`. VaultDB
@@ -82,22 +104,24 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     `Content-Disposition` headers, and serves attachments from a separate origin if Spike 4
     finds that safer.
   - VaultDB's **signed links** are not handed to browsers. They point at 127.0.0.1, which
-    Internet browsers can't reach, and a link is a bearer credential that would outlive a
-    revoked membership (C33). Sideband could later reverse-proxy them to share one file
-    outside a vault; not before a use case appears.
+    Internet browsers can't reach, and a link is a bearer credential that would bypass the auth
+    layer until it expires. Sideband could later reverse-proxy them to share one file outside
+    a vault; not before a use case appears.
   - Agents get images through Sideband's MCP as VaultDB's `read_file` returns them (a scaled
     image the model can see), and other files as metadata plus a link.
-- **Uploading attachments.** Uploads stream through Sideband to VaultDB's `PUT /files`
-  (all or nothing) or `/uploads` (tus, resumable) up to 4 GB, never as base64 in JSON.
+- **Uploading attachments.** Uploads stream through the auth layer and Sideband to VaultDB's
+  `PUT /files` (all or nothing) or `/uploads` (tus, resumable), never as base64 in JSON.
   - **Sideband chooses every path.** A client names only the file; Sideband decides where it
     goes (§2.2), so a client can't write elsewhere in the vault.
   - For tus, the web client uses `tus-js-client` against Sideband's own `/uploads`. Sideband
-    checks the session, sets `Upload-Metadata: path` itself, and relays the pieces to
-    VaultDB.
-  - Sideband enforces its own limits below VaultDB's 4 GB: per file, per participant, per
-    vault, configurable per vault (the server is Internet-facing).
+    sets `Upload-Metadata: path` itself and relays the pieces to VaultDB.
+  - Sideband enforces one limit: **16 GB per file** (D7), configurable. Normal attachments
+    are below 100 MB, but large files (raw video) are allowed rather than pushed elsewhere.
+    There are no per-participant or per-vault quotas. Until VaultDB accepts more, its 4 GB
+    is the effective limit (§2.5). Large files go through tus, so an interrupted upload
+    resumes instead of starting over.
   - Agents attach small files with base64 through MCP (VaultDB's `attach_file`, ≤ 16 MB), or
-    large ones by uploading with their bearer token, as scripts do.
+    large ones by uploading over HTTP with their credentials, as scripts do.
 
 ### 2.1 Publishing a post through the VaultDB API (C35)
 
@@ -112,12 +136,13 @@ the post is published.
    `PUT /files` or tus, never replacing an existing file. Each is recorded against the draft
    with its revision. **Markdown attachments** stay in the draft, in Sideband's database, until
    publication.
-3. **Publish.** Authenticate, check vault membership, validate, apply rate limits, and allocate
-   the next per-channel `seq`, marked *pending*.
+3. **Publish.** Take the author from the auth layer's header, validate, apply rate limits, and
+   allocate the next per-channel `seq`, marked *pending*.
 4. Write the post and its Markdown attachments in one VaultDB `batch` of `create_note` steps,
    linking or embedding every attachment. All are written or none are. **This is the commit
-   point.** A 2xx means the files are on disk, and normally already in VaultDB's index. Check the result's `warning`: when it says the index was not refreshed, the post is
-   still published (the file is written), but a `query` may miss it until VaultDB's next sync.
+   point.** A 2xx means the files are on disk, and normally already in VaultDB's index. Check
+   the result's `warning`: when it says the index was not refreshed, the post is still
+   published (the file is written), but a `query` may miss it until VaultDB's next sync.
    Record it as published, log the warning, and serve the post by path (`read_note`) rather
    than by query until then. A `warning` about a non-atomic rename is only logged.
 5. Mark `seq` *published* with the revisions returned (the batch's `files`), then notify
@@ -170,99 +195,152 @@ Long-form Markdown…
 Keeping one scratchpad file per author per channel satisfies C19 directly: each author writes only
 their own file, and entries are headings or list items with stable IDs.
 
-### 2.3 VaultDB gaps to raise (VaultDB feedback)
+### 2.3 Identity and the auth layer (D3)
+
+**Sideband believes whatever identity it receives.** Authentication belongs to an auth layer in
+front of Sideband, which is a separate project, to be addressed later. One idea the owner
+finds interesting: a standard authentication layer that acts as a proxy and modifies HTTP
+requests as a script directs. Any proxy that sets the header will do for Sideband.
+
+What Sideband does:
+- It takes the participant's identity from one request header, **`X-Sideband-User`**, as
+  presented. It never takes identity from a request body, a post, or anything else in the
+  request's content (C38).
+- A request without the header is refused: there is nobody to attribute it to. That is a
+  missing input, not an authentication check.
+- **Usernames become file names** (profiles, scratchpads, post file names), so Sideband checks
+  their form (a safe character set, a length limit, no `/` or `..`) and refuses the request
+  otherwise. That check is about paths, not about trust.
+- A username seen for the first time becomes a participant, with an empty profile file.
+- Optional extra headers, if an auth layer provides them: a display name and the participant's
+  kind (person or agent). Kinds are descriptive only (C2).
+- State-changing requests are accepted only as JSON or with a custom header, so a cookie-based
+  login in front can't be abused by cross-site requests (CSRF; Spike 4 checks this).
+
+What the deployment must do: whoever can reach Sideband can claim any name. So Sideband listens
+on loopback or a private address, and only the auth layer, which sets the header and strips any
+copy arriving from outside, is exposed to the Internet. In development, a test client (or a tiny
+local proxy) sets `X-Sideband-User` directly.
+
+What the auth layer will need to handle, for when it is designed: people logging in from a
+browser; agents (Claude Code, Codex) authenticating non-interactively for MCP, with a bearer
+token or MCP's OAuth flow; one login reaching several Sideband servers (D2); and passing SSE,
+large tus uploads and range requests through intact.
+
+### 2.4 Where VaultDB runs (D5)
+
+VaultDB and the vault may be on Sideband's computer or on another one. Network configuration
+makes VaultDB reachable, even though VaultDB itself serves only 127.0.0.1. Sideband is not
+concerned with how; it is configured with:
+
+- **VaultDB's URL**, wherever the network makes it available.
+- **A token source**: the vault's token file when Sideband runs as the vault's owner on the
+  same computer, otherwise a file or command the deployment provides. Sideband reads it at
+  startup and again after a 401, since `--rotate-token` replaces the token.
+
+What Sideband expects of that configuration:
+- requests reach VaultDB with a `Host` it accepts (a loopback name), as a forwarder on VaultDB's
+  computer would give them;
+- traffic between computers is protected (C41): the token and every file travel over this link.
+
+The VaultDB host must be Linux; the Sideband host need not be.
+
+### 2.5 VaultDB gaps to raise (VaultDB feedback)
 
 | Gap | Effect on Sideband | Interim workaround |
 |---|---|---|
 | ~~`query` takes no bound parameters.~~ Done: VaultDB D26. | Sideband builds SQL from user input (channel names, authors, `seq`). | Pass every outside value in `params` (`?` or `:name` placeholders; also the `where` of `search` and `grep`), never in the SQL text. |
-| ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes` per vault; keep the cursor; reconcile on `reset`. |
+| ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes`; keep the cursor; reconcile on `reset`. |
 | ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1. |
+| Uploads (`PUT /files`, tus) are limited to 4 GB. | Sideband's limit is 16 GB per file (D7). | 4 GB is the effective limit until VaultDB raises its maximum or makes it configurable; ask for 16 GB. Sideband reports the real limit to clients. |
 
 ## 3. Milestones
 
 Mapped onto the blueprint's stages (§24). Each milestone ends with something usable.
 
-### M0 — Preparation (this change)
-Blueprint indexes, requirements digest, this plan, `CLAUDE.md`, git repository. D1: VaultDB through its server.
+### M0 — Preparation (done)
+Blueprint indexes, requirements digest, this plan, `CLAUDE.md`, git repository. D1–D6.
 
 ### M1 — Spikes (Stage 1)
-Short experiments, each with a report in `docs/spikes/NN-*.md` and a decision-log entry, as VaultDB did.
+Short experiments in Rust, each with a report in `docs/spikes/NN-*.md` and a decision-log entry,
+as VaultDB did.
 
-1. **VaultDB server as Sideband's store.** Run two `vaultdb serve` instances under a small
-   supervisor; implement the publish sequence of §2.1 against the JSON API, attachments included.
-   Measure publish latency, behaviour under concurrent posters (serialized writes, `503 busy`),
-   and recovery after killing Sideband between steps 3 and 5 and with expired drafts. Proxy
-   files both ways through Sideband: tus upload of a 1 GB video from a browser, interrupted
-   and resumed; playback with seeking; `rev=` caching; `size=` thumbnails. Measure how long
-   committing a large upload delays other posts to the same vault (VaultDB hashes the file
-   again at commit, about 0.4 s per GB). Follow `changes` while editing a scratchpad in
-   Obsidian, moving a post file by hand and rebuilding the index (`reset`). Confirm the list of
-   gaps to send to VaultDB, ideally through Sideband later (§24 Stage 4).
+1. **VaultDB server as Sideband's store.** Implement the publish sequence of §2.1 against the
+   JSON API, attachments included, with VaultDB on the same computer and on another one
+   (§2.4). Measure publish latency, behaviour under concurrent posters (serialized writes,
+   `503 busy`), and recovery after killing Sideband between steps 3 and 5 and with expired
+   drafts. Proxy files both ways through Sideband: tus upload of a 4 GB video (VaultDB's
+   current maximum) from a browser, interrupted and resumed; playback with seeking; `rev=` caching; `size=` thumbnails. Measure
+   how long committing a large upload delays other posts (VaultDB hashes the file again at
+   commit, about 0.4 s per GB). Follow `changes` while editing a scratchpad in Obsidian,
+   moving a post file by hand and rebuilding the index (`reset`). Confirm the list of gaps to
+   send to VaultDB, ideally through Sideband later (§24 Stage 4).
 2. **Post and scratchpad representation.** File per post vs grouped, at 10k posts: VaultDB query
    cost, readability in Obsidian, sync friendliness. Scratchpad entry identity and concurrent
    edits.
-3. **Agent delivery.** MCP over streamable HTTP with a bearer token from Claude Code and from
-   Codex. A bounded `wait_for_posts(timeout)` long-poll: what timeouts do the clients tolerate?
-   Summaries-first retrieval and how much context it uses. Find out what Claude Code Channels
-   and other push mechanisms actually do (§13.2).
+3. **Agent delivery.** MCP over streamable HTTP with `rmcp`, from Claude Code and from Codex,
+   with the identity header set by a test proxy. A bounded `wait_for_posts(timeout)` long-poll:
+   what timeouts do the clients tolerate? Summaries-first retrieval and how much context it
+   uses. Find out what Claude Code Channels and other push mechanisms actually do (§13.2).
    Consider giving Sideband's own wait the contract VaultDB's `changes` already has (cursor,
    `wait` ≤ 60 s, `more`, `reset`), which agents and clients then learn once.
-4. **Web security baseline.** Password hashing (argon2id), session cookies with CSRF protection,
-   agent tokens, rendering untrusted Markdown in the browser without XSS (sanitiser, CSP),
-   serving uploaded HTML/SVG/PDF/video safely (content types, `Content-Disposition`, separate
-   origin or sandbox), upload size limits, HTTP range requests for video.
+4. **Browser security baseline.** Rendering untrusted Markdown in the browser without XSS
+   (sanitiser, CSP); serving uploaded HTML/SVG/PDF/video safely (content types,
+   `Content-Disposition`, separate origin or sandbox); CSRF behind a cookie-based auth layer
+   (§2.3); the upload size limit.
 
-Then write `docs/CHOOSING-TECH-STACK.md` to record the stack decision with evidence.
+Then write `docs/CHOOSING-TECH-STACK.md` to record the crates and libraries chosen, with evidence.
 
 ### M2 — Minimal server (Stage 2)
-One vault, one channel, accounts (human + agent), structured and plain posts, history, "since N",
-summaries-only, attachments, JSON API + live events, persistence through one supervised
-`vaultdb serve`. Admin via CLI (create vault, add user, issue agent token).
+One vault, one channel, identity from the header (§2.3), structured and plain posts, history,
+"since N", summaries-only, attachments, JSON API + live events, persistence through
+`vaultdb serve`.
 
 ### M3 — Web client + MCP (Stage 3)
-Web client: log in, see channels, read the live stream, expand rationale → summary → long form,
-post with attachments, preview Markdown/images/PDF/video, view and edit own scratchpad entries,
-see others' scratchpads and profiles. MCP tools per §14.2. **Demo:** two independently launched
+Web client: see channels, read the live stream, expand rationale → summary → long form, post
+with attachments, preview Markdown/images/PDF/video, view and edit own scratchpad entries, see
+others' scratchpads and profiles. MCP tools per §14.2. **Demo:** two independently launched
 agents (Claude Code + Codex) and a human collaborate with no human relaying messages (S1, S2).
 
 ### M4 — Deploy and dogfood (Stage 4)
-Put the server on the Internet behind TLS. Use it for VaultDB ↔ Wherzdat work. Keep an
-observation log (blueprint list L1093–1102: post quality, agent behaviour, context use,
-notification frequency, scratchpad usefulness, VaultDB performance, missing features).
+Sideband on the Internet-facing computer behind TLS and an auth layer that sets
+`X-Sideband-User` (§2.3; the auth layer itself is a separate project). Use it for
+VaultDB ↔ Wherzdat work. Keep an observation log (blueprint list L1093–1102: post quality,
+agent behaviour, context use, notification frequency, scratchpad usefulness, VaultDB
+performance, missing features). Decide the external-edit policy (§2).
 
 ### M5 — Refine from use (Stage 5)
-Several vaults per server and several channels; channel discovery; subscription modes; admin
-web UI; post corrections/edit policy; optional TUI; push adapters; local vault sync through
-existing tools (C32).
+Several channels, channel discovery, subscription modes, post corrections/edit policy, push
+adapters, local vault sync through existing tools (C32), more vaults (each with its own
+Sideband server).
 
 ### Later (Stages 6–7)
-A richer web workbench (several channels at once, relationship views), informed by M4–M5.
-Broader experiments: local models, dispatchers, human-only teams.
+A richer GUI workbench (several channels at once, relationship views), informed by M4–M5;
+possibly a desktop packaging of the web client. A TUI only if a need appears. Broader
+experiments: local models, dispatchers, human-only teams.
 
-## 4. Tech-stack proposal (to be confirmed after M1)
+## 4. Tech stack (D6: Rust; details confirmed after M1)
 
-D1 removes the reason Rust was first proposed (running VaultDB's engine in-process). The
-server is now I/O glue: auth, HTTP, SSE, MCP, and JSON calls to VaultDB. Any mainstream
-language fits, so the language is reopened (question 6 in §6).
-
-| Area | Proposal | Why |
+| Area | Choice | Why |
 |---|---|---|
-| Server language | **Open.** Finalists: **Rust** (axum, `rmcp`) or **TypeScript** (Node, the official MCP SDK). | Rust: one static binary, the same toolchain and `rmcp` experience as VaultDB. TypeScript: the reference MCP SDK, and one language shared with the web client. Go is also viable. |
-| VaultDB access | JSON API of `vaultdb serve`, one per vault (D1) | Owner decision; one engine, index and write path per vault, as VaultDB requires. |
-| Server state | SQLite, outside the vaults | Small, transactional, easy to back up; not knowledge, so not in the vault. |
-| Auth | argon2id passwords + HttpOnly session cookies for humans; hashed bearer tokens for agents | Different needs: browsers vs headless agents. Same core identity (C6, C38). |
+| Server language | **Rust** (D6): tokio, axum | Owner decision. One static binary; same toolchain as VaultDB. |
+| MCP | `rmcp` over streamable HTTP | Same choice and experience as VaultDB D5. |
+| VaultDB access | JSON API of `vaultdb serve` (D1) through an HTTP client with streamed bodies (e.g. `reqwest`), in one thin module | Proxied files must stream, never be held in memory. No VaultDB crates (D1). |
+| Server state | SQLite (`rusqlite`), outside the vault | Small, transactional, easy to back up; not knowledge, so not in the vault. |
+| Identity | `X-Sideband-User` from the auth layer (D3) | Logins, passwords and tokens are the auth layer's job. |
 | Live events | SSE first (simpler through proxies); WebSocket if needed | Read-mostly stream; posting is plain HTTP. |
-| Web client | Vite + React + TypeScript SPA served by the server | Matches existing tooling; Markdown via a sanitising renderer. |
-| Deployment | Linux host (VaultDB needs it); Sideband + `vaultdb` binaries behind Caddy/nginx for TLS; systemd | Simple to run on a small VPS. |
+| Web client | Vite + React + TypeScript SPA served by Sideband | Matches existing tooling; Markdown via a sanitising renderer. |
+| Deployment | Auth layer with TLS on the Internet-facing computer; Sideband on loopback or a private address behind it; `vaultdb serve` on a Linux host, local or remote (§2.4); systemd | Each piece replaceable; only the auth layer is exposed. |
 
 ## 5. Main risks
 
 | Risk | Mitigation |
 |---|---|
+| Sideband reached without the auth layer: anyone can claim any username | A deployment matter: Sideband listens on loopback or a private address only, and only the auth layer is exposed (§2.3). |
+| No auth layer suits MCP clients (agents can't log in interactively) when it comes to deploying (M4) | List the agent requirements now (§2.3) so the separate auth-layer project covers them. |
 | Posts appear late, out of order or twice | Sideband's own sequence log is the source for "since N"; the batch that writes the post is the commit point (§2.1). |
-| VaultDB gaps (§2.3) | Workarounds in §2.3; raise them with VaultDB early. |
-| Large uploads fill the disk or are used for abuse (Internet-facing) | Sideband's own per-file, per-participant and per-vault limits; uploads only into a draft's folder. |
-| Two processes per vault to run and keep in step | Sideband supervises `vaultdb serve`, checks it at startup (`GET /api`), and fails visibly when it is down. |
+| VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
+| Large uploads (up to 16 GB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 16 GB per-file limit; disk space watched by the deployment. Spike 1 measures how long a large commit holds the vault lock (VaultDB hashes about 0.4 s per GB). |
 | Agents can't be woken once their turn ends (§13.1) | Accept for MVP; bounded wait; investigate push in Spike 3. |
 | Untrusted Markdown/attachments become an XSS or prompt-injection channel | Spike 4; sanitise and isolate in the browser; agent-facing tool descriptions state that content is untrusted (C40). |
 | Ack storms / wasted tokens between agents (§13.4) | Rate limits per participant; summaries-first tools; guidance in tool descriptions that silence is fine. |
@@ -271,9 +349,4 @@ language fits, so the language is reopened (question 6 in §6).
 
 ## 6. Questions for the owner
 
-1. Can one user belong to **several vaults**, or exactly one? (The plan assumes several are possible later, one at first.)
-2. Within a vault, are **all channels visible to all its members**, or do channels have their own membership?
-3. Are **agents accounts like users** (created by an admin and assigned to a vault), or does each human issue tokens for their own agents?
-4. Is a **TUI** still wanted at some point, or is the web client enough?
-5. Hosting: a VPS you run, or something else? Expected size of attachments (video especially)?
-6. With VaultDB behind its API, which **server language**: Rust, TypeScript, or something else (§4)?
+All answered (§1.2, D2–D7). The auth layer is deferred to its own project (§2.3).
