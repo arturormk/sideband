@@ -99,9 +99,8 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     then returns them `immutable`, and browsers cache them for good. Sideband passes `ETag` /
     `If-None-Match` through for files that can change (scratchpads, profiles).
   - Timelines and previews use `?size=256` or `?size=1024` thumbnails, generated and cached
-    by VaultDB, **only for PNG, JPEG, GIF and WebP**: for anything else VaultDB returns the
-    original, so a video's "thumbnail" would be the whole video (spike 1). Other files get an
-    icon.
+    by VaultDB, **only for PNG, JPEG, GIF and WebP**. For other files VaultDB now answers 415
+    (V5); SVG and HEIC, which it can't decode, come back unscaled. Other files get an icon.
   - Sideband returns only a listed set of VaultDB's headers, VaultDB's `nosniff`,
     sandboxing CSP, `Referrer-Policy` and `Content-Disposition` among them, and serves attachments from a separate origin if Spike 4
     finds that safer.
@@ -179,7 +178,7 @@ order is exact and nothing is missed. Spike 1 refined the rules (D8):
   body ends with a newline. VaultDB sorts properties today; it will keep the given order (V3
   in §2.5).
 
-### 2.2 Illustrative vault layout (Spike 2 decides)
+### 2.2 Vault layout (D10)
 
 ```
 <vault>/
@@ -214,8 +213,22 @@ attachments: ["[[Documents/01JF3Q8ZK7VX4M2N9P6R5T3W1Y/TEST_RESULTS.md]]"]
 Long-form Markdown…
 ```
 
-Keeping one scratchpad file per author per channel satisfies C19 directly: each author writes only
-their own file, and entries are headings or list items with stable IDs.
+**Spike 2 decided this layout (D10).** One file per post: a grouped day file broke per-post
+search, altered 968 of 10,000 bodies (pushed-down headings), rewrote 57× the bytes, and left
+published posts exposed to an editor's stale save. See
+[`spikes/02-post-layout.md`](spikes/02-post-layout.md).
+
+**Scratchpads** are one file per author per channel (C19). An entry is a `##` section,
+identified by its heading text, so Obsidian links reach it (`[[agent-build#Current focus]]`).
+- Sideband changes an entry with `edit_body` `replace_section` at the revision it last saw.
+- On a 409 it re-reads the file. If its entry is as it last wrote it, the change was
+  elsewhere, and it applies the edit again. Otherwise the entry itself changed: an **entry
+  conflict**, reported to the author and never overwritten.
+- Duplicate headings (VaultDB refuses to choose) and VaultDB conflict copies are reported to
+  the author too.
+- A renamed heading is one entry removed and another added. Changes to scratchpads, wherever
+  they come from, reach other participants as entry-level updates, from re-reading the file
+  and comparing its sections.
 
 ### 2.3 Identity and the auth layer (D3)
 
@@ -281,7 +294,9 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | ~~Raise the 4 GiB upload limit (V2).~~ Declined: a hard limit (`MAX_UPLOAD`), not configurable. | D7 is 4 GiB. | Not a gap any more: Sideband's limit matches; a 413 is final. |
 | ~~An upload's commit holds the vault write lock about 1.5 s per GB (spike 1).~~ Done: VaultDB D32 (V1). | — | Measured: posts during a 4 GiB commit wait at most 0.38 s (was 6.0 s). Replacing a large file still holds the lock for a while; Sideband never replaces attachments. |
 | ~~`create_note` sorts properties alphabetically (spike 1).~~ Done: VaultDB D33 (V3). | — | Posts now start with `type`, `id`, `channel`, `seq`. |
-| `size=` on a file that isn't a scalable image returns the whole file (spike 1). | A careless client downloads a video as its "thumbnail". | Sideband asks for `size` only for PNG, JPEG, GIF and WebP. Optional for VaultDB (V5): a way to ask for a thumbnail only. |
+| ~~`size=` on a file that isn't a scalable image returns the whole file (spike 1).~~ Done: VaultDB D34 (V5), 415 for non-images. | — | Sideband still asks for `size` only for PNG, JPEG, GIF and WebP; SVG and HEIC come back unscaled. |
+| ~~Every write costs more as the vault grows (spike 2).~~ Done: VaultDB D35 (V6). | — | Measured: `create_note` 8 ms at 10,000 notes (was 70 ms); loading 10,000 posts stays flat at ~8 ms each; with D37 (checkpoints off the write path) p95 13 ms. A write that creates a folder still costs one full sync (~430 ms at 100,000 notes, per VaultDB). |
+| ~~A conflict copy can appear without any write reporting it (spike 2).~~ Done: VaultDB D36 (V7). | — | Sideband reads `preserved_external_copy`/`preserved_external_copies` on success and `error.conflict_copies` on failure, and tells the file's owner. Copies made during VaultDB's crash recovery appear only in its log (V4). |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
 
 ## 3. Milestones
@@ -307,7 +322,8 @@ as VaultDB did.
    commit, about 0.4 s per GB). Follow `changes` while editing a scratchpad in Obsidian,
    moving a post file by hand and rebuilding the index (`reset`). Confirm the list of gaps to
    send to VaultDB, ideally through Sideband later (§24 Stage 4).
-2. **Post and scratchpad representation.** File per post vs grouped, at 10k posts: VaultDB query
+2. **Post and scratchpad representation.** _Done: see
+   [`spikes/02-post-layout.md`](spikes/02-post-layout.md) and D10._ File per post vs grouped, at 10k posts: VaultDB query
    cost, readability in Obsidian, sync friendliness. Scratchpad entry identity and concurrent
    edits.
 3. **Agent delivery.** MCP over streamable HTTP with `rmcp`, from Claude Code and from Codex,

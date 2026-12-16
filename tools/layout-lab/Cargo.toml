@@ -1,0 +1,16 @@
+[package]
+name = "layout-lab"
+version = "0.1.0"
+description = "Spike 2: post layout (file per post vs grouped) and scratchpad entries, against a VaultDB server."
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+store-lab = { path = "../store-lab" }
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "fs"] }
+ulid = "1"

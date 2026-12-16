@@ -207,7 +207,7 @@ Part 2:
 | V2 | Raise or make configurable the 4 GB upload limit (16 GB for Sideband). | D7 as first decided. | **Declined:** 4 GiB (`MAX_UPLOAD`) is a hard limit. D7 is now 4 GiB, and a 413 is final. |
 | V3 | `create_note` (and `batch`): **keep properties in the order given**. | Finding 9; notes are human-read artefacts (VaultDB C9). | **Done** (`90fbf63`, VaultDB D33). Confirmed in part 2. |
 | V4 | Log the recovery of an interrupted transaction at startup. | I reported it as silent. | **Already exists:** `vaultdb: finished N and undid M interrupted change(s)` on `vaultdb serve`'s stderr. My mistake: I searched only the `--log` file; the captured stderr had the line after both restarts. Capture stderr in deployment. |
-| V5 | Optional, low: a way to ask for a thumbnail *only if* the file is a scalable image (for example 415 instead of the original when `size` is given for anything else). | Finding 12: a client that forgets to check gets a 4 GiB "thumbnail". Sideband checks the type itself, so this only protects other clients. | Not sent yet. |
+| V5 | A way to ask for a thumbnail *only if* the file is a scalable image (415 instead of the original when `size` is given for anything else). | Finding 12: a client that forgets to check gets a 4 GiB "thumbnail". | **Done** (`a197e6c`, VaultDB D34): `size` on a file that isn't an image gives 415. SVG and HEIC, which VaultDB can't decode, still come back unchanged. |
 
 ## Decision
 

@@ -54,6 +54,8 @@ pub enum Error {
         status: u16,
         kind: String,
         message: String,
+        /// Versions VaultDB kept aside while failing (`yours` or `other`): tell the person.
+        conflict_copies: Vec<Value>,
     },
     /// The request never reached VaultDB (connection refused, DNS, …): nothing was applied.
     #[error("vaultdb unreachable: {0}")]
@@ -77,6 +79,16 @@ impl Error {
             Error::Version(_) => "version",
         }
     }
+    /// Conflict copies a failed write made (`error.conflict_copies`, VaultDB D36).
+    pub fn conflict_copies(&self) -> &[Value] {
+        match self {
+            Error::Api {
+                conflict_copies, ..
+            } => conflict_copies,
+            _ => &[],
+        }
+    }
+
     /// True when VaultDB definitely did not apply the request (C14: an error changed nothing).
     pub fn definitely_not_applied(&self) -> bool {
         matches!(
@@ -243,6 +255,7 @@ impl VaultDb {
                     status: 413,
                     kind: "too_large".into(),
                     message: format!("{len} bytes is over the 4 GiB limit (D7); not sent"),
+                    conflict_copies: vec![],
                 });
             }
             let t = self.token.read().await.clone();
@@ -277,17 +290,22 @@ async fn decode(resp: reqwest::Response) -> Result<Value, Error> {
             .map_err(|e| Error::Transport(format!("{status}: unreadable body: {e}")));
     }
     // Operation errors are JSON; pre-operation errors (400 bad JSON, 401, 403, 415) are text.
-    let (kind, message) = match serde_json::from_str::<Value>(&text) {
+    let (kind, message, conflict_copies) = match serde_json::from_str::<Value>(&text) {
         Ok(v) if v["error"].is_object() => (
             v["error"]["kind"].as_str().unwrap_or("unknown").to_string(),
             v["error"]["message"].as_str().unwrap_or("").to_string(),
+            v["error"]["conflict_copies"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
         ),
-        _ => (format!("http_{}", status.as_u16()), text),
+        _ => (format!("http_{}", status.as_u16()), text, vec![]),
     };
     Err(Error::Api {
         status: status.as_u16(),
         kind,
         message,
+        conflict_copies,
     })
 }
 
