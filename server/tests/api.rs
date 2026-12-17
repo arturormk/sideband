@@ -1,0 +1,887 @@
+//! End to end against a real `vaultdb serve` on a scratch vault (skipped when `vaultdb` isn't
+//! on PATH; set VAULTDB to use another binary). Requests go through the router with the
+//! identity headers LoginProxy would set.
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode};
+use base64::Engine;
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use sideband::app::{App, Event};
+use sideband::config::Config;
+use tower::ServiceExt;
+
+const ARTURO: &str = "11111111-1111-4111-8111-111111111111";
+const AGENT: &str = "22222222-2222-4222-8222-222222222222";
+
+struct Vault {
+    child: Child,
+    dir: PathBuf,
+    url: String,
+}
+
+impl Drop for Vault {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn vaultdb_bin() -> Option<String> {
+    let bin = std::env::var("VAULTDB").unwrap_or_else(|_| "vaultdb".into());
+    Command::new(&bin)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|_| bin)
+}
+
+async fn vault(name: &str) -> Option<Vault> {
+    let Some(bin) = vaultdb_bin() else {
+        eprintln!("vaultdb not found: skipping");
+        return None;
+    };
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("api-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("vault")).unwrap();
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let child = Command::new(bin)
+        .arg("-C")
+        .arg(dir.join("vault"))
+        .args(["serve", "--port", &port.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let v = Vault { child, dir, url };
+    for _ in 0..100 {
+        if v.dir.join("vault/.vaultdb/server.token").exists()
+            && reqwest::get(format!("{}/api", v.url)).await.is_ok()
+        {
+            return Some(v);
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("vaultdb didn't start");
+}
+
+fn config(v: &Vault, state: &str) -> Config {
+    let toml = format!(
+        r#"
+        [vaultdb]
+        url = "{}"
+        token_file = "{}"
+        [server]
+        socket = "{}"
+        state = "{}"
+        channels = ["general"]
+        [limits]
+        posts_per_minute = 1000
+        "#,
+        v.url,
+        v.dir.join("vault/.vaultdb/server.token").display(),
+        v.dir.join("sideband.sock").display(),
+        v.dir.join(state).display(),
+    );
+    let cfg: Config = toml::from_str(&toml).unwrap();
+    cfg.check().unwrap();
+    cfg
+}
+
+async fn server(v: &Vault, state: &str) -> (Arc<App>, Router) {
+    let (app, cursor) = sideband::start(config(v, state)).await.unwrap();
+    sideband::spawn_background(&app, cursor);
+    let r = sideband::api::router(app.clone());
+    (app, r)
+}
+
+struct Resp {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).unwrap_or(Value::Null)
+    }
+    fn header(&self, n: &str) -> &str {
+        self.headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+    }
+}
+
+async fn send(
+    r: &Router,
+    method: Method,
+    uri: &str,
+    user: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Body,
+) -> Resp {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(u) = user {
+        b = b
+            .header("x-auth-user-id", u)
+            .header("x-auth-session-id", "33333333-3333-4333-8333-333333333333")
+            .header("x-auth-credential", "session")
+            .header(
+                "x-auth-user-kind",
+                if u == AGENT { "service" } else { "person" },
+            );
+    }
+    for (k, v) in headers {
+        b = b.header(*k, *v);
+    }
+    let resp = r.clone().oneshot(b.body(body).unwrap()).await.unwrap();
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let body = resp
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes()
+        .to_vec();
+    Resp {
+        status,
+        headers,
+        body,
+    }
+}
+
+async fn call(
+    r: &Router,
+    method: Method,
+    uri: &str,
+    user: Option<&str>,
+    body: Option<Value>,
+) -> Resp {
+    let (h, b): (&[(&str, &str)], Body) = match body {
+        Some(v) => (
+            &[("content-type", "application/json")],
+            Body::from(v.to_string()),
+        ),
+        None => (&[], Body::empty()),
+    };
+    send(r, method, uri, user, h, b).await
+}
+
+async fn onboard(r: &Router, user: &str, handle: &str) {
+    let x = call(
+        r,
+        Method::POST,
+        "/api/me/handle",
+        Some(user),
+        Some(json!({ "handle": handle })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+}
+
+#[tokio::test]
+async fn identity_and_handles() {
+    let Some(v) = vault("identity").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+
+    assert_eq!(
+        call(&r, Method::GET, "/api/me", None, None).await.status,
+        401
+    );
+    let me = call(&r, Method::GET, "/api/me", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(me["handle"], Value::Null);
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "hi" })),
+    )
+    .await;
+    assert_eq!(
+        (x.status.as_u16(), x.json()["error"]["kind"].as_str()),
+        (403, Some("no_handle"))
+    );
+    for bad in ["A", "../x", "con", "x y"] {
+        let x = call(
+            &r,
+            Method::POST,
+            "/api/me/handle",
+            Some(ARTURO),
+            Some(json!({ "handle": bad })),
+        )
+        .await;
+        assert_eq!(x.status, 400, "{bad}");
+    }
+    onboard(&r, ARTURO, "arturo").await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/me/handle",
+        Some(ARTURO),
+        Some(json!({ "handle": "other" })),
+    )
+    .await;
+    assert_eq!(x.json()["error"]["kind"], "has_handle");
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/me/handle",
+        Some(AGENT),
+        Some(json!({ "handle": "arturo" })),
+    )
+    .await;
+    assert_eq!(x.json()["error"]["kind"], "handle_taken");
+    onboard(&r, AGENT, "claude-dev").await;
+
+    // The mapping is in the vault, readable without Sideband (C29).
+    let n = app
+        .db
+        .read_note("Participants/claude-dev.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(n["properties"]["user_id"], AGENT);
+    assert_eq!(n["properties"]["kind"], "service");
+    let all = call(&r, Method::GET, "/api/participants", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(all["participants"].as_array().unwrap().len(), 2);
+
+    // A restart loads the directory from the vault.
+    drop(app);
+    let (_app2, r2) = server(&v, "state.sqlite.2").await;
+    let me = call(&r2, Method::GET, "/api/me", Some(AGENT), None)
+        .await
+        .json();
+    assert_eq!(me["handle"], "claude-dev");
+}
+
+#[tokio::test]
+async fn publish_and_read() {
+    let Some(v) = vault("publish").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "claude-dev").await;
+
+    let mut ev = app.events.subscribe();
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(AGENT),
+        Some(json!({
+            "rationale": "Wherzdat sorts by untyped values.",
+            "summary": "ORDER BY now sorts numbers numerically.",
+            "body": "Details in [[TEST_RESULTS]].\n\n<script>alert(1)</script>",
+            "tags": ["query", "#breaking-change"],
+            "mentions": ["@arturo"],
+            "documents": [{ "name": "TEST_RESULTS.md", "content": "# Results\n\nall pass" }],
+        })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p1 = x.json();
+    assert_eq!(p1["seq"], 1);
+    match tokio::time::timeout(Duration::from_secs(2), ev.recv())
+        .await
+        .unwrap()
+        .unwrap()
+    {
+        Event::Post { seq, author, .. } => assert_eq!((seq, author.as_str()), (1, "claude-dev")),
+        e => panic!("{e:?}"),
+    }
+
+    // The file in the vault: properties in their order, body as sent.
+    let n = app
+        .db
+        .read_note(p1["path"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let content = n["content"].as_str().unwrap();
+    let keys: Vec<&str> = content
+        .lines()
+        .skip(1)
+        .take(6)
+        .map(|l| l.split(':').next().unwrap())
+        .collect();
+    assert_eq!(
+        keys,
+        ["type", "id", "channel", "seq", "author", "published"]
+    );
+    assert!(
+        content.contains("<script>alert(1)</script>"),
+        "the vault keeps the body as written"
+    );
+
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "thanks", "reply_to": p1["id"] })),
+    )
+    .await;
+    assert_eq!(x.json()["seq"], 2);
+    let bad = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "x", "mentions": ["nobody"] })),
+    )
+    .await;
+    assert_eq!(bad.status, 400);
+    let bad = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "x", "author": "claude-dev" })),
+    )
+    .await;
+    assert_eq!(
+        bad.status.as_u16() / 100,
+        4,
+        "identity never comes from the body (C38)"
+    );
+    assert_eq!(
+        call(
+            &r,
+            Method::POST,
+            "/api/channels/nope/posts",
+            Some(ARTURO),
+            Some(json!({ "body": "x" }))
+        )
+        .await
+        .status,
+        404
+    );
+
+    // Summaries only, then since 1, full.
+    let s = call(
+        &r,
+        Method::GET,
+        "/api/channels/general/posts?detail=summary",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(s["last_seq"], 2);
+    let first = &s["posts"][0];
+    assert_eq!(first["summary"], "ORDER BY now sorts numbers numerically.");
+    assert!(first.get("body").is_none() && first.get("html").is_none());
+    assert_eq!(first["tags"], json!(["query", "breaking-change"]));
+    assert_eq!(first["attachments"][0]["kind"], "markdown");
+    let since = call(
+        &r,
+        Method::GET,
+        "/api/channels/general/posts?after=1",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(since["posts"].as_array().unwrap().len(), 1);
+    assert_eq!(since["posts"][0]["author"], "arturo");
+    let full = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{}", p1["id"].as_str().unwrap()),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let html = full["html"].as_str().unwrap();
+    assert!(!html.contains("<script"), "{html}");
+    assert!(
+        html.contains("href=\"/vault/Channels/general/Documents/"),
+        "the wikilink resolves: {html}"
+    );
+
+    // The document, as a note.
+    let doc = full["attachments"][0]["path"].as_str().unwrap();
+    let note = call(
+        &r,
+        Method::GET,
+        &format!("/api/notes/{doc}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert!(note["html"].as_str().unwrap().contains("all pass"));
+}
+
+#[tokio::test]
+async fn attachments() {
+    let Some(v) = vault("files").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "claude-dev").await;
+
+    let d = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let id = d["id"].as_str().unwrap().to_string();
+
+    // PUT: a PNG and a script.
+    let png: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc\xf8\xcf\xc0\0\0\x03\x01\x01\0\xc9\xfe\x92\xef\0\0\0\0IEND\xaeB`\x82";
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/My%20Photo.png"),
+        Some(ARTURO),
+        &[("content-length", &png.len().to_string())],
+        Body::from(png),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+    assert_eq!(x.json()["name"], "My-Photo.png");
+    let js = b"alert(document.cookie)";
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/evil.js"),
+        Some(ARTURO),
+        &[("content-length", &js.len().to_string())],
+        Body::from(&js[..]),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    // Not someone else's draft; no file without an extension; no Markdown.
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/x.png"),
+        Some(AGENT),
+        &[("content-length", "3")],
+        Body::from("abc"),
+    )
+    .await;
+    assert_eq!(x.status, 404);
+    for bad in ["README", "notes.md"] {
+        let x = send(
+            &r,
+            Method::PUT,
+            &format!("/api/drafts/{id}/files/{bad}"),
+            Some(ARTURO),
+            &[("content-length", "3")],
+            Body::from("abc"),
+        )
+        .await;
+        assert_eq!(x.status, 400, "{bad}");
+    }
+
+    // tus: create, then send the bytes; an open upload holds the publish back.
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+    let meta = format!("draft {},filename {}", b64(&id), b64("clip.txt"));
+    let x = send(
+        &r,
+        Method::POST,
+        "/uploads",
+        Some(ARTURO),
+        &[
+            ("tus-resumable", "1.0.0"),
+            ("upload-length", "11"),
+            ("upload-metadata", &meta),
+        ],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(x.status, 201, "{}", String::from_utf8_lossy(&x.body));
+    let loc = x.header("location").to_string();
+    assert!(loc.starts_with("/uploads/"));
+    let held = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "draft": id, "body": "x" })),
+    )
+    .await;
+    assert_eq!(held.json()["error"]["kind"], "uploading");
+    assert_eq!(
+        send(
+            &r,
+            Method::HEAD,
+            &loc,
+            Some(AGENT),
+            &[("tus-resumable", "1.0.0")],
+            Body::empty()
+        )
+        .await
+        .status,
+        404
+    );
+    let x = send(
+        &r,
+        Method::PATCH,
+        &loc,
+        Some(ARTURO),
+        &[
+            ("tus-resumable", "1.0.0"),
+            ("upload-offset", "0"),
+            ("content-type", "application/offset+octet-stream"),
+            ("content-length", "11"),
+        ],
+        Body::from("hello world"),
+    )
+    .await;
+    assert_eq!(x.status, 204, "{}", String::from_utf8_lossy(&x.body));
+
+    let p = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "draft": id, "body": "see ![[My-Photo.png]]" })),
+    )
+    .await;
+    assert_eq!(p.status, 200, "{}", p.json());
+    let post = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let names: Vec<&str> = post["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["My-Photo.png", "evil.js", "clip.txt"]);
+    assert!(
+        post["html"]
+            .as_str()
+            .unwrap()
+            .contains("<img src=\"/files/Channels/general/Documents/")
+    );
+    // A published draft takes no more files.
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/late.png"),
+        Some(ARTURO),
+        &[("content-length", "3")],
+        Body::from("abc"),
+    )
+    .await;
+    assert_eq!(x.status, 409);
+
+    // Downloads: Sideband's own protective headers; scripts are inert downloads (D12).
+    let base = format!("/files/Channels/general/Documents/{id}");
+    let img = send(
+        &r,
+        Method::GET,
+        &format!("{base}/My-Photo.png"),
+        Some(AGENT),
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(img.status, 200);
+    assert_eq!(img.header("content-type"), "image/png");
+    assert_eq!(
+        img.header("content-security-policy"),
+        sideband::files::SANDBOX_CSP
+    );
+    assert_eq!(img.header("x-content-type-options"), "nosniff");
+    assert_eq!(img.header("cross-origin-resource-policy"), "same-origin");
+    let s = send(
+        &r,
+        Method::GET,
+        &format!("{base}/evil.js"),
+        Some(AGENT),
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s.header("content-type"), "application/octet-stream");
+    assert!(s.header("content-disposition").starts_with("attachment"));
+    let part = send(
+        &r,
+        Method::GET,
+        &format!("{base}/clip.txt"),
+        Some(AGENT),
+        &[("range", "bytes=6-")],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(
+        (part.status.as_u16(), part.body.as_slice()),
+        (206, &b"world"[..])
+    );
+    for hidden in [
+        "/files/.vaultdb/server.token",
+        "/files/a/%2E%2E/.vaultdb/server.token",
+        "/files/a/../b.png",
+    ] {
+        let x = send(&r, Method::GET, hidden, Some(AGENT), &[], Body::empty()).await;
+        assert_eq!(x.status, 404, "{hidden}");
+    }
+    assert_eq!(
+        send(
+            &r,
+            Method::GET,
+            &format!("{base}/My-Photo.png"),
+            None,
+            &[],
+            Body::empty()
+        )
+        .await
+        .status,
+        401
+    );
+}
+
+#[tokio::test]
+async fn scratchpad_entries() {
+    let Some(v) = vault("scratch").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    let url = "/api/channels/general/scratchpad";
+
+    let x = call(
+        &r,
+        Method::PUT,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "Current focus", "text": "spike 4", "expected": null })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = call(
+        &r,
+        Method::PUT,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "Open questions", "text": "- PDF in Safari?" })),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let x = call(
+        &r,
+        Method::PUT,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "Current focus", "text": "M2", "expected": "spike 4" })),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let bad = call(
+        &r,
+        Method::PUT,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "X", "text": "a\n## split" })),
+    )
+    .await;
+    assert_eq!(bad.status, 400);
+
+    // Someone edits the entry in Obsidian (here: straight through VaultDB).
+    let path = "Channels/general/Scratchpad/arturo.md";
+    let n = app.db.read_note(path).await.unwrap().unwrap();
+    let mut ev = app.events.subscribe();
+    app.db
+        .write("edit_body", json!({ "path": path, "expected_revision": n["revision"],
+            "edits": [{ "op": "replace_section", "heading": "## Current focus", "text": "M2, and the web client" }] }))
+        .await
+        .unwrap();
+    // The follower tells clients (an external change to a scratchpad).
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Scratchpad { author, .. }) = ev.recv().await {
+                return author;
+            }
+        }
+    })
+    .await
+    .expect("scratchpad event");
+    assert_eq!(got, "arturo");
+
+    // A client that saw the old text gets an entry conflict, never an overwrite.
+    let x = call(
+        &r,
+        Method::PUT,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "Current focus", "text": "mine", "expected": "M2" })),
+    )
+    .await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["current"], "M2, and the web client");
+
+    let list = call(&r, Method::GET, url, Some(ARTURO), None).await.json();
+    let entries = &list["scratchpads"][0]["entries"];
+    assert_eq!(entries.as_array().unwrap().len(), 2);
+    assert_eq!(entries[1]["heading"], "Open questions");
+
+    let x = call(
+        &r,
+        Method::DELETE,
+        url,
+        Some(ARTURO),
+        Some(json!({ "heading": "Open questions", "expected": "- PDF in Safari?" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let n = app.db.read_note(path).await.unwrap().unwrap();
+    let content = n["content"].as_str().unwrap();
+    assert!(
+        content.ends_with("## Current focus\n\nM2, and the web client\n"),
+        "{content:?}"
+    );
+}
+
+#[tokio::test]
+async fn state_is_rebuilt_from_the_vault() {
+    let Some(v) = vault("rebuild").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    for i in 0..3 {
+        let x = call(
+            &r,
+            Method::POST,
+            "/api/channels/general/posts",
+            Some(ARTURO),
+            Some(json!({ "body": format!("post {i}") })),
+        )
+        .await;
+        assert_eq!(x.status, 200);
+    }
+    drop(app);
+    // A new, empty state: the sequence log comes back from the posts in the vault.
+    let (_app, r2) = server(&v, "fresh.sqlite").await;
+    let s = call(
+        &r2,
+        Method::GET,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(s["last_seq"], 3);
+    assert_eq!(s["posts"][2]["body"], "post 2\n");
+    let x = call(
+        &r2,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "after" })),
+    )
+    .await;
+    assert_eq!(x.json()["seq"], 4);
+}
+
+#[tokio::test]
+async fn pages_and_login() {
+    let Some(v) = vault("web").await else { return };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    let page = call(&r, Method::GET, "/login", None, None).await;
+    assert_eq!(page.status, 200);
+    let csp = page.header("content-security-policy");
+    assert!(
+        csp.contains("script-src 'nonce-")
+            && csp.contains("'strict-dynamic'")
+            && csp.contains("object-src 'none'"),
+        "{csp}"
+    );
+    assert_eq!(page.header("cache-control"), "no-store");
+
+    // Without LoginProxy's endpoint handling: refused.
+    let x = send(
+        &r,
+        Method::POST,
+        "/login",
+        None,
+        &[("content-type", "application/x-www-form-urlencoded")],
+        Body::from("next=%2Fc%2Fgeneral"),
+    )
+    .await;
+    assert_eq!(x.status, 400);
+    let lp = |result: &'static str| {
+        [
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("x-auth-operation", "login"),
+            ("x-auth-result", result),
+        ]
+    };
+    let ok = send(
+        &r,
+        Method::POST,
+        "/login",
+        Some(ARTURO),
+        &lp("success"),
+        Body::from("next=%2Fc%2Fgeneral"),
+    )
+    .await;
+    assert_eq!(
+        (ok.status.as_u16(), ok.header("location")),
+        (303, "/c/general")
+    );
+    let evil = send(
+        &r,
+        Method::POST,
+        "/login",
+        Some(ARTURO),
+        &lp("success"),
+        Body::from("next=%2F%2Fevil.example"),
+    )
+    .await;
+    assert_eq!(evil.header("location"), "/");
+    let fail = send(
+        &r,
+        Method::POST,
+        "/login",
+        None,
+        &lp("failure"),
+        Body::from("next=%2Fc%2Fgeneral"),
+    )
+    .await;
+    assert_eq!(
+        fail.header("location"),
+        "/login?error=1&next=%2Fc%2Fgeneral"
+    );
+}

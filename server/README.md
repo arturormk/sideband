@@ -1,0 +1,60 @@
+# sideband (server)
+
+The Sideband server (PLAN.md §2, M2). One server per vault (D2). It reaches the vault only
+through `vaultdb serve`'s JSON API (D1), and is reached only through LoginProxy on a Unix
+socket (D11). Deployment: [`deploy/README.md`](../deploy/README.md).
+
+```sh
+cargo build --release -p sideband
+sideband check --config sideband.toml     # parse the configuration, reach VaultDB
+sideband serve --config sideband.toml
+cargo test -p sideband                    # integration tests need `vaultdb` on PATH (or VAULTDB=)
+```
+
+For development without LoginProxy, a `[dev]` section adds a loopback TCP listener on which
+every request carries one configured identity (see `deploy/sideband.toml.example`).
+
+## Modules
+
+| Module | What |
+|---|---|
+| `vaultdb` | Thin VaultDB client: token source, version check, error kinds (`Unsent` = nothing applied, `Transport` = unknown), `busy` retries, streamed `PUT`. |
+| `state` | Sideband's SQLite: sequence log, drafts, uploads, own writes, the `changes` cursor. Rebuildable from the vault. |
+| `identity`, `participants` | LoginProxy's `X-Auth-*` headers → caller; handles and `Participants/<handle>.md`. |
+| `posts` | Publishing (D8: channel lock, gapless seqs, one `batch` as the commit point, recovery) and reading from the sequence log. |
+| `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
+| `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
+| `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
+| `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
+| `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
+
+## API
+
+JSON in and out. Errors are `{"error": {"kind", "message", …}}`. Every route needs
+LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_handle`).
+
+| Route | |
+|---|---|
+| `GET /api/me` | `user_id`, `kind`, `handle` (null until chosen). |
+| `POST /api/me/handle` `{handle}` | Choose the handle, once. 409 `has_handle`, `handle_taken`. |
+| `GET /api/participants`, `GET /api/participants/{handle}` | The directory; a profile with its Markdown rendered. |
+| `GET /api/channels` | Configured channels with topic, description and `last_seq`. |
+| `GET /api/channels/{ch}/posts?after=N` | Posts after seq N, oldest first ("since N"). |
+| `GET /api/channels/{ch}/posts?before=N&limit=50` | The newest posts before N (default: the newest). |
+| … `&detail=summary` | Without `body` and `html` (summaries first, §12). |
+| `POST /api/channels/{ch}/posts` | `{body, rationale?, summary?, reply_to?, tags?, mentions?, documents?: [{name, content}], draft?}` → `{id, seq, path, published}`. 409 `uploading` while a draft's upload is open; 429 `rate_limited`. |
+| `GET /api/posts/{id}` | One post with `body`, `html`, `attachments` (`url`, `kind`, `view` for Markdown). |
+| `POST /api/channels/{ch}/drafts` | A draft id, for uploading files before publishing. |
+| `GET`, `DELETE /api/drafts/{id}` | The draft's files and open uploads; discard it (files to `.trash/`). |
+| `PUT /api/drafts/{id}/files/{name}` | Upload one file (needs `Content-Length`, ≤ 4 GiB). The name is made safe and must have an extension. |
+| `DELETE /api/drafts/{id}/files/{name}` | Remove a file from the draft. |
+| `OPTIONS`, `POST /uploads`; `HEAD`, `PATCH`, `DELETE`, `GET /uploads/{id}` | tus 1.0 (resumable), metadata `draft` and `filename`. |
+| `GET /files/{path}` | Vault files: `Range`, `rev`, `size` (thumbnails), `download`. |
+| `GET /api/notes/{path}` | Any note, rendered (every member reads the whole vault, D2). |
+| `POST /api/render` `{markdown, channel?}` | The composer's preview. |
+| `GET /api/channels/{ch}/scratchpad` | Every participant's entries, rendered. |
+| `PUT /api/channels/{ch}/scratchpad` `{heading, text, expected?}` | Add or change one of your entries. `expected`: the text you last saw (`null`: new). 409 `entry_conflict` with `current`. |
+| `DELETE /api/channels/{ch}/scratchpad` `{heading, expected?}` | Remove one of your entries. |
+| `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `scratchpad`, `participant`, `external`, `lagged`. Catch up with `?after=`. |
+| `GET /`, `/login`, `/c/…`, `/vault/…`; `/assets/…` | The web client. |
+| `POST /login`, `POST /logout` | After LoginProxy performed them: 303 to `next` (local paths only) or `/login?error=1`; JSON with `Accept: application/json`. |

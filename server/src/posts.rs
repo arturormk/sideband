@@ -1,0 +1,661 @@
+//! Publishing and reading posts (PLAN.md §2.1, D8, D10).
+//!
+//! draft → binary attachments (tus or PUT, never replacing) → publish: channel lock →
+//! settle any pending seq → allocate the next seq (pending) → one `batch` of `create_note`
+//! (Markdown documents + the post) = the commit point → mark published → notify.
+//! "Since N" and history come from Sideband's sequence log, never from polling VaultDB.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use anyhow::{Context, bail};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::app::{ApiError, ApiResult, App, Event, now};
+use crate::names;
+use crate::participants::Member;
+use crate::render::encode_path;
+use crate::state::{DraftFile, LogEntry, Pending};
+
+pub fn channel_dir(channel: &str) -> String {
+    format!("Channels/{channel}")
+}
+
+pub fn documents_dir(channel: &str, id: &str) -> String {
+    format!("{}/Documents/{id}", channel_dir(channel))
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostInput {
+    /// A draft holding uploaded files; its id becomes the post's.
+    pub draft: Option<String>,
+    pub rationale: Option<String>,
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub body: String,
+    pub reply_to: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub mentions: Vec<String>,
+    /// Markdown documents, written in the post's batch (D8).
+    #[serde(default)]
+    pub documents: Vec<DocumentInput>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocumentInput {
+    pub name: String,
+    pub content: String,
+}
+
+fn opt_text(v: &Option<String>) -> Option<String> {
+    v.as_ref()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// A new draft: an id for the post-to-be, so files can be uploaded before it is published.
+pub fn new_draft(app: &App, m: &Member, channel: &str) -> ApiResult<Value> {
+    if !app.has_channel(channel) {
+        return Err(ApiError::not_found("no such channel"));
+    }
+    let id = ulid::Ulid::new().to_string();
+    let created = now();
+    app.st.new_draft(&id, channel, &m.handle, &created)?;
+    Ok(json!({ "id": id, "channel": channel, "created": created,
+               "expires_hours": app.cfg.limits.draft_hours }))
+}
+
+/// The caller's open draft, or an error saying why not.
+pub fn own_draft(app: &App, m: &Member, id: &str) -> ApiResult<crate::state::Draft> {
+    if !names::is_ulid(id) {
+        return Err(ApiError::not_found("no such draft"));
+    }
+    let d = app
+        .st
+        .draft(id)?
+        .filter(|d| d.author == m.handle)
+        .ok_or_else(|| ApiError::not_found("no such draft"))?;
+    if d.status != "open" {
+        return Err(ApiError::new(
+            409,
+            "draft_closed",
+            format!("the draft is {}", d.status),
+        ));
+    }
+    Ok(d)
+}
+
+/// The files of a draft, settling uploads that finished while Sideband wasn't looking.
+pub async fn draft_files(app: &App, draft: &str) -> ApiResult<(Vec<DraftFile>, Vec<String>)> {
+    let mut files = app.st.draft_files(draft)?;
+    let mut uploading = vec![];
+    for u in app.st.draft_uploads(draft)? {
+        if u.status != "open" || files.iter().any(|f| f.path == u.path) {
+            continue;
+        }
+        match app.db.read_note(&u.path).await? {
+            Some(n) => {
+                let rev = n["revision"].as_str().unwrap_or_default().to_string();
+                crate::uploads::committed(app, &u, &rev)?;
+                files = app.st.draft_files(draft)?;
+            }
+            None => uploading.push(u.name.clone()),
+        }
+    }
+    Ok((files, uploading))
+}
+
+pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> ApiResult<Value> {
+    if !app.has_channel(channel) {
+        return Err(ApiError::not_found("no such channel"));
+    }
+    let lim = &app.cfg.limits;
+    let rationale = opt_text(&input.rationale);
+    let summary = opt_text(&input.summary);
+    if input.body.trim().is_empty() && summary.is_none() && input.documents.is_empty() {
+        return Err(ApiError::bad(
+            "a post needs a body, a summary or a document",
+        ));
+    }
+    if input.body.len() > lim.max_body_bytes {
+        return Err(ApiError::new(413, "too_large", "the body is too long"));
+    }
+    if rationale.as_ref().is_some_and(|r| r.chars().count() > 2000)
+        || summary.as_ref().is_some_and(|s| s.chars().count() > 4000)
+    {
+        return Err(ApiError::bad(
+            "rationale (2,000) or summary (4,000 characters) too long",
+        ));
+    }
+    let mut tags = vec![];
+    for t in &input.tags {
+        let t = t.trim().trim_start_matches('#');
+        names::check_tag(t).map_err(|e| ApiError::bad(e.to_string()))?;
+        if !tags.iter().any(|x: &String| x == t) {
+            tags.push(t.to_string());
+        }
+    }
+    let mut mentions = vec![];
+    {
+        let people = app.people.read().unwrap();
+        for h in &input.mentions {
+            let h = h.trim().trim_start_matches('@');
+            if people.by_handle(h).is_none() {
+                return Err(ApiError::bad(format!("no participant {h:?} to mention")));
+            }
+            if !mentions.iter().any(|x: &String| x == h) {
+                mentions.push(h.to_string());
+            }
+        }
+    }
+    if let Some(r) = &input.reply_to
+        && app.st.post_by_id(r)?.is_none()
+    {
+        return Err(ApiError::bad("reply_to: no such post"));
+    }
+    if input.documents.len() > 20 {
+        return Err(ApiError::bad("at most 20 documents per post"));
+    }
+    app.allow(&m.handle, "post", lim.posts_per_minute)?;
+
+    // The post's id: the draft's, or a new one.
+    let (id, mut files) = match &input.draft {
+        Some(d) => {
+            let draft = own_draft(app, m, d)?;
+            if draft.channel != channel {
+                return Err(ApiError::bad("the draft belongs to another channel"));
+            }
+            let (files, uploading) = draft_files(app, d).await?;
+            if !uploading.is_empty() {
+                return Err(ApiError::new(409, "uploading", "files are still uploading")
+                    .with(json!({ "files": uploading })));
+            }
+            (d.clone(), files)
+        }
+        None => {
+            let id = ulid::Ulid::new().to_string();
+            app.st.new_draft(&id, channel, &m.handle, &now())?;
+            (id, vec![])
+        }
+    };
+    let mut names_used: HashSet<String> = files.iter().map(|f| f.name.to_lowercase()).collect();
+    for d in &input.documents {
+        let name = names::file_name(&d.name).map_err(|e| ApiError::bad(e.to_string()))?;
+        let name = if name.to_lowercase().ends_with(".md") {
+            name
+        } else {
+            format!("{name}.md")
+        };
+        if !names_used.insert(name.to_lowercase()) {
+            return Err(ApiError::bad(format!("two documents named {name}")));
+        }
+        if d.content.len() > lim.max_body_bytes {
+            return Err(ApiError::new(
+                413,
+                "too_large",
+                format!("{name} is too long"),
+            ));
+        }
+        files.push(DraftFile {
+            path: format!("{}/{name}", documents_dir(channel, &id)),
+            name,
+            kind: "markdown".into(),
+            revision: None,
+            content: Some(d.content.clone()),
+        });
+    }
+
+    let fields = Fields {
+        rationale,
+        summary,
+        body: input.body,
+        reply_to: input.reply_to,
+        tags,
+        mentions,
+    };
+    let out = commit(app, channel, &id, &m.handle, &files, fields).await?;
+    Ok(out)
+}
+
+struct Fields {
+    rationale: Option<String>,
+    summary: Option<String>,
+    body: String,
+    reply_to: Option<String>,
+    tags: Vec<String>,
+    mentions: Vec<String>,
+}
+
+/// Steps 3–5 of PLAN.md §2.1, under the channel's lock.
+async fn commit(
+    app: &App,
+    channel: &str,
+    id: &str,
+    author: &str,
+    files: &[DraftFile],
+    f: Fields,
+) -> ApiResult<Value> {
+    let lock = app.channel_lock(channel);
+    let _guard = lock.lock().await;
+
+    // An earlier publish in this channel had an unknown outcome: settle it first, or refuse
+    // (VaultDB unreachable) without allocating, so seqs stay gapless.
+    for p in app
+        .st
+        .pending()?
+        .into_iter()
+        .filter(|p| p.channel == channel)
+        .rev()
+    {
+        let r = settle(app, &p)
+            .await
+            .context("an earlier post in this channel is unsettled")?;
+        tracing::info!("settled before publishing: {r}");
+    }
+
+    let ts = chrono::Utc::now();
+    let stamp = ts.format("%Y%m%dT%H%M%SZ").to_string();
+    let month = ts.format("%Y-%m").to_string();
+    let published = ts.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let (seq, path) = app.st.alloc_seq(channel, id, |seq| {
+        format!(
+            "{}/Posts/{month}/{stamp}-{seq:06}-{author}.md",
+            channel_dir(channel)
+        )
+    })?;
+
+    // Frontmatter for triage, in a deliberate order; the body is the long form (D10).
+    let mut props = json!({
+        "type": "sideband-post",
+        "id": id,
+        "channel": channel,
+        "seq": seq,
+        "author": author,
+        "published": published,
+    });
+    if let Some(r) = &f.rationale {
+        props["rationale"] = json!(r);
+    }
+    if let Some(s) = &f.summary {
+        props["summary"] = json!(s);
+    }
+    if let Some(r) = &f.reply_to {
+        props["reply_to"] = json!(r);
+    }
+    if !f.mentions.is_empty() {
+        props["mentions"] = json!(f.mentions);
+    }
+    if !f.tags.is_empty() {
+        props["tags"] = json!(f.tags);
+    }
+    if !files.is_empty() {
+        props["attachments"] = json!(
+            files
+                .iter()
+                .map(|f| format!("[[{}]]", f.path))
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut steps: Vec<Value> = files
+        .iter()
+        .filter(|f| f.kind == "markdown")
+        .map(|f| {
+            let mut body = f.content.clone().unwrap_or_default();
+            if !body.ends_with('\n') {
+                body.push('\n');
+            }
+            json!({ "op": "create_note", "path": f.path, "body": body })
+        })
+        .collect();
+    let mut body = f.body;
+    if !body.is_empty() && !body.ends_with('\n') {
+        body.push('\n');
+    }
+    steps.push(json!({ "op": "create_note", "path": path, "properties": props, "body": body }));
+    let paths: Vec<String> = steps
+        .iter()
+        .map(|s| s["path"].as_str().unwrap().to_string())
+        .collect();
+    for p in &paths {
+        app.st.write_in_flight(p, &now())?;
+    }
+
+    let res = match app.db.write("batch", json!({ "steps": steps })).await {
+        Ok(v) => v,
+        Err(e) if e.definitely_not_applied() => {
+            // Nothing was written (C14): give the seq back; no gap.
+            for p in &paths {
+                app.st.write_abandoned(p)?;
+            }
+            app.st.release_seq(channel, seq)?;
+            tracing::warn!("publish {channel}: nothing written, seq {seq} released: {e}");
+            return Err(e.into());
+        }
+        Err(e) => {
+            // Unknown outcome: left pending; settled from the vault before the next publish.
+            tracing::warn!("publish {channel} seq {seq}: outcome unknown, left pending: {e}");
+            return Err(e.into());
+        }
+    };
+    let mut post_rev = None;
+    for fr in res["files"]
+        .as_array()
+        .context("batch result without files")?
+    {
+        let (p, r) = (
+            fr["path"].as_str().unwrap_or(""),
+            fr["revision"].as_str().unwrap_or(""),
+        );
+        app.st.write_done(p, r)?;
+        if p == path {
+            post_rev = Some(r.to_string());
+        }
+    }
+    let post_rev = post_rev.context("batch result lacks the post")?;
+    app.st
+        .mark_published(channel, seq, &post_rev, &published, Some(id))?;
+    if let Some(w) = res["warning"].as_str() {
+        tracing::warn!("publish {channel} seq {seq}: {w}");
+    }
+    {
+        let mut idx = app.files.write().unwrap();
+        for p in paths {
+            idx.insert(p);
+        }
+    }
+    app.emit(Event::Post {
+        channel: channel.into(),
+        seq,
+        id: id.into(),
+        author: author.into(),
+    });
+    tracing::info!("published {channel} seq {seq} by {author}");
+    Ok(json!({ "id": id, "channel": channel, "seq": seq, "path": path, "published": published }))
+}
+
+/// Settle one pending seq from what is on disk. A pending seq is always the last of its
+/// channel when this runs (startup, or under the channel lock before allocating), so
+/// releasing it leaves no gap.
+async fn settle(app: &App, p: &Pending) -> anyhow::Result<String> {
+    match app.db.read_note(&p.path).await? {
+        Some(note) => {
+            if note["properties"]["id"].as_str() != Some(p.id.as_str()) {
+                bail!(
+                    "{}: exists but is not post {}; refusing to guess",
+                    p.path,
+                    p.id
+                );
+            }
+            let rev = note["revision"].as_str().unwrap_or("").to_string();
+            app.st.write_done(&p.path, &rev)?;
+            let at = note["properties"]["published"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            app.st
+                .mark_published(&p.channel, p.seq, &rev, &at, Some(&p.id))?;
+            Ok(format!(
+                "{} seq {}: post on disk → published",
+                p.channel, p.seq
+            ))
+        }
+        None => {
+            app.st.write_abandoned(&p.path)?;
+            app.st.release_seq(&p.channel, p.seq)?;
+            Ok(format!(
+                "{} seq {}: no post on disk → released (no gap)",
+                p.channel, p.seq
+            ))
+        }
+    }
+}
+
+/// Startup recovery (PLAN.md §2.1), before anything is served.
+pub async fn reconcile(app: &App) -> anyhow::Result<Vec<String>> {
+    let mut report = vec![];
+    // Highest seq first: each is then the last of its channel when settled.
+    let mut pending = app.st.pending()?;
+    pending.sort_by(|a, b| (&a.channel, b.seq).cmp(&(&b.channel, a.seq)));
+    for p in &pending {
+        report.push(settle(app, p).await?);
+    }
+    // In-flight writes left by a crash: did they reach the disk?
+    for path in app.st.in_flight_writes()? {
+        if app.st.upload_path_open(&path)? {
+            continue; // an upload still in progress; its commit records it
+        }
+        match app.db.read_note(&path).await? {
+            Some(n) => {
+                app.st
+                    .write_done(&path, n["revision"].as_str().unwrap_or(""))?;
+                report.push(format!("{path}: in-flight write found on disk → own"));
+            }
+            None => {
+                app.st.write_abandoned(&path)?;
+                report.push(format!("{path}: in-flight write not on disk → forgotten"));
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Bring the sequence log up to date with the posts in the vault (Sideband's state is not
+/// knowledge: if it was lost, or posts arrived by sync, the vault decides).
+pub async fn import_from_vault(app: &App) -> anyhow::Result<usize> {
+    let rows = app
+        .db
+        .query_all(
+            "SELECT path, channel, seq, id, published, revision FROM documents
+             WHERE type = 'sideband-post' AND path > :after ORDER BY path",
+            json!({}),
+        )
+        .await?;
+    let mut n = 0;
+    for r in rows {
+        let s = |i: usize| {
+            r[i].as_str()
+                .map(str::to_string)
+                .or_else(|| (!r[i].is_null()).then(|| r[i].to_string()))
+        };
+        let (Some(path), Some(channel), Some(seq), Some(id)) = (s(0), s(1), s(2), s(3)) else {
+            continue;
+        };
+        let Ok(seq) = seq.trim_matches('"').parse::<i64>() else {
+            continue;
+        };
+        if !app.has_channel(&channel)
+            || !names::is_ulid(&id)
+            || !path.starts_with(&format!("{}/Posts/", channel_dir(&channel)))
+        {
+            continue;
+        }
+        let e = LogEntry {
+            channel,
+            seq,
+            id,
+            path,
+            revision: s(5),
+            published: s(4),
+        };
+        if app.st.import_post(&e)? {
+            n += 1;
+        } else if app.st.post_by_id(&e.id)?.is_none() {
+            tracing::warn!(
+                "{}: seq {} of {} is already another post's; not imported",
+                e.path,
+                e.seq,
+                e.channel
+            );
+        }
+    }
+    Ok(n)
+}
+
+// --- reading -----------------------------------------------------------------
+
+/// `[[path]]` → `path`.
+fn link_path(v: &Value) -> Option<String> {
+    let s = v.as_str()?.trim();
+    let inner = s.strip_prefix("[[")?.strip_suffix("]]")?;
+    Some(inner.split('|').next()?.to_string())
+}
+
+fn file_kind(path: &str) -> &'static str {
+    let ext = path
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "avif" | "svg" => "image",
+        "mp4" | "m4v" | "webm" | "mov" => "video",
+        "mp3" | "m4a" | "ogg" | "oga" | "opus" | "wav" | "flac" => "audio",
+        "pdf" => "pdf",
+        "md" => "markdown",
+        _ => "file",
+    }
+}
+
+/// A post as clients get it, with its body and rendered HTML.
+fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
+    let p = &note["properties"];
+    let body = note["body"].as_str().unwrap_or("");
+    let dir = e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    let attachments: Vec<Value> = p["attachments"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(link_path)
+                .filter(|p| names::safe_vault_path(p))
+                .map(|path| {
+                    let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+                    let kind = file_kind(&path);
+                    let mut v = json!({ "path": path, "name": name, "kind": kind,
+                                        "url": format!("/files/{}", encode_path(&path)) });
+                    if kind == "markdown" {
+                        v["view"] = json!(format!("/vault/{}", encode_path(&path)));
+                    }
+                    v
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let list = |k: &str| p[k].as_array().cloned().unwrap_or_default();
+    json!({
+        "id": e.id,
+        "channel": e.channel,
+        "seq": e.seq,
+        "author": p["author"],
+        "published": p["published"],
+        "rationale": p["rationale"],
+        "summary": p["summary"],
+        "reply_to": p["reply_to"],
+        "mentions": list("mentions"),
+        "tags": list("tags"),
+        "attachments": attachments,
+        "path": e.path,
+        "body": body,
+        "html": app.render(body, dir),
+    })
+}
+
+/// Posts for log entries, from the cache or the vault, in order.
+async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResult<Vec<Value>> {
+    let key = |e: &LogEntry| format!("{}@{}", e.path, e.revision.as_deref().unwrap_or(""));
+    let missing: Vec<String> = {
+        let c = app.post_cache.lock().unwrap();
+        entries
+            .iter()
+            .filter(|e| !c.contains_key(&key(e)))
+            .map(|e| e.path.clone())
+            .collect()
+    };
+    if !missing.is_empty() {
+        let notes = app.db.read_many(&missing).await?;
+        let mut c = app.post_cache.lock().unwrap();
+        if c.len() > 5000 {
+            c.clear();
+        }
+        for n in notes {
+            let path = n["path"].as_str().unwrap_or_default();
+            if let Some(e) = entries.iter().find(|e| e.path == path) {
+                // Cache only the revision Sideband published; an external edit is read fresh.
+                let v = Arc::new(post_json(app, e, &n));
+                let rev = n["revision"].as_str();
+                let k = if rev == e.revision.as_deref() {
+                    key(e)
+                } else {
+                    format!("{path}@external")
+                };
+                c.insert(k, v);
+            }
+        }
+    }
+    let c = app.post_cache.lock().unwrap();
+    Ok(entries
+        .iter()
+        .map(|e| {
+            let found = c
+                .get(&key(e))
+                .or_else(|| c.get(&format!("{}@external", e.path)));
+            match found {
+                Some(v) => {
+                    let mut v = (**v).clone();
+                    if !full {
+                        let o = v.as_object_mut().unwrap();
+                        o.remove("body");
+                        o.remove("html");
+                    }
+                    v
+                }
+                None => json!({ "id": e.id, "channel": e.channel, "seq": e.seq, "path": e.path,
+                                "missing": true }),
+            }
+        })
+        .collect())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ListQuery {
+    /// Posts after this seq ("since N"), oldest first.
+    pub after: Option<i64>,
+    /// Otherwise the newest posts before this seq (default: the newest).
+    pub before: Option<i64>,
+    pub limit: Option<i64>,
+    /// `summary` (no body) or `full` (body and HTML). Default full.
+    pub detail: Option<String>,
+}
+
+pub async fn list(app: &App, channel: &str, q: ListQuery) -> ApiResult<Value> {
+    if !app.has_channel(channel) {
+        return Err(ApiError::not_found("no such channel"));
+    }
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let full = match q.detail.as_deref() {
+        None | Some("full") => true,
+        Some("summary") => false,
+        Some(_) => return Err(ApiError::bad("detail is summary or full")),
+    };
+    let entries = match q.after {
+        Some(a) => app.st.published_range(channel, a, i64::MAX, limit, false)?,
+        None => app
+            .st
+            .published_range(channel, 0, q.before.unwrap_or(i64::MAX), limit, true)?,
+    };
+    let posts = load(app, &entries, full).await?;
+    Ok(json!({ "channel": channel, "last_seq": app.st.last_seq(channel)?, "posts": posts }))
+}
+
+pub async fn get(app: &App, id: &str) -> ApiResult<Value> {
+    let e = names::is_ulid(id)
+        .then(|| app.st.post_by_id(id))
+        .transpose()?
+        .flatten()
+        .ok_or_else(|| ApiError::not_found("no such post"))?;
+    let mut v = load(app, std::slice::from_ref(&e), true).await?;
+    Ok(v.remove(0))
+}

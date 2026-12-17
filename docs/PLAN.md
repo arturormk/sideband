@@ -113,8 +113,9 @@ there: not a public release, with the owner as the only Internet user.
   - Timelines and previews use `?size=256` or `?size=1024` thumbnails, generated and cached
     by VaultDB, **only for PNG, JPEG, GIF and WebP**. For other files VaultDB now answers 415
     (V5); SVG and HEIC, which it can't decode, come back unscaled. Other files get an icon.
-  - Sideband returns only a listed set of VaultDB's headers, VaultDB's `nosniff`,
-    sandboxing CSP and `Referrer-Policy` among them. The content type and disposition are
+  - Sideband returns only a listed set of VaultDB's headers, and sets the protective ones
+    itself on every file response, rather than relying on VaultDB's: the sandboxing CSP,
+    `nosniff`, `Referrer-Policy` and `Cross-Origin-Resource-Policy`. The content type and disposition are
     Sideband's own (D12): images, PDF, video, audio and plain text are shown, and everything
     else is an `application/octet-stream` download, so an uploaded `.js` or `.css` can never
     act as the page's script or style. Attachments stay on Sideband's own origin: spike 4
@@ -393,7 +394,7 @@ as VaultDB did.
 Then write `docs/CHOOSING-TECH-STACK.md` to record the crates and libraries chosen, with evidence.
 
 ### M2 — Minimal server (Stage 2)
-One vault, one channel, identity from the header (§2.3), structured and plain posts, history,
+_Done for the first trial (2026-12-17), without MCP: `server/`, deployment in `deploy/`._ One vault, one channel, identity from the header (§2.3), structured and plain posts, history,
 "since N", summaries-only, attachments, JSON API + live events, persistence through
 `vaultdb serve`.
 
@@ -414,7 +415,7 @@ performance, missing features). Decide the external-edit policy (§2).
 The trial gets ahead of the milestones above: the human half of M2–M4 first, the agent half after.
 
 1. **Spike 4** (browser security). _Done (D12): no separate origin for attachments._
-2. **M2 server, without MCP:** a `sideband` binary on a Unix socket (D11), its configuration,
+2. **M2 server, without MCP.** _Done: `server/` (see its README) and `deploy/`._ A `sideband` binary on a Unix socket (D11), its configuration,
    onboarding with a handle, one channel, posts, history and "since N", attachments
    (drafts, uploads, downloads, draft expiry), SSE, a minimal scratchpad, and the `changes`
    follower with the suggested defaults of §2.

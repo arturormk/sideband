@@ -1,0 +1,333 @@
+//! Routes: the JSON API (`/api/…`), live events (SSE), files, uploads and the web client.
+//!
+//! Every route but the web client's pages and assets needs LoginProxy's identity; writing
+//! needs a handle too. State changes are never on `GET` (LoginProxy's CSRF rule, D11).
+
+use std::convert::Infallible;
+use std::time::Duration;
+
+use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::http::{HeaderValue, header};
+use axum::response::Response;
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::routing::{get, post, put};
+use axum::{Json, Router, middleware};
+use futures_util::{Stream, StreamExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio_stream::wrappers::BroadcastStream;
+
+use crate::app::{ApiError, ApiResult, Shared};
+use crate::identity::Caller;
+use crate::participants::Member;
+use crate::{channels, files, names, participants, posts, scratchpad, uploads, web};
+
+pub fn router(app: Shared) -> Router {
+    let api = Router::new()
+        .route("/api/status", get(status))
+        .route("/api/me", get(me))
+        .route("/api/me/handle", post(choose_handle))
+        .route("/api/participants", get(list_participants))
+        .route("/api/participants/{handle}", get(get_participant))
+        .route("/api/channels", get(list_channels))
+        .route("/api/channels/{ch}/posts", get(list_posts).post(publish))
+        .route("/api/channels/{ch}/drafts", post(new_draft))
+        .route(
+            "/api/channels/{ch}/scratchpad",
+            get(get_scratchpad).put(put_entry).delete(delete_entry),
+        )
+        .route("/api/drafts/{id}", get(get_draft).delete(discard_draft))
+        // A file's body is streamed and checked against 4 GiB by the handler.
+        .route(
+            "/api/drafts/{id}/files/{name}",
+            put(uploads::put_file)
+                .layer(DefaultBodyLimit::disable())
+                .delete(delete_draft_file),
+        )
+        .route("/api/posts/{id}", get(get_post))
+        .route("/api/notes/{*path}", get(get_note))
+        .route("/api/render", post(render))
+        .route("/api/events", get(events))
+        .layer(DefaultBodyLimit::max(48 << 20))
+        .layer(middleware::map_response(no_store));
+    Router::new()
+        .merge(api)
+        .route("/files/{*path}", get(files::get_file).head(files::get_file))
+        .route(
+            "/uploads",
+            post(uploads::tus_create)
+                .options(uploads::tus_options)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            "/uploads/{id}",
+            get(uploads::tus_item)
+                .head(uploads::tus_item)
+                .patch(uploads::tus_item)
+                .delete(uploads::tus_item)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route("/", get(web::index))
+        .route("/login", get(web::index).post(web::login))
+        .route("/logout", post(web::logout))
+        .route("/c/{*rest}", get(web::index))
+        .route("/vault/{*rest}", get(web::index))
+        .route("/assets/{*name}", get(web::asset))
+        .with_state(app)
+}
+
+async fn no_store(mut r: Response) -> Response {
+    r.headers_mut()
+        .entry(header::CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
+    r.headers_mut().insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    r
+}
+
+async fn status(State(app): State<Shared>, _c: Caller) -> Json<Value> {
+    Json(json!({
+        "sideband": env!("CARGO_PKG_VERSION"),
+        "vaultdb": app.db.version,
+        "channels": app.cfg.server.channels,
+    }))
+}
+
+async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
+    let p = app.people.read().unwrap().by_user(&c.user_id).cloned();
+    Json(json!({
+        "user_id": c.user_id,
+        "session_id": c.session_id,
+        "kind": c.kind.as_str(),
+        "handle": p.as_ref().map(|p| p.handle.clone()),
+        "joined": p.map(|p| p.joined),
+    }))
+}
+
+#[derive(Deserialize)]
+struct HandleInput {
+    handle: String,
+}
+
+async fn choose_handle(
+    State(app): State<Shared>,
+    c: Caller,
+    Json(i): Json<HandleInput>,
+) -> ApiResult<Json<Value>> {
+    let p = participants::choose_handle(&app, &c, i.handle.trim()).await?;
+    Ok(Json(json!({ "handle": p.handle, "joined": p.joined })))
+}
+
+async fn list_participants(State(app): State<Shared>, _c: Caller) -> Json<Value> {
+    let all = app.people.read().unwrap().all();
+    let list: Vec<Value> = all
+        .into_iter()
+        .map(|p| json!({ "handle": p.handle, "kind": p.kind, "joined": p.joined }))
+        .collect();
+    Json(json!({ "participants": list }))
+}
+
+async fn get_participant(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(h): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let p = app
+        .people
+        .read()
+        .unwrap()
+        .by_handle(&h)
+        .cloned()
+        .ok_or_else(|| ApiError::not_found("no such participant"))?;
+    let note = app.db.read_note(&p.path).await?.unwrap_or(Value::Null);
+    let body = note["content"]
+        .as_str()
+        .map(strip_frontmatter)
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "handle": p.handle, "kind": p.kind, "joined": p.joined, "path": p.path,
+        "profile": body, "profile_html": app.render(&body, participants::FOLDER),
+    })))
+}
+
+fn strip_frontmatter(s: &str) -> String {
+    if let Some(rest) = s.strip_prefix("---\n")
+        && let Some(i) = rest.find("\n---\n")
+    {
+        return rest[i + 5..].trim().to_string();
+    }
+    s.trim().to_string()
+}
+
+async fn list_channels(State(app): State<Shared>, _c: Caller) -> ApiResult<Json<Value>> {
+    Ok(Json(channels::list(&app).await?))
+}
+
+async fn list_posts(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(ch): Path<String>,
+    Query(q): Query<posts::ListQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::list(&app, &ch, q).await?))
+}
+
+async fn publish(
+    State(app): State<Shared>,
+    m: Member,
+    Path(ch): Path<String>,
+    Json(input): Json<posts::PostInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::publish(&app, &m, &ch, input).await?))
+}
+
+async fn new_draft(
+    State(app): State<Shared>,
+    m: Member,
+    Path(ch): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::new_draft(&app, &m, &ch)?))
+}
+
+async fn get_draft(
+    State(app): State<Shared>,
+    m: Member,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(uploads::get_draft(&app, &m, &id).await?))
+}
+
+async fn discard_draft(
+    State(app): State<Shared>,
+    m: Member,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    posts::own_draft(&app, &m, &id)?;
+    let n = uploads::discard(&app, &id, "discarded").await?;
+    Ok(Json(
+        json!({ "id": id, "discarded": true, "files_trashed": n }),
+    ))
+}
+
+async fn delete_draft_file(
+    State(app): State<Shared>,
+    m: Member,
+    Path((id, name)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    uploads::delete_file(&app, &m, &id, &name).await?;
+    Ok(Json(json!({ "deleted": name })))
+}
+
+async fn get_post(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::get(&app, &id).await?))
+}
+
+/// Any note in the vault, rendered: every member may read the whole vault (D2).
+async fn get_note(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(path): Path<String>,
+) -> ApiResult<Json<Value>> {
+    if !names::safe_vault_path(&path) || !path.to_ascii_lowercase().ends_with(".md") {
+        return Err(ApiError::not_found("no such note"));
+    }
+    let n = app
+        .db
+        .read_note(&path)
+        .await?
+        .ok_or_else(|| ApiError::not_found("no such note"))?;
+    let body = n["content"]
+        .as_str()
+        .map(strip_frontmatter)
+        .unwrap_or_default();
+    let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+    Ok(Json(json!({
+        "path": path, "revision": n["revision"], "properties": n["properties"],
+        "body": body, "html": app.render(&body, dir),
+    })))
+}
+
+#[derive(Deserialize)]
+struct RenderInput {
+    markdown: String,
+    /// The folder links are relative to (a channel's posts by default).
+    channel: Option<String>,
+}
+
+/// The composer's preview, rendered as published posts are (D12).
+async fn render(
+    State(app): State<Shared>,
+    _c: Caller,
+    Json(i): Json<RenderInput>,
+) -> ApiResult<Json<Value>> {
+    if i.markdown.len() > app.cfg.limits.max_body_bytes {
+        return Err(ApiError::new(413, "too_large", "too long to preview"));
+    }
+    let dir = match i.channel {
+        Some(c) if app.has_channel(&c) => format!("{}/Posts", posts::channel_dir(&c)),
+        _ => String::new(),
+    };
+    Ok(Json(json!({ "html": app.render(&i.markdown, &dir) })))
+}
+
+async fn get_scratchpad(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(ch): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(scratchpad::list(&app, &ch).await?))
+}
+
+async fn put_entry(
+    State(app): State<Shared>,
+    m: Member,
+    Path(ch): Path<String>,
+    Json(i): Json<scratchpad::EntryInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(scratchpad::put(&app, &m, &ch, i).await?))
+}
+
+async fn delete_entry(
+    State(app): State<Shared>,
+    m: Member,
+    Path(ch): Path<String>,
+    Json(i): Json<scratchpad::DeleteInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(scratchpad::delete(&app, &m, &ch, i).await?))
+}
+
+/// Live events (SSE). The first event, `ready`, gives each channel's last seq; after a
+/// `lagged` event, or a reconnect, clients catch up with `?after=<seq>`.
+async fn events(
+    State(app): State<Shared>,
+    _c: Caller,
+) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
+    let rx = app.events.subscribe();
+    let mut last = serde_json::Map::new();
+    for c in &app.cfg.server.channels {
+        last.insert(c.clone(), json!(app.st.last_seq(c)?));
+    }
+    let ready = SseEvent::default()
+        .event("ready")
+        .data(json!({ "last_seq": last }).to_string());
+    let rest = BroadcastStream::new(rx).map(|r| {
+        Ok(match r {
+            Ok(e) => {
+                let v = serde_json::to_value(&e).unwrap_or_default();
+                let ty = v["type"].as_str().unwrap_or("event").to_string();
+                SseEvent::default().event(ty).data(v.to_string())
+            }
+            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(n)) => {
+                SseEvent::default().event("lagged").data(n.to_string())
+            }
+        })
+    });
+    let stream = futures_util::stream::once(async { Ok(ready) }).chain(rest);
+    Ok(Sse::new(stream).keep_alive(KeepAlive::new().interval(Duration::from_secs(20))))
+}

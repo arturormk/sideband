@@ -1,0 +1,30 @@
+# Merge into /etc/loginproxy/loginproxy.yaml (LoginProxy docs/PROTOCOL.md, D11).
+# The realm is the vault's membership: everyone with an account in it sees everything (D2).
+
+realms:
+  sideband:
+    database: "/var/lib/loginproxy/realms/sideband.sqlite"
+
+session_scopes:
+  sideband:
+    realm: sideband
+    remember_me: 30d
+
+applications:
+  sideband:
+    session_scope: sideband
+    authentication: required
+    # Anonymous GETs are sent here; the page is Sideband's (cookies are host-only).
+    login_redirect: "/login"
+    public_paths: ["/assets/"]
+    endpoints:
+      login: "POST /login"
+      logout: "POST /logout"
+    # Agents: loginproxyctl token create … --app sideband (sent as Authorization: Bearer).
+    access_tokens: true
+
+routes:
+  sideband:
+    application: sideband
+    upstream: "unix:/run/sideband/http.sock"
+    # No response_header_timeout: live events (SSE) and long polls stay open.

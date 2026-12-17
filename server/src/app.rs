@@ -1,0 +1,244 @@
+//! The server's shared state, its error type and its events.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+
+use axum::Json;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use serde::Serialize;
+use serde_json::{Value, json};
+use tokio::sync::{Mutex as AsyncMutex, broadcast};
+
+use crate::config::Config;
+use crate::participants::Directory;
+use crate::render::Vault;
+use crate::state::State;
+use crate::vaultdb::{self, VaultDb};
+
+pub struct App {
+    pub cfg: Config,
+    pub db: VaultDb,
+    pub st: State,
+    pub events: broadcast::Sender<Event>,
+    /// Participants with a handle, from `Participants/*.md` in the vault.
+    pub people: RwLock<Directory>,
+    /// The vault's files, for resolving links in Markdown.
+    pub files: RwLock<Vault>,
+    pub cleaner: ammonia::Builder<'static>,
+    /// Parsed posts by `path@revision`: posts never change (C16).
+    pub post_cache: Mutex<HashMap<String, Arc<Value>>>,
+    channel_locks: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
+    /// Held while a handle is chosen, so two can't take the same one.
+    pub handle_lock: AsyncMutex<()>,
+    limits: Mutex<HashMap<(String, &'static str), Bucket>>,
+}
+
+/// Something that happened, for live clients (SSE). Clients fetch the details.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Event {
+    Post {
+        channel: String,
+        seq: i64,
+        id: String,
+        author: String,
+    },
+    Scratchpad {
+        channel: String,
+        author: String,
+    },
+    Participant {
+        handle: String,
+    },
+    /// A file Sideband manages was changed outside Sideband (PLAN.md §2: flagged).
+    External {
+        path: String,
+        kind: String,
+        action: String,
+    },
+}
+
+impl App {
+    pub fn new(cfg: Config, db: VaultDb, st: State) -> App {
+        App {
+            cfg,
+            db,
+            st,
+            events: broadcast::channel(1024).0,
+            people: RwLock::new(Directory::default()),
+            files: RwLock::new(Vault::default()),
+            cleaner: crate::render::cleaner(),
+            post_cache: Mutex::new(HashMap::new()),
+            channel_locks: Mutex::new(HashMap::new()),
+            handle_lock: AsyncMutex::new(()),
+            limits: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn emit(&self, e: Event) {
+        // No receivers is fine: nobody is connected.
+        let _ = self.events.send(e);
+    }
+
+    pub fn channel_lock(&self, channel: &str) -> Arc<AsyncMutex<()>> {
+        self.channel_locks
+            .lock()
+            .unwrap()
+            .entry(channel.to_string())
+            .or_default()
+            .clone()
+    }
+
+    pub fn has_channel(&self, channel: &str) -> bool {
+        self.cfg.server.channels.iter().any(|c| c == channel)
+    }
+
+    /// Render Markdown from a note in `note_dir` for the browser (D12).
+    pub fn render(&self, md: &str, note_dir: &str) -> String {
+        let files = self.files.read().unwrap();
+        crate::render::render(md, note_dir, &files, &self.cleaner)
+    }
+
+    /// A token bucket per participant and action: `per_minute`, bursting to the same (C25).
+    pub fn allow(&self, who: &str, action: &'static str, per_minute: u32) -> Result<(), ApiError> {
+        if per_minute == 0 {
+            return Ok(());
+        }
+        let cap = per_minute as f64;
+        let mut m = self.limits.lock().unwrap();
+        let b = m.entry((who.to_string(), action)).or_insert(Bucket {
+            tokens: cap,
+            at: Instant::now(),
+        });
+        let now = Instant::now();
+        b.tokens = (b.tokens + now.duration_since(b.at).as_secs_f64() * cap / 60.0).min(cap);
+        b.at = now;
+        if b.tokens < 1.0 {
+            let wait = ((1.0 - b.tokens) * 60.0 / cap).ceil();
+            return Err(ApiError::new(
+                429,
+                "rate_limited",
+                format!("too many; try again in {wait} s"),
+            ));
+        }
+        b.tokens -= 1.0;
+        Ok(())
+    }
+}
+
+struct Bucket {
+    tokens: f64,
+    at: Instant,
+}
+
+pub fn now() -> String {
+    chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+pub type Shared = Arc<App>;
+
+/// An error answered as `{"error": {"kind", "message", ...}}`, as VaultDB does.
+#[derive(Debug)]
+pub struct ApiError {
+    pub status: u16,
+    pub kind: String,
+    pub message: String,
+    pub extra: Option<Value>,
+}
+
+impl ApiError {
+    pub fn new(status: u16, kind: &str, message: impl Into<String>) -> ApiError {
+        ApiError {
+            status,
+            kind: kind.into(),
+            message: message.into(),
+            extra: None,
+        }
+    }
+    pub fn bad(message: impl Into<String>) -> ApiError {
+        ApiError::new(400, "bad_request", message)
+    }
+    pub fn not_found(message: impl Into<String>) -> ApiError {
+        ApiError::new(404, "not_found", message)
+    }
+    pub fn with(mut self, extra: Value) -> ApiError {
+        self.extra = Some(extra);
+        self
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let mut err = json!({ "kind": self.kind, "message": self.message });
+        if let Some(Value::Object(m)) = self.extra {
+            for (k, v) in m {
+                err[k] = v;
+            }
+        }
+        let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        (status, Json(json!({ "error": err }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> ApiError {
+        if let Some(v) = e.downcast_ref::<vaultdb::Error>() {
+            let mut a = ApiError::from_vaultdb(v);
+            a.message = format!("{e:#}");
+            return a;
+        }
+        tracing::error!("internal error: {e:#}");
+        ApiError::new(500, "internal", "internal error (see the server's log)")
+    }
+}
+
+impl From<vaultdb::Error> for ApiError {
+    fn from(e: vaultdb::Error) -> ApiError {
+        ApiError::from_vaultdb(&e)
+    }
+}
+
+impl ApiError {
+    fn from_vaultdb(e: &vaultdb::Error) -> ApiError {
+        match e {
+            vaultdb::Error::Api {
+                status,
+                kind,
+                message,
+                conflict_copies,
+            } => {
+                let status = match *status {
+                    400 | 404 | 409 | 412 | 413 | 415 => *status,
+                    503 => 503,
+                    _ => 502,
+                };
+                let mut a = ApiError::new(status, kind, format!("vault: {message}"));
+                if !conflict_copies.is_empty() {
+                    a.extra = Some(json!({ "conflict_copies": conflict_copies }));
+                }
+                a
+            }
+            vaultdb::Error::Unsent(_) | vaultdb::Error::Token(_) => {
+                tracing::warn!("VaultDB unavailable: {e}");
+                ApiError::new(
+                    503,
+                    "unavailable",
+                    "the vault is unavailable; nothing was changed",
+                )
+            }
+            vaultdb::Error::Transport(_) => {
+                tracing::warn!("VaultDB answer lost: {e}");
+                ApiError::new(
+                    503,
+                    "unavailable",
+                    "the vault did not answer; the outcome is unknown",
+                )
+            }
+            vaultdb::Error::Version(_) => ApiError::new(503, "unavailable", e.to_string()),
+        }
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;

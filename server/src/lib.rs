@@ -1,0 +1,84 @@
+//! Sideband server (PLAN.md §2): one vault through one `vaultdb serve` (D1, D2), reached only
+//! through LoginProxy on a Unix socket (D11).
+
+// API errors carry a message and details for the client; their size doesn't matter here.
+#![allow(clippy::result_large_err)]
+
+pub mod api;
+pub mod app;
+pub mod channels;
+pub mod config;
+pub mod files;
+pub mod follow;
+pub mod identity;
+pub mod names;
+pub mod participants;
+pub mod posts;
+pub mod render;
+pub mod scratchpad;
+pub mod state;
+pub mod uploads;
+pub mod vaultdb;
+pub mod web;
+
+use std::sync::Arc;
+
+use anyhow::Context;
+
+use crate::app::{App, Shared};
+use crate::config::Config;
+
+/// Open the state, reach VaultDB, recover, and load the vault: everything before serving.
+/// Returns the app and the `changes` cursor to follow from.
+pub async fn start(cfg: Config) -> anyhow::Result<(Shared, String)> {
+    if let Some(dir) = cfg.server.state.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    let st = state::State::open(&cfg.server.state)
+        .with_context(|| format!("opening {}", cfg.server.state.display()))?;
+    let db = connect(&cfg).await?;
+    tracing::info!("VaultDB {} at {}", db.version, cfg.vaultdb.url);
+    let app = Arc::new(App::new(cfg, db, st));
+
+    for line in posts::reconcile(&app)
+        .await
+        .context("recovering unfinished writes")?
+    {
+        tracing::info!("recovery: {line}");
+    }
+    // The cursor first, so nothing that changes while loading is missed.
+    let cursor = follow::start_cursor(&app).await?;
+    channels::ensure(&app).await?;
+    follow::reload(&app).await?;
+    Ok((app, cursor))
+}
+
+/// Reach VaultDB, waiting up to a minute for it to start (its unit may start alongside).
+async fn connect(cfg: &Config) -> anyhow::Result<vaultdb::VaultDb> {
+    let mut wait = std::time::Duration::from_millis(250);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        match vaultdb::VaultDb::connect(&cfg.vaultdb.url, cfg.token_source()).await {
+            Ok(db) => return Ok(db),
+            Err(e @ (vaultdb::Error::Unsent(_) | vaultdb::Error::Token(_)))
+                if std::time::Instant::now() < deadline =>
+            {
+                tracing::info!("waiting for VaultDB at {}: {e}", cfg.vaultdb.url);
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(std::time::Duration::from_secs(5));
+            }
+            Err(e) => {
+                return Err(anyhow::Error::new(e)
+                    .context(format!("reaching VaultDB at {}", cfg.vaultdb.url)));
+            }
+        }
+    }
+}
+
+/// The background tasks: following `changes`, expiring drafts.
+pub fn spawn_background(app: &Shared, cursor: String) {
+    tokio::spawn(follow::run(app.clone(), cursor));
+    tokio::spawn(uploads::expire_drafts(app.clone()));
+}

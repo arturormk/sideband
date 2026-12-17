@@ -191,7 +191,8 @@ on the type policy, the nonce CSP and the sanitiser all being in place.
    It goes on `index.html`, which Sideband serves per request (`no-store`). No inline
    scripts or `style` attributes in markup.
 3. **Attachments are served from Sideband's own origin**, through its relay:
-   - VaultDB's sandboxing CSP, `nosniff` and `Referrer-Policy` pass through;
+   - the sandboxing CSP, `nosniff` and `Referrer-Policy`, set by Sideband on every file
+     response (the values VaultDB sends, but not relied on to pass through);
    - Sideband sets the content type and disposition by its type policy (above);
    - `Cross-Origin-Resource-Policy: same-origin`;
    - paths with hidden or empty segments or `..` get 404 before VaultDB is asked.
