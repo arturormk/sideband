@@ -15,8 +15,8 @@ socket = "/run/sideband/http.sock"
 socket_mode = "0660"
 # Operational state, never in the vault: rebuilt from the vault if lost.
 state = "/var/lib/sideband/state.sqlite"
-# The built web client (M3). Left out: a placeholder page with sign-in and sign-out forms.
-# web = "/usr/local/share/sideband/web"
+# The built web client (web/dist). Left out: a placeholder page with sign-in and sign-out forms.
+web = "/usr/local/share/sideband/web"
 channels = ["general"]
 
 [limits]

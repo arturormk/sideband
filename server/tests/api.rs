@@ -593,6 +593,56 @@ async fn attachments() {
             .unwrap()
             .contains("<img src=\"/files/Channels/general/Documents/")
     );
+    // A post may be only its attachments; a post with nothing at all is refused.
+    let d2 = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let id2 = d2["id"].as_str().unwrap().to_string();
+    let empty = json!({ "draft": id2, "body": "" });
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(empty.clone()),
+    )
+    .await;
+    assert_eq!(x.status, 400, "a draft without files is not a post");
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id2}/files/only.png"),
+        Some(ARTURO),
+        &[("content-length", &png.len().to_string())],
+        Body::from(png),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(empty),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": " " })),
+    )
+    .await;
+    assert_eq!(x.status, 400);
+
     // A published draft takes no more files.
     let x = send(
         &r,

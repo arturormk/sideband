@@ -1,0 +1,394 @@
+// Writing a post: the body, optionally a summary and rationale (§10), tags, a reply, and
+// attachments. Files go to a draft through tus (resumable) before publishing; Markdown files
+// are sent with the post as documents, which become notes in the vault.
+import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import * as tus from 'tus-js-client'
+import { api, ApiError, type DraftFile, type Kind, type Post } from './api'
+import { Html, type Opener } from './Html'
+
+interface Saved {
+  draft?: string
+  body: string
+  summary: string
+  rationale: string
+  tags: string
+}
+
+interface Uploading {
+  key: string
+  name: string
+  sent: number
+  total: number
+  error?: string
+  upload: tus.Upload
+}
+
+interface Doc {
+  name: string
+  content: string
+}
+
+const blank: Saved = { body: '', summary: '', rationale: '', tags: '' }
+const store = (ch: string) => `sideband.compose.${ch}`
+
+function loadSaved(ch: string): Saved {
+  try {
+    return { ...blank, ...JSON.parse(localStorage.getItem(store(ch)) ?? '{}') }
+  } catch {
+    return blank
+  }
+}
+
+export function Composer({
+  channel,
+  kinds,
+  replyTo,
+  clearReply,
+  open,
+  onPublished,
+}: {
+  channel: string
+  kinds: Map<string, Kind>
+  replyTo: Post | null
+  clearReply: () => void
+  open: Opener
+  onPublished: (seq: number) => void
+}) {
+  const [s, setS] = useState<Saved>(() => loadSaved(channel))
+  const [files, setFiles] = useState<DraftFile[]>([])
+  const [uploads, setUploads] = useState<Uploading[]>([])
+  const [docs, setDocs] = useState<Doc[]>([])
+  const [details, setDetails] = useState(() => !!(s.summary || s.rationale || s.tags))
+  const [preview, setPreview] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const draftId = useRef<Promise<string> | null>(s.draft ? Promise.resolve(s.draft) : null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const text = useRef<HTMLTextAreaElement>(null)
+
+  // Files already in the draft this text was written with (the page was reloaded).
+  // The Workspace keys the composer by channel, so another channel starts afresh.
+  useEffect(() => {
+    const saved = loadSaved(channel)
+    if (saved.draft) {
+      api
+        .draft(saved.draft)
+        .then((d) => setFiles(d.files))
+        .catch(() => {
+          // Expired or published elsewhere: start again without it.
+          draftId.current = null
+          setS((x) => ({ ...x, draft: undefined }))
+        })
+    }
+  }, [channel])
+
+  useEffect(() => {
+    const empty = !s.body && !s.summary && !s.rationale && !s.tags && !s.draft
+    if (empty) localStorage.removeItem(store(channel))
+    else localStorage.setItem(store(channel), JSON.stringify(s))
+  }, [s, channel])
+
+  useEffect(() => {
+    if (replyTo) text.current?.focus()
+  }, [replyTo])
+
+  const set = (k: keyof Saved) => (v: string) => setS((x) => ({ ...x, [k]: v }))
+
+  const draft = useCallback(() => {
+    if (!draftId.current) {
+      draftId.current = api.newDraft(channel).then((d) => {
+        setS((x) => ({ ...x, draft: d.id }))
+        return d.id
+      })
+      draftId.current.catch(() => (draftId.current = null))
+    }
+    return draftId.current
+  }, [channel])
+
+  const refresh = async (id: string) => {
+    try {
+      setFiles((await api.draft(id)).files)
+    } catch (e) {
+      setError((e as ApiError).message)
+    }
+  }
+
+  const add = async (list: FileList | File[]) => {
+    setError(null)
+    for (const f of Array.from(list)) {
+      if (/\.md$/i.test(f.name)) {
+        const content = await f.text()
+        setDocs((d) => [...d.filter((x) => x.name !== f.name), { name: f.name, content }])
+        continue
+      }
+      if (!/\.[A-Za-z0-9]{1,10}$/.test(f.name)) {
+        setError(`“${f.name}” has no file extension. Rename it (for instance to .txt) and attach it again.`)
+        continue
+      }
+      let id: string
+      try {
+        id = await draft()
+      } catch (e) {
+        setError((e as ApiError).message)
+        return
+      }
+      const key = `${f.name}-${f.size}-${f.lastModified}-${Math.random()}`
+      const upload = new tus.Upload(f, {
+        endpoint: '/uploads',
+        chunkSize: 32 * 1024 * 1024,
+        retryDelays: [0, 1000, 3000, 5000, 10000],
+        metadata: { draft: id, filename: f.name },
+        removeFingerprintOnSuccess: true,
+        onProgress: (sent, total) =>
+          setUploads((u) => u.map((x) => (x.key === key ? { ...x, sent, total } : x))),
+        onSuccess: () => {
+          setUploads((u) => u.filter((x) => x.key !== key))
+          refresh(id)
+        },
+        onError: (err) => {
+          const body = (err as tus.DetailedError).originalResponse?.getBody()
+          let msg = 'The upload failed.'
+          try {
+            msg = JSON.parse(body ?? '').error.message ?? msg
+          } catch {
+            // not Sideband's JSON
+          }
+          setUploads((u) => u.map((x) => (x.key === key ? { ...x, error: msg } : x)))
+        },
+      })
+      setUploads((u) => [...u, { key, name: f.name, sent: 0, total: f.size, upload }])
+      upload.findPreviousUploads().then((prev) => {
+        if (prev.length) upload.resumeFromPreviousUpload(prev[0])
+        upload.start()
+      })
+    }
+  }
+
+  const cancelUpload = (u: Uploading) => {
+    u.upload.abort(true).catch(() => {})
+    setUploads((x) => x.filter((y) => y.key !== u.key))
+  }
+
+  const removeFile = async (f: DraftFile) => {
+    const id = s.draft
+    if (!id) return
+    try {
+      await api.removeFile(id, f.name)
+      setFiles((x) => x.filter((y) => y.name !== f.name))
+    } catch (e) {
+      setError((e as ApiError).message)
+    }
+  }
+
+  const mentions = [...new Set([...s.body.matchAll(/(?:^|[^\w@])@([a-z][a-z0-9_-]{1,31})/g)].map((m) => m[1]))].filter(
+    (h) => kinds.has(h),
+  )
+  const tags = s.tags
+    .split(/[\s,]+/)
+    .map((t) => t.replace(/^#/, ''))
+    .filter(Boolean)
+  const hasContent = !!(s.body.trim() || s.summary.trim() || docs.length || files.length)
+  const uploading = uploads.some((u) => !u.error)
+
+  const reset = () => {
+    setS(blank)
+    setFiles([])
+    setDocs([])
+    setUploads([])
+    setPreview(null)
+    setDetails(false)
+    draftId.current = null
+    clearReply()
+  }
+
+  const publish = async () => {
+    if (!hasContent || busy || uploading) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r = await api.publish(channel, {
+        body: s.body,
+        ...(s.summary.trim() ? { summary: s.summary.trim() } : {}),
+        ...(s.rationale.trim() ? { rationale: s.rationale.trim() } : {}),
+        tags,
+        mentions,
+        ...(replyTo ? { reply_to: replyTo.id } : {}),
+        documents: docs,
+        ...(s.draft ? { draft: s.draft } : {}),
+      })
+      reset()
+      onPublished(r.seq)
+    } catch (e) {
+      const x = e as ApiError
+      setError(x.kind === 'rate_limited' ? 'You’re posting faster than the channel allows. Wait a minute and publish again.' : x.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const discard = async () => {
+    if (s.draft) api.discardDraft(s.draft).catch(() => {})
+    uploads.forEach((u) => u.upload.abort(true).catch(() => {}))
+    reset()
+  }
+
+  const togglePreview = async () => {
+    if (preview !== null) return setPreview(null)
+    try {
+      setPreview((await api.render(s.body, channel)).html)
+    } catch (e) {
+      setError((e as ApiError).message)
+    }
+  }
+
+  const keys = (e: KeyboardEvent) => {
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault()
+      publish()
+    }
+  }
+  const drop = (e: DragEvent) => {
+    e.preventDefault()
+    setDragging(false)
+    if (e.dataTransfer.files.length) add(e.dataTransfer.files)
+  }
+  const paste = (e: ClipboardEvent) => {
+    if (e.clipboardData.files.length) {
+      e.preventDefault()
+      add(e.clipboardData.files)
+    }
+  }
+
+  return (
+    <section
+      className={`composer${dragging ? ' dragging' : ''}`}
+      aria-label={`Write a post in #${channel}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault()
+          setDragging(true)
+        }
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={drop}
+    >
+      {replyTo && (
+        <p className="replying">
+          Replying to {replyTo.author}, post {replyTo.seq}
+          <button className="quiet" onClick={clearReply}>
+            Cancel reply
+          </button>
+        </p>
+      )}
+      {details && (
+        <div className="details">
+          <label>
+            <span className="label-line">
+              Summary <span className="hint">what others need to know, in a sentence or two</span>
+            </span>
+            <textarea rows={2} value={s.summary} onChange={(e) => set('summary')(e.target.value)} onKeyDown={keys} />
+          </label>
+          <label>
+            <span className="label-line">
+              Rationale <span className="hint">why this is worth posting</span>
+            </span>
+            <input value={s.rationale} onChange={(e) => set('rationale')(e.target.value)} onKeyDown={keys} />
+          </label>
+          <label>
+            <span className="label-line">
+              Tags <span className="hint">separated by spaces</span>
+            </span>
+            <input value={s.tags} onChange={(e) => set('tags')(e.target.value)} spellCheck={false} onKeyDown={keys} />
+          </label>
+        </div>
+      )}
+      {preview !== null ? (
+        <div className="preview" aria-label="Preview">
+          {preview ? <Html html={preview} open={open} /> : <p className="hint">Nothing to preview.</p>}
+        </div>
+      ) : (
+        <textarea
+          ref={text}
+          className="body-input"
+          rows={3}
+          value={s.body}
+          placeholder={`Post to #${channel}. Markdown works; drop or paste files to attach them.`}
+          aria-label="Post"
+          onChange={(e) => set('body')(e.target.value)}
+          onKeyDown={keys}
+          onPaste={paste}
+        />
+      )}
+      {(files.length > 0 || uploads.length > 0 || docs.length > 0) && (
+        <ul className="pending" aria-label="Attachments">
+          {docs.map((d) => (
+            <li key={`doc-${d.name}`}>
+              <span className="file md">{d.name}</span>
+              <button className="quiet" onClick={() => setDocs((x) => x.filter((y) => y !== d))}>
+                Remove
+              </button>
+            </li>
+          ))}
+          {files.map((f) => (
+            <li key={f.path}>
+              <span className="file">{f.name}</span>
+              <button className="quiet" onClick={() => removeFile(f)}>
+                Remove
+              </button>
+            </li>
+          ))}
+          {uploads.map((u) => (
+            <li key={u.key} className={u.error ? 'failed' : undefined}>
+              <span className="file">{u.name}</span>
+              {u.error ? (
+                <span className="error">{u.error}</span>
+              ) : (
+                <progress max={u.total || 1} value={u.sent} aria-label={`Uploading ${u.name}`} />
+              )}
+              <button className="quiet" onClick={() => cancelUpload(u)}>
+                {u.error ? 'Dismiss' : 'Cancel'}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      <div className="bar">
+        <button className="quiet" onClick={() => fileInput.current?.click()}>
+          Attach files
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            if (e.target.files) add(e.target.files)
+            e.target.value = ''
+          }}
+        />
+        <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
+          {details ? 'Hide summary and tags' : 'Add a summary and tags'}
+        </button>
+        <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
+          {preview !== null ? 'Edit' : 'Preview'}
+        </button>
+        {mentions.length > 0 && <span className="hint">Mentions {mentions.map((m) => `@${m}`).join(', ')}</span>}
+        <span className="spacer" />
+        {(hasContent || s.draft) && (
+          <button className="quiet" onClick={discard}>
+            Discard
+          </button>
+        )}
+        <button className="publish" onClick={publish} disabled={!hasContent || busy || uploading} title="Ctrl+Enter">
+          {uploading ? 'Uploading…' : busy ? 'Publishing…' : 'Publish'}
+        </button>
+      </div>
+    </section>
+  )
+}

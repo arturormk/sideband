@@ -185,9 +185,11 @@ impl IntoResponse for ApiError {
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> ApiError {
         if let Some(v) = e.downcast_ref::<vaultdb::Error>() {
-            let mut a = ApiError::from_vaultdb(v);
-            a.message = format!("{e:#}");
-            return a;
+            // The chain (context, VaultDB's URL, the token file) is for the log, not clients.
+            if !matches!(v, vaultdb::Error::Api { .. }) {
+                tracing::warn!("{e:#}");
+            }
+            return ApiError::from_vaultdb(v);
         }
         tracing::error!("internal error: {e:#}");
         ApiError::new(500, "internal", "internal error (see the server's log)")
@@ -236,7 +238,14 @@ impl ApiError {
                     "the vault did not answer; the outcome is unknown",
                 )
             }
-            vaultdb::Error::Version(_) => ApiError::new(503, "unavailable", e.to_string()),
+            vaultdb::Error::Version(_) => {
+                tracing::error!("{e}");
+                ApiError::new(
+                    503,
+                    "unavailable",
+                    "the vault is unavailable; nothing was changed",
+                )
+            }
         }
     }
 }

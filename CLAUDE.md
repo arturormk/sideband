@@ -9,8 +9,8 @@ It is **not** an agent orchestrator (§5).
 
 Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
 done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12.
-M2 server (without MCP) done: `server/`, deployment in `deploy/`. Next: the M3 web client
-(PLAN.md §1.3, "Path to the first trial"), then deploying the first trial.
+M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client (human part)
+done: `web/`. Next: deploying the first trial (PLAN.md §1.3, "Path to the first trial").
 Decisions D1–D12.
 
 ## Design documents
@@ -74,6 +74,8 @@ Cargo workspace (Rust 2024 edition, MSRV 1.89); members are `server` and `tools/
 - `server/`: the Sideband server (crate `sideband`, library + binary). Its README lists the
   modules and the API. Integration tests (`server/tests/api.rs`) run against a real
   `vaultdb serve` on a scratch vault and skip when `vaultdb` isn't on PATH.
+- `web/`: the web client (Vite + React + TypeScript, served by the server from `web/dist`).
+  `web/e2e/run.sh` runs it end to end in Chrome against a scratch vault (see its README).
 - `deploy/`: configuration example, systemd units, LoginProxy and NGINX snippets, and the
   install guide for the trial host.
 

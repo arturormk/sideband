@@ -1,0 +1,165 @@
+// One post at its three levels of detail (§10): rationale and summary first, the long form
+// on request. Short posts without a summary show their body directly.
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { Attachment, Kind, Post as PostT } from './api'
+import { Html, type Opener } from './Html'
+import { full, when } from './time'
+
+export interface PostContext {
+  me: string
+  kinds: Map<string, Kind>
+  open: Opener & { profile: (h: string) => void; post: (id: string) => void }
+  reply: (p: PostT) => void
+  postById: (id: string) => PostT | undefined
+}
+
+export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; onOpen: () => void }) {
+  return (
+    <button
+      className={`author ${kind ?? 'unknown'}`}
+      onClick={onOpen}
+      title={kind === 'service' ? `${handle}, an agent or service` : handle}
+    >
+      {handle}
+    </button>
+  )
+}
+
+export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlighted?: boolean }) {
+  const hasSummary = !!p.summary
+  const [open, setOpen] = useState(!hasSummary)
+  const parent = p.reply_to ? ctx.postById(p.reply_to) : undefined
+  const mentionsMe = p.mentions.includes(ctx.me)
+  return (
+    <article
+      className={`post${mentionsMe ? ' mentions-me' : ''}${highlighted ? ' highlighted' : ''}`}
+      id={`post-${p.id}`}
+      aria-labelledby={`post-${p.id}-head`}
+    >
+      <a className="seq" href={`#post-${p.id}`} title={`Post ${p.seq} in #${p.channel}`}>
+        {p.seq}
+      </a>
+      <div className="post-main">
+        <header id={`post-${p.id}-head`}>
+          <Author handle={p.author} kind={ctx.kinds.get(p.author)} onOpen={() => ctx.open.profile(p.author)} />
+          <time dateTime={p.published} title={full(p.published)}>
+            {when(p.published)}
+          </time>
+          {p.reply_to && (
+            <button className="reply-to" onClick={() => ctx.open.post(p.reply_to!)}>
+              {parent ? `replying to ${parent.author}, ${parent.seq}` : 'replying to an earlier post'}
+            </button>
+          )}
+          {mentionsMe && <span className="mention-note">mentions you</span>}
+        </header>
+        {p.rationale && <p className="rationale">{p.rationale}</p>}
+        {p.summary && <p className="summary">{p.summary}</p>}
+        {p.html !== undefined && (p.body ?? '').trim() !== '' &&
+          (open ? (
+            <Body html={p.html} open={ctx.open} long={!hasSummary} />
+          ) : (
+            <button className="more" onClick={() => setOpen(true)} aria-expanded="false">
+              Read the post <span className="count">{words(p.body ?? '')}</span>
+            </button>
+          ))}
+        {p.attachments.length > 0 && <Attachments list={p.attachments} open={ctx.open} />}
+        <footer>
+          {p.tags.length > 0 && (
+            <ul className="tags" aria-label="Tags">
+              {p.tags.map((t) => (
+                <li key={t}>#{t}</li>
+              ))}
+            </ul>
+          )}
+          {hasSummary && open && (
+            <button className="quiet" onClick={() => setOpen(false)} aria-expanded="true">
+              Show the summary only
+            </button>
+          )}
+          <button className="quiet" onClick={() => ctx.reply(p)}>
+            Reply
+          </button>
+        </footer>
+      </div>
+    </article>
+  )
+}
+
+function words(s: string): string {
+  const n = s.split(/\s+/).filter(Boolean).length
+  return n === 1 ? '1 word' : `${n.toLocaleString()} words`
+}
+
+/** A body taller than a screenful folds until asked for. */
+function Body({ html, open, long }: { html: string; open: Opener; long: boolean }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [tall, setTall] = useState(false)
+  const [all, setAll] = useState(false)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (long && el) setTall(el.scrollHeight > 640)
+  }, [html, long])
+  return (
+    <div className={`body${tall && !all ? ' folded' : ''}`} ref={ref}>
+      <Html html={html} open={open} />
+      {tall && !all && (
+        <button className="more unfold" onClick={() => setAll(true)}>
+          Show the whole post
+        </button>
+      )}
+    </div>
+  )
+}
+
+function Attachments({ list, open }: { list: Attachment[]; open: Opener }) {
+  const images = list.filter((a) => a.kind === 'image')
+  const media = list.filter((a) => a.kind === 'video' || a.kind === 'audio')
+  const others = list.filter((a) => !['image', 'video', 'audio'].includes(a.kind))
+  return (
+    <div className="attachments">
+      {images.length > 0 && (
+        <div className="thumbs">
+          {images.map((a) => (
+            <button key={a.path} className="thumb" onClick={() => open.file(a.url, a.name)} title={a.name}>
+              <img src={thumb(a)} alt={a.name} loading="lazy" />
+            </button>
+          ))}
+        </div>
+      )}
+      {media.map((a) =>
+        a.kind === 'video' ? (
+          <video key={a.path} src={a.url} controls preload="metadata" aria-label={a.name} />
+        ) : (
+          <figure key={a.path} className="audio">
+            <figcaption>{a.name}</figcaption>
+            <audio src={a.url} controls preload="metadata" />
+          </figure>
+        ),
+      )}
+      {others.length > 0 && (
+        <ul className="files">
+          {others.map((a) => (
+            <li key={a.path}>
+              {a.kind === 'markdown' ? (
+                <button className="file md" onClick={() => open.note(a.path)}>
+                  {a.name}
+                </button>
+              ) : a.kind === 'pdf' ? (
+                <button className="file pdf" onClick={() => open.file(a.url, a.name)}>
+                  {a.name}
+                </button>
+              ) : (
+                <a className="file" href={`${a.url}?download`} download={a.name}>
+                  {a.name}
+                </a>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+// VaultDB scales PNG, JPEG, GIF and WebP; other images come as they are.
+const thumb = (a: Attachment) => (/\.(png|jpe?g|gif|webp)$/i.test(a.name) ? `${a.url}?size=512` : a.url)

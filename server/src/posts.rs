@@ -117,9 +117,10 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
     let lim = &app.cfg.limits;
     let rationale = opt_text(&input.rationale);
     let summary = opt_text(&input.summary);
-    if input.body.trim().is_empty() && summary.is_none() && input.documents.is_empty() {
+    let empty = input.body.trim().is_empty() && summary.is_none() && input.documents.is_empty();
+    if empty && input.draft.is_none() {
         return Err(ApiError::bad(
-            "a post needs a body, a summary or a document",
+            "a post needs a body, a summary or an attachment",
         ));
     }
     if input.body.len() > lim.max_body_bytes {
@@ -174,6 +175,11 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
             if !uploading.is_empty() {
                 return Err(ApiError::new(409, "uploading", "files are still uploading")
                     .with(json!({ "files": uploading })));
+            }
+            if empty && files.is_empty() {
+                return Err(ApiError::bad(
+                    "a post needs a body, a summary or an attachment",
+                ));
             }
             (d.clone(), files)
         }

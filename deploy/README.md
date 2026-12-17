@@ -29,9 +29,15 @@ install -d -m 0750 -o root -g sideband /etc/sideband
 # On the build machine (Linux, same architecture), or on the host:
 cargo build --release -p sideband                      # this repository
 (cd ../vaultdb && cargo build --release)               # VaultDB
+(cd web && npm ci && npm run build)                   # the web client (Node 24)
 install -m 0755 target/release/sideband /usr/local/bin/
 install -m 0755 ../vaultdb/target/release/vaultdb /usr/local/bin/
+rm -rf /usr/local/share/sideband/web && install -d /usr/local/share/sideband
+cp -r web/dist /usr/local/share/sideband/web
 ```
+
+In `/etc/sideband/sideband.toml`, set `web = "/usr/local/share/sideband/web"` (without it,
+Sideband serves a placeholder page with sign-in and sign-out forms).
 
 Group membership is the access control: nothing but LoginProxy may be in the `sideband` group.
 The vault and the VaultDB token stay readable by `sideband` alone (mode 0700).
@@ -78,18 +84,8 @@ curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Auth-User-Id: 11111111-1111-4111-
      -H 'X-Auth-Session-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Auth-User-Kind: person' $H/api/me
 ```
 
-Then in a browser: open the site, sign in on the placeholder page, and visit `/api/me`. It
-shows your LoginProxy user UUID, with `handle: null`.
-
-Until the web client exists (M3), a handle and a first post can be made from the browser's
-console on the site. LoginProxy allows same-origin requests with the session cookie:
-
-```js
-await (await fetch('/api/me/handle', {method: 'POST', headers: {'content-type': 'application/json'},
-  body: JSON.stringify({handle: 'arturo'})})).json()
-await (await fetch('/api/channels/general/posts', {method: 'POST',
-  headers: {'content-type': 'application/json'}, body: JSON.stringify({body: 'First post.'})})).json()
-```
+Then in a browser: open the site, sign in, and choose your handle. It is final: it names
+your file in `Participants/` and your posts.
 
 Spike 4's deployment checks (D12): with a session, check that the headers arrive unchanged
 through NGINX and LoginProxy:
@@ -110,5 +106,7 @@ and unfinished uploads are lost. LoginProxy's own backups are `loginproxyctl bac
 
 ## Upgrading
 
-Install the new binary and run `systemctl restart sideband`. Startup settles any post whose
+Install the new binary and run `systemctl restart sideband`. A new web client needs no
+restart: replace `/usr/local/share/sideband/web` (the page is read per request; old asset
+files may stay for pages still open). Startup settles any post whose
 publication was interrupted before serving again (D8).

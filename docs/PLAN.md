@@ -419,7 +419,7 @@ The trial gets ahead of the milestones above: the human half of M2–M4 first, t
    onboarding with a handle, one channel, posts, history and "since N", attachments
    (drafts, uploads, downloads, draft expiry), SSE, a minimal scratchpad, and the `changes`
    follower with the suggested defaults of §2.
-3. **M3 web client, human part:** login and logout pages, choosing a handle, the stream, a
+3. **M3 web client, human part.** _Done: `web/` (see its README)._ Login and logout pages, choosing a handle, the stream, a
    post's levels of detail, the composer with attachments, previews, and the owner's scratchpad.
 4. **M4 deployment on the owner's host:** systemd units for `vaultdb serve` (stderr kept in
    the journal, V4) and `sideband`; the socket's group and mode; LoginProxy's application,

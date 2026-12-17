@@ -1,0 +1,2 @@
+# source use-node: the Node version the web client is built with.
+nvm use 24.13.0

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The dev server with hot reload, against a Sideband [dev] listener (SIDEBAND=http://127.0.0.1:8822).
+set -euo pipefail
+cd "$(dirname "$0")"
+export NVM_DIR="$HOME/.nvm"
+[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh" && nvm use 24.13.0 >/dev/null
+npm run dev

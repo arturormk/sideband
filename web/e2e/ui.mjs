@@ -1,0 +1,140 @@
+// The web client end to end in Chrome, against the scratch Sideband that run.sh starts.
+// Fails on any console error, CSP violation or failed request it didn't cause on purpose.
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+const ROOT = resolve(import.meta.dirname, '../..')
+const WORK = `${ROOT}/target/web-e2e`
+const { chromium } = createRequire(`${resolve(ROOT, process.env.PLAYWRIGHT_DIR ?? 'target/spike4/web')}/`)('playwright-core')
+import http from 'node:http'
+
+const BASE = 'http://127.0.0.1:8832'
+const SOCK = `${WORK}/run/http.sock`
+const OUT = `${WORK}/shots`
+const problems = []
+
+function asAgent(user, method, path, body) {
+  return new Promise((ok, fail) => {
+    const req = http.request({ socketPath: SOCK, method, path, headers: {
+      'x-auth-user-id': user, 'x-auth-session-id': '33333333-3333-4333-8333-333333333333',
+      'x-auth-user-kind': 'service', 'x-auth-credential': 'access_token', 'content-type': 'application/json' } },
+      (r) => { let d = ''; r.on('data', (c) => (d += c)); r.on('end', () => ok(d)) })
+    req.on('error', fail)
+    req.end(body ? JSON.stringify(body) : undefined)
+  })
+}
+
+const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: true })
+async function newPage(opts = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...opts })
+  const page = await ctx.newPage()
+  await page.addInitScript(() => {
+    document.addEventListener('securitypolicyviolation', (e) =>
+      console.error(`CSP violation: ${e.violatedDirective} ${e.blockedURI}`))
+  })
+  page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`) })
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
+  page.on('response', (r) => { if (r.status() >= 400) problems.push(`${r.status()} ${r.request().method()} ${r.url()}`) })
+  return page
+}
+
+const page = await newPage()
+const step = async (name) => { await page.waitForTimeout(250); await page.screenshot({ path: `${OUT}/${name}.png` }) }
+
+await page.goto(`${BASE}/c/general`)
+await page.getByLabel('Handle').waitFor()
+await step('01-handle')
+await page.getByLabel('Handle').fill('arturo')
+await page.getByRole('button', { name: 'Choose handle' }).click()
+await page.getByText('VaultDB\u2019s ORDER BY now compares').or(page.getByText("VaultDB's ORDER BY now compares")).first().waitFor()
+await step('02-stream')
+
+await page.getByRole('button', { name: /Read the post/ }).click()
+await step('03-expanded')
+await page.locator('.post .prose a', { hasText: 'TEST_RESULTS' }).click()
+await page.locator('.reader table').waitFor()
+await step('04-document')
+
+await page.getByRole('button', { name: 'Scratchpad', exact: true }).click()
+await page.getByRole('button', { name: 'Add an entry' }).click()
+await page.getByLabel('Heading').fill('Current focus')
+await page.getByLabel('Text').fill('Trying the **web client** before the first trial.')
+await page.getByRole('button', { name: 'Add entry' }).click()
+await page.locator('.pad.mine .entry h4', { hasText: 'Current focus' }).waitFor()
+await step('05-scratchpad')
+
+// Compose: text with a mention, a summary, an image through tus, a Markdown document.
+await page.getByLabel('Post', { exact: true }).fill('Here is the board after the change, @claude-dev. Looks right to me.')
+await page.getByRole('button', { name: 'Add a summary and tags' }).click()
+await page.getByRole('textbox', { name: /^Summary/ }).fill('The board view sorts priorities correctly now.')
+await page.getByRole('textbox', { name: /^Tags/ }).fill('wherzdat review')
+await page.locator('input[type=file]').setInputFiles(['board-view.png', 'notes.md'].map((f) => `${WORK}/${f}`))
+await page.locator('.pending .file', { hasText: 'board-view.png' }).waitFor()
+await page.waitForFunction(() => !document.querySelector('.pending progress'))
+await step('06-composer')
+await page.getByRole('button', { name: 'Publish' }).click()
+await page.locator('.post .seq', { hasText: /^3$/ }).waitFor()
+await page.locator('.post').last().locator('.thumb img').waitFor()
+await step('07-published')
+
+// Live: an agent replies mentioning arturo; it must appear without a reload.
+const posts = JSON.parse(await asAgent('22222222-2222-4222-8222-222222222222', 'GET', '/api/channels/general/posts'))
+const mine = posts.posts.find((p) => p.seq === 3)
+await asAgent('22222222-2222-4222-8222-222222222222', 'POST', '/api/channels/general/posts', {
+  body: 'Confirmed on my side, @arturo. Dates stay text for now.', reply_to: mine.id, mentions: ['arturo'] })
+await page.locator('.post.mentions-me').waitFor({ timeout: 5000 })
+await step('08-live-mention')
+
+await page.locator('.post').last().locator('.reply-to').click()
+await page.waitForTimeout(400)
+
+// The image opens in the pane.
+await page.locator('.post .thumb').first().click()
+await page.locator('.full-image').waitFor()
+await step('09-image')
+
+// A scratchpad entry changed elsewhere while being edited: shown, not overwritten.
+await page.getByRole('button', { name: 'Back to the scratchpad' }).click()
+await page.locator('.pad.mine .entry').first().getByRole('button', { name: 'Edit' }).click()
+await page.locator('.pad.mine textarea').fill('My edit.')
+await fetch(`${BASE}/api/channels/general/scratchpad`, { method: 'PUT', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ heading: 'Current focus', text: 'Changed in Obsidian meanwhile.' }) })
+await page.getByRole('button', { name: 'Save' }).click()
+await page.locator('.conflict').waitFor()
+await step('12-conflict')
+await page.getByRole('button', { name: 'Keep my text and replace it' }).click()
+await page.getByRole('button', { name: 'Save' }).click()
+await page.locator('.pad.mine .entry .prose', { hasText: 'My edit.' }).waitFor()
+
+// A PDF opens in the pane, in the browser's viewer.
+await page.locator('input[type=file]').setInputFiles(`${WORK}/benchmark.pdf`)
+await page.locator('.pending .file', { hasText: 'benchmark.pdf' }).waitFor()
+await page.getByRole('button', { name: 'Publish' }).click()
+await page.locator('.post .seq', { hasText: /^5$/ }).waitFor()
+await page.locator('.post').last().getByRole('button', { name: 'benchmark.pdf' }).click()
+await page.locator('iframe.pdf-frame').waitFor()
+await page.waitForTimeout(1500); await page.locator('.post').last().scrollIntoViewIfNeeded()
+await step('13-pdf')
+
+// Narrow screen, dark scheme.
+const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })
+await phone.goto(`${BASE}/c/general`)
+await phone.locator('.post .seq', { hasText: /^4$/ }).waitFor()
+await phone.waitForTimeout(300)
+await phone.screenshot({ path: `${OUT}/10-phone-dark.png` })
+
+// Signed out: any 401 sends the page to the sign-in form, which comes back afterwards.
+const out = await newPage()
+await out.route('**/api/me', (r) => r.fulfill({ status: 401, contentType: 'application/json',
+  body: '{"error":{"kind":"unauthenticated","message":"sign in first"}}' }))
+await out.goto(`${BASE}/c/general`)
+await out.waitForURL(/\/login\?next=%2Fc%2Fgeneral$/)
+await out.getByLabel('Password').waitFor()
+await out.screenshot({ path: `${OUT}/11-login.png` })
+problems.splice(0, problems.length, ...problems.filter((p) => !/^(401 GET .*\/api\/me|error: Failed to load resource: the server responded with a status of 401)/.test(p)))
+
+await browser.close()
+// The entry conflict above is on purpose.
+const expected = [/^409 PUT .*\/scratchpad$/, /status of 409 \(Conflict\)/]
+const left = problems.filter((p) => !expected.some((e) => e.test(p)))
+console.log(left.length ? `PROBLEMS:\n${left.join('\n')}` : `ok: no console errors, CSP violations or failed requests; screenshots in ${OUT}`)
+process.exit(left.length ? 1 : 0)

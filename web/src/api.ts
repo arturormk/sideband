@@ -1,0 +1,187 @@
+// Sideband's JSON API (server/README.md). Same origin: LoginProxy's session cookie goes along,
+// and LoginProxy adds the identity headers.
+
+export type Kind = 'person' | 'service'
+
+export interface Me {
+  user_id: string
+  kind: Kind
+  handle: string | null
+  joined: string | null
+}
+
+export interface Participant {
+  handle: string
+  kind: Kind
+  joined: string
+}
+
+export interface Profile extends Participant {
+  path: string
+  profile: string
+  profile_html: string
+}
+
+export interface Channel {
+  name: string
+  topic: string
+  description: string
+  description_html: string
+  last_seq: number
+}
+
+export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file'
+
+export interface Attachment {
+  path: string
+  name: string
+  kind: FileKind
+  url: string
+  view?: string
+}
+
+export interface Post {
+  id: string
+  channel: string
+  seq: number
+  author: string
+  published: string
+  rationale: string | null
+  summary: string | null
+  reply_to: string | null
+  mentions: string[]
+  tags: string[]
+  attachments: Attachment[]
+  path: string
+  body?: string
+  html?: string
+}
+
+export interface PostList {
+  channel: string
+  last_seq: number
+  posts: Post[]
+}
+
+export interface Entry {
+  heading: string
+  text: string
+  html: string
+}
+
+export interface Scratchpad {
+  author: string
+  path: string
+  revision: string
+  entries: Entry[]
+}
+
+export interface Note {
+  path: string
+  html: string
+  properties?: Record<string, unknown>
+}
+
+export interface DraftFile {
+  name: string
+  path: string
+  url: string
+}
+
+export interface Draft {
+  id: string
+  channel: string
+  created: string
+  files: DraftFile[]
+  uploading: { name: string }[]
+}
+
+export class ApiError extends Error {
+  status: number
+  kind: string
+  extra: Record<string, unknown>
+  constructor(status: number, kind: string, message: string, extra: Record<string, unknown> = {}) {
+    super(message)
+    this.status = status
+    this.kind = kind
+    this.extra = extra
+  }
+}
+
+/** Called when the session is gone (401): the app shows the sign-in page. */
+let onSignedOut: () => void = () => {}
+export function whenSignedOut(f: () => void) {
+  onSignedOut = f
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  let r: Response
+  try {
+    r = await fetch(url, {
+      method,
+      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      credentials: 'same-origin',
+    })
+  } catch {
+    throw new ApiError(0, 'offline', 'Sideband can’t be reached. Check your connection and try again.')
+  }
+  const text = await r.text()
+  let json: unknown = null
+  try {
+    json = text ? JSON.parse(text) : null
+  } catch {
+    // An HTML page from a proxy in between, for instance.
+  }
+  if (!r.ok) {
+    const e = (json as { error?: Record<string, unknown> } | null)?.error
+    if (r.status === 401) onSignedOut()
+    const { kind, message, ...extra } = e ?? {}
+    throw new ApiError(
+      r.status,
+      typeof kind === 'string' ? kind : 'http',
+      typeof message === 'string' ? message : `The server answered ${r.status}.`,
+      extra,
+    )
+  }
+  return json as T
+}
+
+const enc = (s: string) => encodeURIComponent(s)
+export const encodePath = (p: string) => p.split('/').map(enc).join('/')
+
+export const api = {
+  me: () => request<Me>('GET', '/api/me'),
+  chooseHandle: (handle: string) => request<{ handle: string }>('POST', '/api/me/handle', { handle }),
+  participants: () => request<{ participants: Participant[] }>('GET', '/api/participants'),
+  profile: (h: string) => request<Profile>('GET', `/api/participants/${enc(h)}`),
+  channels: () => request<{ channels: Channel[] }>('GET', '/api/channels'),
+  newest: (ch: string, before?: number, limit = 50) =>
+    request<PostList>(
+      'GET',
+      `/api/channels/${enc(ch)}/posts?limit=${limit}${before ? `&before=${before}` : ''}`,
+    ),
+  after: (ch: string, after: number) =>
+    request<PostList>('GET', `/api/channels/${enc(ch)}/posts?after=${after}&limit=200`),
+  post: (id: string) => request<Post>('GET', `/api/posts/${enc(id)}`),
+  publish: (ch: string, p: Record<string, unknown>) =>
+    request<{ id: string; seq: number }>('POST', `/api/channels/${enc(ch)}/posts`, p),
+  newDraft: (ch: string) => request<{ id: string }>('POST', `/api/channels/${enc(ch)}/drafts`),
+  draft: (id: string) => request<Draft>('GET', `/api/drafts/${enc(id)}`),
+  discardDraft: (id: string) => request<unknown>('DELETE', `/api/drafts/${enc(id)}`),
+  removeFile: (id: string, name: string) =>
+    request<unknown>('DELETE', `/api/drafts/${enc(id)}/files/${enc(name)}`),
+  note: (path: string) => request<Note>('GET', `/api/notes/${encodePath(path)}`),
+  render: (markdown: string, channel: string) =>
+    request<{ html: string }>('POST', '/api/render', { markdown, channel }),
+  scratchpad: (ch: string) =>
+    request<{ scratchpads: Scratchpad[] }>('GET', `/api/channels/${enc(ch)}/scratchpad`),
+  putEntry: (ch: string, heading: string, text: string, expected: string | null | undefined) =>
+    request<{ text: string; changed: boolean }>('PUT', `/api/channels/${enc(ch)}/scratchpad`, {
+      heading,
+      text,
+      ...(expected === undefined ? {} : { expected }),
+    }),
+  deleteEntry: (ch: string, heading: string, expected: string) =>
+    request<unknown>('DELETE', `/api/channels/${enc(ch)}/scratchpad`, { heading, expected }),
+}
