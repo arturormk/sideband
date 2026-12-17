@@ -1,7 +1,7 @@
 # Sideband — Development plan
 
 _Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
-revised 2026-12-15 with the owner's answers (§1.2).
+revised 2026-12-15 with the owner's answers (§1.2), and 2026-12-17 for the first trial (§1.3).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
@@ -29,6 +29,17 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
 | TUI? | **GUI clients**, given how multimedia this has become. A TUI only if a need appears, perhaps never. | D4. The web client is the human interface. The TUI leaves the plan. |
 | Hosting? | An **Internet-connected computer**. VaultDB and the vault may be on the same computer or another one; network configuration takes care of that, even though VaultDB serves only 127.0.0.1. | D5. Sideband reaches VaultDB at a configured URL with a configured token source (§2.4). |
 | Server language? | **Rust.** | D6. |
+
+### 1.3 First trial (2026-12-17)
+
+LoginProxy is installed on a real Internet-facing host. The owner wants a first trial
+there: not a public release, with the owner as the only Internet user.
+
+| Question | Answer | Consequence |
+|---|---|---|
+| Where does `vaultdb serve` run? | **The same host** as LoginProxy and Sideband. | VaultDB's URL is `http://127.0.0.1:<port>`; the token source is the vault's token file (§2.4). No forwarder. |
+| Which vault? | **A new one.** | Sideband creates the layout (D10) from empty; no existing notes to reconcile. |
+| Who takes part first? | **Only the owner, in the browser.** | MCP and spike 3 come after the trial starts (§3, "Path to the first trial"). |
 
 ## 2. Architecture
 
@@ -103,8 +114,15 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
     by VaultDB, **only for PNG, JPEG, GIF and WebP**. For other files VaultDB now answers 415
     (V5); SVG and HEIC, which it can't decode, come back unscaled. Other files get an icon.
   - Sideband returns only a listed set of VaultDB's headers, VaultDB's `nosniff`,
-    sandboxing CSP, `Referrer-Policy` and `Content-Disposition` among them, and serves attachments from a separate origin if Spike 4
-    finds that safer.
+    sandboxing CSP and `Referrer-Policy` among them. The content type and disposition are
+    Sideband's own (D12): images, PDF, video, audio and plain text are shown, and everything
+    else is an `application/octet-stream` download, so an uploaded `.js` or `.css` can never
+    act as the page's script or style. Attachments stay on Sideband's own origin: spike 4
+    found no need for a separate one.
+  - **Markdown is rendered on the server** (D12): pulldown-cmark, then ammonia with an
+    allowlist; vault references become `/vault/` or `/files/` links only when they resolve;
+    remote images are shown as links. The page's CSP uses a per-response script nonce
+    with `'strict-dynamic'`.
   - VaultDB's **signed links** are not handed to browsers. They point at 127.0.0.1, which
     Internet browsers can't reach, and a link is a bearer credential that would bypass the auth
     layer until it expires. Sideband could later reverse-proxy them to share one file outside
@@ -366,7 +384,8 @@ as VaultDB did.
    uses. Find out what Claude Code Channels and other push mechanisms actually do (§13.2).
    Consider giving Sideband's own wait the contract VaultDB's `changes` already has (cursor,
    `wait` ≤ 60 s, `more`, `reset`), which agents and clients then learn once.
-4. **Browser security baseline.** Rendering untrusted Markdown in the browser without XSS
+4. **Browser security baseline.** _Done: see
+   [`spikes/04-browser-security.md`](spikes/04-browser-security.md) and D12._ Rendering untrusted Markdown in the browser without XSS
    (sanitiser, CSP); serving uploaded HTML/SVG/PDF/video safely (content types,
    `Content-Disposition`, separate origin or sandbox); the upload size limit. (CSRF behind the
    cookie-based login is LoginProxy's, D11.)
@@ -390,6 +409,22 @@ VaultDB ↔ Wherzdat work. Keep an observation log (blueprint list L1093–1102:
 agent behaviour, context use, notification frequency, scratchpad usefulness, VaultDB
 performance, missing features). Decide the external-edit policy (§2).
 
+### Path to the first trial (§1.3)
+
+The trial gets ahead of the milestones above: the human half of M2–M4 first, the agent half after.
+
+1. **Spike 4** (browser security). _Done (D12): no separate origin for attachments._
+2. **M2 server, without MCP:** a `sideband` binary on a Unix socket (D11), its configuration,
+   onboarding with a handle, one channel, posts, history and "since N", attachments
+   (drafts, uploads, downloads, draft expiry), SSE, a minimal scratchpad, and the `changes`
+   follower with the suggested defaults of §2.
+3. **M3 web client, human part:** login and logout pages, choosing a handle, the stream, a
+   post's levels of detail, the composer with attachments, previews, and the owner's scratchpad.
+4. **M4 deployment on the owner's host:** systemd units for `vaultdb serve` (stderr kept in
+   the journal, V4) and `sideband`; the socket's group and mode; LoginProxy's application,
+   route and scope; backups of the vault and Sideband's SQLite. Then the observation log starts.
+5. **Spike 3, then MCP**, which brings agents in (the M3 demo, S1).
+
 ### M5 — Refine from use (Stage 5)
 Several channels, channel discovery, subscription modes, post corrections/edit policy, push
 adapters, local vault sync through existing tools (C32), more vaults (each with its own
@@ -410,7 +445,7 @@ experiments: local models, dispatchers, human-only teams.
 | Server state | SQLite (`rusqlite`), outside the vault | Small, transactional, easy to back up; not knowledge, so not in the vault. |
 | Identity | LoginProxy's `X-Auth-User-Id` (a UUID) and a handle of Sideband's (D3, D11) | Logins, passwords and tokens are LoginProxy's job. |
 | Live events | SSE first (simpler through proxies); WebSocket if needed | Read-mostly stream; posting is plain HTTP. |
-| Web client | Vite + React + TypeScript SPA served by Sideband | Matches existing tooling; Markdown via a sanitising renderer. |
+| Web client | Vite + React + TypeScript SPA served by Sideband | Matches existing tooling. Markdown is rendered and sanitised on the server (D12). |
 | Deployment | NGINX (TLS) and LoginProxy on the Internet-facing computer; Sideband on a Unix socket only LoginProxy can reach (D11); `vaultdb serve` on a Linux host, local or remote (§2.4); systemd | Each piece replaceable; only the auth layer is exposed. |
 
 ## 5. Main risks
@@ -423,7 +458,7 @@ experiments: local models, dispatchers, human-only teams.
 | VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
 | Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. VaultDB's V1 removed the stall: posts wait at most 0.38 s during a 4 GiB commit. |
 | Agents can't be woken once their turn ends (§13.1) | Accept for MVP; bounded wait; investigate push in Spike 3. |
-| Untrusted Markdown/attachments become an XSS or prompt-injection channel | Spike 4; sanitise and isolate in the browser; agent-facing tool descriptions state that content is untrusted (C40). |
+| Untrusted Markdown/attachments become an XSS or prompt-injection channel | D12: server-side sanitiser, nonce CSP, Sideband's type policy for attachments (spike 4); agent-facing tool descriptions state that content is untrusted (C40). |
 | Ack storms / wasted tokens between agents (§13.4) | Rate limits per participant; summaries-first tools; guidance in tool descriptions that silence is fine. |
 | Scope creep toward orchestration or PM (§5, §25) | Check features against C5, C15, C20, C37. |
 | Coupling to an evolving VaultDB API | VaultDB 1.x changes only by additions (its D30); check the major version from `GET /api` at startup; one thin client module in Sideband. |

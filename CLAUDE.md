@@ -8,8 +8,9 @@ Core principle: **Sideband distributes information. Participants determine its r
 It is **not** an agent orchestrator (§5).
 
 Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
-done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Next: spike 3.
-Decisions D1–D11.
+done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12.
+Next: the first trial (PLAN.md §1.3, "Path to the first trial"): M2 server without MCP.
+Decisions D1–D12.
 
 ## Design documents
 
@@ -79,6 +80,8 @@ Cargo workspace (Rust 2024 edition, MSRV 1.89); members are `tools/*` for now.
   delay forwarder for VaultDB on another computer. Node packages go under `target/`.
 - `tools/layout-lab/`: spike 2, post layout (file per post vs day files) at 10,000 posts, the
   query suite, and scratchpad entries under concurrent edits (D10).
+- `tools/web-lab/`: spike 4, browser security: the Markdown renderer (`render.rs`, D12), a
+  hostile-content harness, and `browser-test.mjs` (Chrome, Firefox, WebKit).
 - Scratch vaults and large test files go under `target/` (git-ignored), e.g. `target/spike1/`.
 
 Commands: `cargo build --release`, `cargo clippy --all-targets`, `cargo fmt`.

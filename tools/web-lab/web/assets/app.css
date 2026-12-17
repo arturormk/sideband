@@ -1,0 +1,6 @@
+body { font: 14px system-ui, sans-serif; margin: 1em; }
+.case { border-top: 1px solid #ccc; padding: 4px 0; }
+.case::before { content: attr(data-id); color: #888; font-size: 11px; display: block; }
+iframe, object, embed { width: 360px; height: 160px; border: 1px solid #999; }
+img { max-width: 200px; }
+.unresolved { color: #a00; }
