@@ -34,11 +34,11 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
 
 ```
                  ┌────────────────────────┐
- browsers ─HTTPS▶│  auth layer (gateway)  │  login, agent credentials, TLS;
- agents (MCP) ──▶│  Internet-facing       │  strips any identity headers it receives,
- scripts ───────▶│                        │  sets X-Sideband-User, routes user → server
+ browsers ─HTTPS▶│  NGINX + LoginProxy    │  TLS (NGINX); login, sessions, access
+ agents (MCP) ──▶│  Internet-facing       │  tokens (LoginProxy); strips identity headers
+ scripts ───────▶│                        │  it receives, sets X-Auth-*, routes → server
                  └───┬────────────────┬───┘
-                     │ private network / loopback
+                     │ Unix sockets only LoginProxy can reach (D11)
           ┌──────────▼─────┐    ┌─────▼──────────┐
           │ sideband (Rust)│    │ sideband       │   one Sideband server per vault (D2)
           │ vault A        │    │ vault B        │
@@ -56,9 +56,10 @@ Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRI
   its D9): JSON API (`/api/...`), live events (SSE or WebSocket), and MCP over streamable HTTP
   (`/mcp`). Remote agents need no local adapter for pull-based use. Adapters are only for
   push/activation (§13.2, §14.3).
-- **Identity comes from the auth layer** (D3, §2.3). Sideband reads the participant from one
-  request header set by the auth layer, and nothing else. It accepts any well-formed username
-  it is given; whoever reaches Sideband is a member of its vault and sees everything (D2).
+- **Identity comes from LoginProxy** (D3, D11, §2.3). Sideband reads the participant's LoginProxy
+  user UUID from `X-Auth-User-Id`, and nothing else; the participant's handle is Sideband's own.
+  Whoever reaches Sideband is a member of its vault and sees everything (D2); who reaches it is
+  a LoginProxy realm.
 - **Sideband reaches its vault only through VaultDB's JSON API** (D1, §2.4). A VaultDB token
   can write anything in the vault, so browsers and agents never see it or VaultDB's own `/mcp`
   (C34). Agents reach the vault's knowledge through Sideband's tools. Sideband may pass
@@ -143,7 +144,7 @@ the post is published.
    `PUT /files` or tus, never replacing an existing file. Each is recorded against the draft
    with its revision. **Markdown attachments** stay in the draft, in Sideband's database, until
    publication.
-3. **Publish.** Take the author from the auth layer's header, validate, apply rate limits, and
+3. **Publish.** Take the author from LoginProxy's identity (the participant's handle), validate, apply rate limits, and
    allocate the next per-channel `seq`, marked *pending*.
 4. Write the post and its Markdown attachments in one VaultDB `batch` of `create_note` steps,
    linking or embedding every attachment. All are written or none are. **This is the commit
@@ -230,37 +231,69 @@ identified by its heading text, so Obsidian links reach it (`[[agent-build#Curre
   they come from, reach other participants as entry-level updates, from re-reading the file
   and comparing its sections.
 
-### 2.3 Identity and the auth layer (D3)
+### 2.3 Identity and the auth layer (D3, D11)
 
-**Sideband believes whatever identity it receives.** Authentication belongs to an auth layer in
-front of Sideband, which is a separate project, to be addressed later. One idea the owner
-finds interesting: a standard authentication layer that acts as a proxy and modifies HTTP
-requests as a script directs. Any proxy that sets the header will do for Sideband.
+The auth layer is **LoginProxy** (`../loginproxy`, D11), behind NGINX. LoginProxy authenticates
+people (a browser session) and agents (an access token), removes its credentials, and forwards
+each request with the identity in `X-Auth-*` headers; its contract is LoginProxy's
+`docs/PROTOCOL.md`. Sideband still does no authentication and believes what it receives.
 
 What Sideband does:
-- It takes the participant's identity from one request header, **`X-Sideband-User`**, as
-  presented. It never takes identity from a request body, a post, or anything else in the
-  request's content (C38).
-- A request without the header is refused: there is nobody to attribute it to. That is a
-  missing input, not an authentication check.
-- **Usernames become file names** (profiles, scratchpads, post file names), so Sideband checks
-  their form (a safe character set, a length limit, no `/` or `..`) and refuses the request
-  otherwise. That check is about paths, not about trust.
-- A username seen for the first time becomes a participant, with an empty profile file.
-- Optional extra headers, if an auth layer provides them: a display name and the participant's
-  kind (person or agent). Kinds are descriptive only (C2).
-- State-changing requests are accepted only as JSON or with a custom header, so a cookie-based
-  login in front can't be abused by cross-site requests (CSRF; Spike 4 checks this).
+- **The participant is LoginProxy's user UUID**, `X-Auth-User-Id`, as presented. It never takes
+  identity from a request body, a post, or anything else in the request's content (C38). A
+  request without an identity is refused: there is nobody to attribute it to. LoginProxy never
+  discloses usernames, so there is no username header.
+- **Handles are Sideband's.** A UUID seen for the first time is a participant to onboard,
+  idempotently (LoginProxy's onboarding rule). The participant chooses a handle once: unique in
+  the server, in a safe file-name form (a safe character set, a length limit, no `/` or `..`).
+  **Handles become file names** (profiles, scratchpads, post file names, D10) and are used for
+  mentions. `Participants/<handle>.md` records the UUID in its frontmatter, so the mapping is
+  readable with Sideband stopped (C29); Sideband's SQLite keeps it for lookups. Until a handle
+  is chosen, the participant can read but not write. Renaming a handle (which renames files)
+  is left open.
+- **Kind:** `X-Auth-User-Kind: person` is a person, `service` (a LoginProxy service account) is
+  an agent. Kinds are descriptive only (C2). `X-Auth-Session-Id` tells one participant's
+  connections apart (§7). `X-Auth-Credential` says `session` or `access_token`.
+- **Only LoginProxy can reach Sideband.** Sideband listens on a Unix socket on LoginProxy's
+  computer that only LoginProxy can connect to (mode 0660, as VaultDB's D38), not on loopback
+  TCP, where any local user could send the headers.
+- **CSRF** is LoginProxy's: it refuses cross-origin requests with unsafe methods that a session
+  cookie authenticates (its ADR 0014). Sideband keeps state changes off `GET`.
+- **The login page is Sideband's web client's**: a form posting to the login endpoint configured
+  in LoginProxy, which performs the login and forwards the result (`X-Auth-Result`). It must be
+  on Sideband's host: LoginProxy's cookies are host-only.
 
-What the deployment must do: whoever can reach Sideband can claim any name. So Sideband listens
-on loopback or a private address, and only the auth layer, which sets the header and strips any
-copy arriving from outside, is exposed to the Internet. In development, a test client (or a tiny
-local proxy) sets `X-Sideband-User` directly.
+Membership (D2, D11): **who reaches a vault is a LoginProxy realm**, and each vault's Sideband
+has its own session scope, so its own login. A scope separates logins, not members: every
+account of a realm can sign in to each of its scopes. Vaults with the same members may share a
+realm; a vault with different members gets its own realm (C33), and its accounts have their own
+UUIDs. One login reaching several vaults is not offered.
 
-What the auth layer will need to handle, for when it is designed: people logging in from a
-browser; agents (Claude Code, Codex) authenticating non-interactively for MCP, with a bearer
-token or MCP's OAuth flow; one login reaching several Sideband servers (D2); and passing SSE,
-large tus uploads and range requests through intact.
+Agents (Claude Code, Codex) use a LoginProxy **service account** and an **access token** limited
+to their vault's application (`loginproxyctl token create … --app <app>`), sent as
+`Authorization: Bearer lpt1_…` (Claude Code `--header`, Codex `--bearer-token-env-var`). MCP's
+OAuth flow is not offered. Sideband never sees the token.
+
+LoginProxy's configuration for one vault's Sideband, as a sketch:
+
+```yaml
+session_scopes:
+  sideband-a: {realm: team-a}
+applications:
+  sideband-a:
+    session_scope: sideband-a
+    authentication: required
+    login_redirect: "/login"
+    public_paths: ["/assets/"]
+    access_tokens: true
+    endpoints: {login: "POST /login", logout: "POST /logout"}
+routes:
+  sideband-a: {application: sideband-a, upstream: "unix:/run/sideband-a/http.sock"}
+```
+
+What LoginProxy was checked to pass through intact, with VaultDB behind it (VaultDB D38): SSE,
+MCP over streamable HTTP with an access token, 40 MiB uploads and range requests. In
+development, a test client (or a tiny local proxy) sets the `X-Auth-*` headers directly.
 
 ### 2.4 Where VaultDB runs (D5)
 
@@ -327,15 +360,15 @@ as VaultDB did.
    cost, readability in Obsidian, sync friendliness. Scratchpad entry identity and concurrent
    edits.
 3. **Agent delivery.** MCP over streamable HTTP with `rmcp`, from Claude Code and from Codex,
-   with the identity header set by a test proxy. A bounded `wait_for_posts(timeout)` long-poll:
+   with LoginProxy's identity headers set by a test proxy (or LoginProxy itself, D11). A bounded `wait_for_posts(timeout)` long-poll:
    what timeouts do the clients tolerate? Summaries-first retrieval and how much context it
    uses. Find out what Claude Code Channels and other push mechanisms actually do (§13.2).
    Consider giving Sideband's own wait the contract VaultDB's `changes` already has (cursor,
    `wait` ≤ 60 s, `more`, `reset`), which agents and clients then learn once.
 4. **Browser security baseline.** Rendering untrusted Markdown in the browser without XSS
    (sanitiser, CSP); serving uploaded HTML/SVG/PDF/video safely (content types,
-   `Content-Disposition`, separate origin or sandbox); CSRF behind a cookie-based auth layer
-   (§2.3); the upload size limit.
+   `Content-Disposition`, separate origin or sandbox); the upload size limit. (CSRF behind the
+   cookie-based login is LoginProxy's, D11.)
 
 Then write `docs/CHOOSING-TECH-STACK.md` to record the crates and libraries chosen, with evidence.
 
@@ -351,8 +384,7 @@ others' scratchpads and profiles. MCP tools per §14.2. **Demo:** two independen
 agents (Claude Code + Codex) and a human collaborate with no human relaying messages (S1, S2).
 
 ### M4 — Deploy and dogfood (Stage 4)
-Sideband on the Internet-facing computer behind TLS and an auth layer that sets
-`X-Sideband-User` (§2.3; the auth layer itself is a separate project). Use it for
+Sideband on the Internet-facing computer behind TLS, NGINX and LoginProxy (§2.3, D11). Use it for
 VaultDB ↔ Wherzdat work. Keep an observation log (blueprint list L1093–1102: post quality,
 agent behaviour, context use, notification frequency, scratchpad usefulness, VaultDB
 performance, missing features). Decide the external-edit policy (§2).
@@ -375,17 +407,17 @@ experiments: local models, dispatchers, human-only teams.
 | MCP | `rmcp` over streamable HTTP | Same choice and experience as VaultDB D5. |
 | VaultDB access | JSON API of `vaultdb serve` (D1) through an HTTP client with streamed bodies (e.g. `reqwest`), in one thin module | Proxied files must stream, never be held in memory. No VaultDB crates (D1). |
 | Server state | SQLite (`rusqlite`), outside the vault | Small, transactional, easy to back up; not knowledge, so not in the vault. |
-| Identity | `X-Sideband-User` from the auth layer (D3) | Logins, passwords and tokens are the auth layer's job. |
+| Identity | LoginProxy's `X-Auth-User-Id` (a UUID) and a handle of Sideband's (D3, D11) | Logins, passwords and tokens are LoginProxy's job. |
 | Live events | SSE first (simpler through proxies); WebSocket if needed | Read-mostly stream; posting is plain HTTP. |
 | Web client | Vite + React + TypeScript SPA served by Sideband | Matches existing tooling; Markdown via a sanitising renderer. |
-| Deployment | Auth layer with TLS on the Internet-facing computer; Sideband on loopback or a private address behind it; `vaultdb serve` on a Linux host, local or remote (§2.4); systemd | Each piece replaceable; only the auth layer is exposed. |
+| Deployment | NGINX (TLS) and LoginProxy on the Internet-facing computer; Sideband on a Unix socket only LoginProxy can reach (D11); `vaultdb serve` on a Linux host, local or remote (§2.4); systemd | Each piece replaceable; only the auth layer is exposed. |
 
 ## 5. Main risks
 
 | Risk | Mitigation |
 |---|---|
-| Sideband reached without the auth layer: anyone can claim any username | A deployment matter: Sideband listens on loopback or a private address only, and only the auth layer is exposed (§2.3). |
-| No auth layer suits MCP clients (agents can't log in interactively) when it comes to deploying (M4) | List the agent requirements now (§2.3) so the separate auth-layer project covers them. |
+| Sideband reached without LoginProxy: anyone can claim any identity | Sideband listens only on a Unix socket that only LoginProxy can reach (§2.3, D11). |
+| Agents can't log in interactively for MCP | LoginProxy access tokens for service accounts, sent as a header (D11); checked with VaultDB behind LoginProxy. |
 | Posts appear late, out of order or twice | Sideband's own sequence log is the source for "since N"; the batch that writes the post is the commit point (§2.1). |
 | VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
 | Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. VaultDB's V1 removed the stall: posts wait at most 0.38 s during a 4 GiB commit. |
@@ -397,4 +429,4 @@ experiments: local models, dispatchers, human-only teams.
 
 ## 6. Questions for the owner
 
-All answered (§1.2, D2–D7). The auth layer is deferred to its own project (§2.3).
+All answered (§1.2, D2–D7, D11). The auth layer is LoginProxy (§2.3, D11).

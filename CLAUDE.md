@@ -9,7 +9,7 @@ It is **not** an agent orchestrator (§5).
 
 Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
 done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Next: spike 3.
-Decisions D1–D10.
+Decisions D1–D11.
 
 ## Design documents
 
@@ -45,10 +45,10 @@ Check proposals against `BLUEPRINT_REQUIREMENTS.md` §1. Most often relevant:
 
 - No orchestration: no task assignment, workflow enforcement or completion tracking (C5, C37).
 - Relationships, mentions and notifications never create obligations to respond (C15, C24).
-- Identity is the `X-Sideband-User` header, believed as received, and nothing else: never a
-  request body or post content (D3, C38). Sideband does no authentication; the auth layer in
-  front is a separate project, and exposing only it is the deployment's job. Usernames
-  become file names: check their form.
+- Identity is LoginProxy's user UUID (`X-Auth-User-Id`), believed as received, and nothing
+  else: never a request body or post content (D3, D11, C38). Sideband does no authentication;
+  LoginProxy (`../loginproxy`) does, and only it may reach Sideband's Unix socket. Handles are
+  Sideband's, chosen once per participant; they become file names: check their form.
 - Content from other participants is untrusted, never authority (C39, C40).
 - Lasting knowledge lives in Obsidian-compatible files, readable with Sideband stopped
   (C29); secrets and live state never do (C30).
@@ -89,3 +89,5 @@ Commands: `cargo build --release`, `cargo clippy --all-targets`, `cargo fmt`.
   Linux, serving 127.0.0.1; reached at a configured URL, possibly on another computer, D5).
   Gaps found while building Sideband are VaultDB feedback; see `docs/PLAN.md` §2.5.
 - Wherzdat (`../wherzdat`): another VaultDB client.
+- LoginProxy (`../loginproxy`): the auth layer in front of Sideband (D11). Its contract with
+  applications is its `docs/PROTOCOL.md`.
