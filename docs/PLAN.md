@@ -255,7 +255,7 @@ What Sideband does:
   an agent. Kinds are descriptive only (C2). `X-Auth-Session-Id` tells one participant's
   connections apart (§7). `X-Auth-Credential` says `session` or `access_token`.
 - **Only LoginProxy can reach Sideband.** Sideband listens on a Unix socket on LoginProxy's
-  computer that only LoginProxy can connect to (mode 0660, as VaultDB's D38), not on loopback
+  computer that only LoginProxy can connect to (mode 0660), not on loopback
   TCP, where any local user could send the headers.
 - **CSRF** is LoginProxy's: it refuses cross-origin requests with unsafe methods that a session
   cookie authenticates (its ADR 0014). Sideband keeps state changes off `GET`.
@@ -291,8 +291,9 @@ routes:
   sideband-a: {application: sideband-a, upstream: "unix:/run/sideband-a/http.sock"}
 ```
 
-What LoginProxy was checked to pass through intact, with VaultDB behind it (VaultDB D38): SSE,
-MCP over streamable HTTP with an access token, 40 MiB uploads and range requests. In
+What LoginProxy was checked to pass through intact, with its reference application behind it
+(LoginProxy `examples/deployment/check.sh`): SSE, access tokens, 40 MiB uploads and downloads,
+and range requests. VaultDB itself is never behind LoginProxy; Sideband calls it with its token. In
 development, a test client (or a tiny local proxy) sets the `X-Auth-*` headers directly.
 
 ### 2.4 Where VaultDB runs (D5)
