@@ -221,9 +221,9 @@ export function ChannelTree({
         )}
         {open && (
           <ul>
+            {n.channels.map((c) => channelLink(c, shownName(layout, c), dragChannel(c)))}
             {newFolder(n.path)}
             {n.folders.map(folder)}
-            {n.channels.map((c) => channelLink(c, shownName(layout, c), dragChannel(c)))}
           </ul>
         )}
       </li>
