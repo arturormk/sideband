@@ -596,7 +596,13 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
                        "by": p["moved_by"], "at": p["moved"] },
         });
     }
-    let body = note["body"].as_str().unwrap_or("");
+    // A deleted post (D20): its place, never the note's text (clients say it themselves).
+    let deleted = !p["deleted"].is_null();
+    let body = if deleted {
+        ""
+    } else {
+        note["body"].as_str().unwrap_or("")
+    };
     let dir = e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let attachments: Vec<Value> = p["attachments"]
         .as_array()
@@ -641,6 +647,9 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         // Attachments deleted for good (D19): who and when, never which.
         "removed_attachments": p["removed_attachments"].as_array().map(|a| a.iter().map(|r| json!({
             "by": r["by"], "at": r["at"] })).collect::<Vec<_>>()).unwrap_or_default(),
+        // Deleted by its author (D20): when; `erased` when deleted for good.
+        "deleted": p["deleted"],
+        "erased": p["erased"],
         "body": body,
         "html": app.render(body, dir),
     })

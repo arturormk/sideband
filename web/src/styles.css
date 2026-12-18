@@ -1398,6 +1398,35 @@ label select {
   color: var(--muted);
 }
 
+/* Deleting a post (D20): keep its history, or delete it for good. */
+.delete-post fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.delete-post legend {
+  font-weight: 600;
+  font-size: 0.875rem;
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+.delete-post .choice {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 0.5rem;
+  font-weight: normal;
+}
+.delete-post .choice input {
+  margin-top: 0.3rem;
+}
+.delete-post .choice > span {
+  display: grid;
+  gap: 0.15rem;
+}
+
 /* Settings, in the side pane. */
 .settings fieldset {
   border: 0;

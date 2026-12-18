@@ -44,6 +44,33 @@ pub fn versions_dir(id: &str) -> String {
     format!("Versions/{}/{id}", crate::posts::month_of(id))
 }
 
+/// Where the post's next earlier version goes, and its number: the next one not taken.
+pub(crate) fn next_version(app: &App, p: &Value, id: &str) -> (String, usize) {
+    let dir = versions_dir(id);
+    let mut n = p["versions"].as_array().map_or(0, |v| v.len()) + 1;
+    let files = app.files.read().unwrap();
+    while files.contains(&format!("{dir}/v{n}.md")) {
+        n += 1;
+    }
+    (format!("{dir}/v{n}.md"), n)
+}
+
+/// The batch steps that keep a post's file (`content`, frontmatter and all), byte for byte,
+/// as its earlier version `n`, superseded at `superseded`.
+pub(crate) fn version_steps(
+    path: &str,
+    content: &str,
+    id: &str,
+    n: usize,
+    superseded: &str,
+) -> [Value; 2] {
+    [
+        json!({ "op": "create_note", "path": path, "body": content }),
+        json!({ "op": "update_properties", "path": path, "set": {
+            "type": VERSION, "version_of": id, "version": n, "superseded": superseded } }),
+    ]
+}
+
 /// The post's file as it is now, refusing anything that isn't post `id`.
 pub(crate) async fn read_post(app: &App, path: &str, id: &str) -> ApiResult<Value> {
     let mut n = match app
@@ -122,6 +149,13 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
             "only its author can edit a post; reply to it instead",
         ));
     }
+    if !p["deleted"].is_null() {
+        return Err(ApiError::new(
+            409,
+            "deleted",
+            "the post was deleted by its author",
+        ));
+    }
     let revision = note["revision"].as_str().unwrap_or_default().to_string();
     if revision != i.revision {
         return Err(ApiError::new(
@@ -153,17 +187,8 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
     }
     app.allow(&m.handle, "edit", app.cfg.limits.posts_per_minute)?;
 
-    // The earlier version's place: the next number not taken.
     let mut versions: Vec<Value> = p["versions"].as_array().cloned().unwrap_or_default();
-    let dir = versions_dir(id);
-    let mut n = versions.len() + 1;
-    let version_path = {
-        let files = app.files.read().unwrap();
-        while files.contains(&format!("{dir}/v{n}.md")) {
-            n += 1;
-        }
-        format!("{dir}/v{n}.md")
-    };
+    let (version_path, n) = next_version(app, p, id);
     let edited = now();
 
     // The post's frontmatter exactly as on disk, then the new body.
@@ -196,10 +221,10 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
     if !remove.is_empty() {
         post_props["remove"] = json!(remove);
     }
+    let [copy, mark] = version_steps(&version_path, content, id, n, &edited);
     let steps = json!([
-        { "op": "create_note", "path": version_path, "body": content },
-        { "op": "update_properties", "path": version_path, "set": {
-            "type": VERSION, "version_of": id, "version": n, "superseded": edited } },
+        copy,
+        mark,
         { "op": "replace_note", "path": e.path, "expected_revision": revision, "content": new },
         post_props,
     ]);

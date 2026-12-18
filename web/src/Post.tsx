@@ -19,6 +19,8 @@ export interface PostContext {
   removeAttachments?: (p: PostT) => void
   /** Offer to move the post to another channel. */
   move?: (p: PostT) => void
+  /** Delete one of your own posts (D20). */
+  delete?: (p: PostT) => void
   /** Edit one of your own posts (D17). */
   edit?: (p: PostT) => void
   /** Show a post's earlier versions. */
@@ -39,6 +41,7 @@ export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; 
 
 export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlighted?: boolean }) {
   if (p.moved) return <MovedNote p={p} ctx={ctx} />
+  if (p.deleted) return <DeletedNote p={p} ctx={ctx} />
   return <FullPost p={p} ctx={ctx} highlighted={highlighted} />
 }
 
@@ -75,6 +78,42 @@ function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
           <button className="quiet" onClick={() => ctx.open.post(m.id)}>
             {t('Show it')}
           </button>
+        </p>
+      </div>
+    </article>
+  )
+}
+
+/** Where a post its author deleted was: when, and, if kept, what it said before. */
+function DeletedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
+  const at = (p.erased ?? p.deleted)!
+  const mine = p.author === ctx.me
+  return (
+    <article className="post moved-note deleted-note" id={`post-${p.id}`} aria-label={t('Post {seq}, deleted', { seq: p.seq })}>
+      <span className="seq">{p.seq}</span>
+      <div className="post-main">
+        <p>
+          {t('A post by')} <Author handle={p.author} kind={ctx.kinds.get(p.author)} onOpen={() => ctx.open.profile(p.author)} />{' '}
+          {p.erased ? t('was deleted for good by its author') : t('was deleted by its author')},{' '}
+          <time dateTime={at} title={full(at)}>
+            {when(at)}
+          </time>
+          .{' '}
+          {!p.erased && (p.versions ?? 0) > 0 && ctx.versions && (
+            <button className="quiet" onClick={() => ctx.versions!(p)}>
+              {t('What it said')}
+            </button>
+          )}{' '}
+          {!p.erased && mine && ctx.delete && (
+            <button className="quiet danger" onClick={() => ctx.delete!(p)}>
+              {t('Delete for good')}
+            </button>
+          )}{' '}
+          {!p.erased && p.attachments.length > 0 && ctx.removeAttachments && (
+            <button className="quiet" onClick={() => ctx.removeAttachments!(p)}>
+              {t('Delete an attachment')}
+            </button>
+          )}
         </p>
       </div>
     </article>
@@ -174,6 +213,11 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           {ctx.edit && p.author === ctx.me && (
             <button className="quiet" onClick={() => ctx.edit!(p)}>
               {t('Edit')}
+            </button>
+          )}
+          {ctx.delete && p.author === ctx.me && (
+            <button className="quiet" onClick={() => ctx.delete!(p)}>
+              {t('Delete')}
             </button>
           )}
           {ctx.removeAttachments && p.attachments.length > 0 && (

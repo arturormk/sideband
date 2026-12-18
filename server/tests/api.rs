@@ -2509,3 +2509,194 @@ async fn attachments_are_deleted_for_good() {
     assert!(flagged.is_err(), "flagged: {flagged:?}");
     assert_eq!(removed, 3);
 }
+
+#[tokio::test]
+async fn authors_delete_their_posts() {
+    let Some(v) = vault("delete").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let mut ev = app.events.subscribe();
+    let root = v.dir.join("vault");
+    let trash = root.join(".trash");
+    let get = |uri: String| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(ARTURO), None).await.json() }
+    };
+    let delete = |user: &'static str, id: String, history: &'static str| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::DELETE,
+                &format!("/api/posts/{id}"),
+                Some(user),
+                Some(json!({ "history": history })),
+            )
+            .await
+        }
+    };
+
+    // A post with a file and a document, edited once, and a reply to it.
+    let d = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let id = d["id"].as_str().unwrap().to_string();
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/salaries.pdf"),
+        Some(ARTURO),
+        &[("content-length", "16")],
+        Body::from(&b"%PDF-1.4 numbers"[..]),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(
+            json!({ "draft": id, "body": "The password is hunter2.", "summary": "Access",
+                     "tags": ["ops"],
+                     "documents": [{ "name": "how.md", "content": "# How" }] }),
+        ),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let seq = x.json()["seq"].clone();
+    let post = get(format!("/api/posts/{id}")).await;
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        Some(json!({ "revision": post["revision"], "body": "The password is hunter3." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(AGENT),
+        Some(json!({ "body": "Noted.", "reply_to": id })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let reply = x.json()["id"].as_str().unwrap().to_string();
+    let path = post["path"].as_str().unwrap().to_string();
+    let attachments = sideband::posts::attachments_dir(&id);
+    let versions = sideband::edits::versions_dir(&id);
+
+    // Only its author.
+    let x = delete(AGENT, id.clone(), "erase").await;
+    assert_eq!(x.status, 403, "{}", x.json());
+    let x = delete(ARTURO, id.clone(), "maybe").await;
+    assert_eq!(x.status, 422, "{}", String::from_utf8_lossy(&x.body));
+
+    // Keeping its history: the text becomes its earlier version, files stay.
+    let x = delete(ARTURO, id.clone(), "keep").await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    assert!(p["deleted"].is_string(), "{p}");
+    assert!(p["erased"].is_null());
+    assert_eq!(p["seq"], seq);
+    assert_eq!(p["versions"], 2);
+    assert_eq!(p["body"], "");
+    assert!(p["summary"].is_null() && p["tags"] == json!([]));
+    assert_eq!(p["attachments"].as_array().unwrap().len(), 2);
+    let on_disk = std::fs::read_to_string(root.join(&path)).unwrap();
+    assert!(!on_disk.contains("hunter"), "{on_disk}");
+    assert!(on_disk.contains("deleted:"), "{on_disk}");
+    let v2 = std::fs::read_to_string(root.join(format!("{versions}/v2.md"))).unwrap();
+    assert!(
+        v2.contains("hunter3") && v2.contains("salaries.pdf"),
+        "{v2}"
+    );
+    let vs = get(format!("/api/posts/{id}/versions")).await;
+    assert_eq!(vs["versions"].as_array().unwrap().len(), 2, "{vs}");
+    // Once is enough; and a deleted post isn't edited.
+    let x = delete(ARTURO, id.clone(), "keep").await;
+    assert_eq!(x.status, 409, "{}", x.json());
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        Some(json!({ "revision": p["revision"], "body": "Back?" })),
+    )
+    .await;
+    assert_eq!(x.status, 409, "{}", x.json());
+    assert_eq!(x.json()["error"]["kind"], "deleted");
+
+    // Then for good, from an archived channel: versions and files go, never to the trash.
+    let ch = get("/api/channels/general".into()).await;
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": ch["revision"], "archived": true })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = delete(ARTURO, id.clone(), "erase").await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    assert_eq!(
+        p["deleted"],
+        get(format!("/api/posts/{id}")).await["deleted"]
+    );
+    assert!(p["erased"].is_string());
+    assert_eq!(p["versions"], 0);
+    assert_eq!(p["attachments"], json!([]));
+    assert_eq!(p["seq"], seq);
+    assert!(!root.join(&attachments).exists());
+    assert!(!root.join(&versions).exists());
+    assert!(files_under(&trash).is_empty(), "{:?}", files_under(&trash));
+    let on_disk = std::fs::read_to_string(root.join(&path)).unwrap();
+    for gone in ["hunter", "salaries", "how.md", "Access", "ops", "Versions"] {
+        assert!(!on_disk.contains(gone), "{gone}: {on_disk}");
+    }
+    assert_eq!(
+        get(format!("/api/posts/{id}/versions")).await["versions"],
+        json!([])
+    );
+    let x = delete(ARTURO, id.clone(), "erase").await;
+    assert_eq!(x.status, 409, "{}", x.json());
+    // Its reply still answers it, and the channel keeps its seqs.
+    assert_eq!(get(format!("/api/posts/{reply}")).await["reply_to"], id);
+    let list = get("/api/channels/general/posts".into()).await;
+    let ids: Vec<&str> = list["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&id.as_str()) && ids.contains(&reply.as_str()));
+
+    // Sideband's own writes, never flagged as external; announced.
+    let mut deleted = 0;
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match ev.recv().await {
+                Ok(Event::External { path, .. }) => return path,
+                Ok(Event::Deleted { .. }) => deleted += 1,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+    assert_eq!(deleted, 2);
+}

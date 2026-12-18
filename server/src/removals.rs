@@ -31,7 +31,7 @@ pub struct RemoveInput {
 /// Is `path` a file in post `id`'s own attachment folder: `Attachments/<YYYY-MM>/<id>/`
 /// (D18), or `Channels/<ch>/Documents/<id>/` (before D18, not refiled)? Only those are
 /// deleted: a post edited outside Sideband could list any file of the vault.
-fn own_file(id: &str, path: &str) -> bool {
+pub(crate) fn own_file(id: &str, path: &str) -> bool {
     if !names::safe_vault_path(path) {
         return false;
     }
@@ -209,22 +209,9 @@ pub async fn remove(app: &App, m: &Member, id: &str, i: RemoveInput) -> ApiResul
         tracing::warn!("removing an attachment of {}: {w}", e.path);
     }
 
-    // Its folder, once empty, goes too (to `.trash/`, empty: a folder can't be deleted for good).
+    // Its folder, once empty, goes too.
     if let Some((dir, _)) = path.rsplit_once('/') {
-        let left = app
-            .db
-            .query(
-                "SELECT path FROM files WHERE path >= :lo AND path < :hi LIMIT 1",
-                json!({ "lo": format!("{dir}/"), "hi": format!("{dir}0") }),
-            )
-            .await
-            .ok()
-            .and_then(|r| r["rows"].as_array().map(|a| a.is_empty()));
-        if left == Some(true)
-            && let Err(err) = app.db.write("delete_note", json!({ "path": dir })).await
-        {
-            tracing::info!("{dir}/ is empty but stays: {err}");
-        }
+        drop_if_empty(app, dir).await;
     }
 
     app.emit(Event::AttachmentRemoved {
@@ -246,6 +233,25 @@ pub async fn remove(app: &App, m: &Member, id: &str, i: RemoveInput) -> ApiResul
         }
     );
     crate::posts::get(app, id).await
+}
+
+/// A folder Sideband emptied goes to `.trash/`, empty (a folder can't be deleted for good);
+/// one that still holds files stays.
+pub(crate) async fn drop_if_empty(app: &App, dir: &str) {
+    let left = app
+        .db
+        .query(
+            "SELECT path FROM files WHERE path >= :lo AND path < :hi LIMIT 1",
+            json!({ "lo": format!("{dir}/"), "hi": format!("{dir}0") }),
+        )
+        .await
+        .ok()
+        .and_then(|r| r["rows"].as_array().map(|a| a.is_empty()));
+    if left == Some(true)
+        && let Err(err) = app.db.write("delete_note", json!({ "path": dir })).await
+    {
+        tracing::info!("{dir}/ is empty but stays: {err}");
+    }
 }
 
 #[cfg(test)]

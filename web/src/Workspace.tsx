@@ -6,6 +6,7 @@ import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
 import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
+import { DeletePost } from './DeletePost'
 import { t, type Settings } from './i18n'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
@@ -216,6 +217,7 @@ export function Workspace({
         )
         break
       case 'edited':
+      case 'deleted':
       case 'attachment_removed':
         api
           .post(e.id)
@@ -258,11 +260,16 @@ export function Workspace({
     recent.current?.update(p)
     setEdits((n) => n + 1)
     setPane((v) => {
-      if ((v.kind === 'versions' || v.kind === 'remove') && v.post.id === p.id) return { ...v, post: p }
-      // A deleted attachment that is open here (D19): show its post instead.
+      if ((v.kind === 'versions' || v.kind === 'remove' || v.kind === 'delete') && v.post.id === p.id) return { ...v, post: p }
+      // A deleted attachment (D19), or an earlier version deleted for good with its post (D20),
+      // that is open here: show its post instead.
+      const version = (path: string) => /(^|\/)Versions\//.test(path)
       const gone =
         (v.kind === 'file' && v.url.includes(`/${p.id}/`) && !p.attachments.some((a) => a.url === v.url)) ||
-        (v.kind === 'note' && v.path.includes(`/${p.id}/`) && !p.attachments.some((a) => a.path === v.path))
+        (v.kind === 'note' &&
+          v.path.includes(`/${p.id}/`) &&
+          !p.attachments.some((a) => a.path === v.path) &&
+          (!version(v.path) || !!p.erased))
       return gone ? { kind: 'post', id: p.id } : v
     })
   }
@@ -277,6 +284,7 @@ export function Workspace({
     },
     move: (p: PostT) => show({ kind: 'move', post: p }),
     removeAttachments: (p: PostT) => show({ kind: 'remove', post: p }),
+    delete: (p: PostT) => show({ kind: 'delete', post: p }),
     // The newest copy, with the revision the edit is made against.
     edit: (p: PostT) => {
       if (channels.find((c) => c.name === p.channel)?.archived)
@@ -536,6 +544,7 @@ export function Workspace({
             )}
             {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} />}
             {pane.kind === 'remove' && <RemoveAttachments key={pane.post.id} post={pane.post} onRemoved={showEdited} />}
+            {pane.kind === 'delete' && <DeletePost key={pane.post.id} post={pane.post} onDeleted={showEdited} />}
             {pane.kind === 'new-channel' && (
               <NewChannel
                 taken={channels.map((c) => c.name)}
@@ -571,6 +580,8 @@ function paneTitle(v: PaneView): string {
       return t('New channel')
     case 'move':
       return t('Move a post')
+    case 'delete':
+      return t('Delete a post')
     case 'remove':
       return t('Delete attachments')
     case 'versions':

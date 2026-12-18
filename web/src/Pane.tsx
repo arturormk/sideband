@@ -16,6 +16,7 @@ export type PaneView =
   | { kind: 'channel'; name: string }
   | { kind: 'move'; post: PostT }
   | { kind: 'remove'; post: PostT }
+  | { kind: 'delete'; post: PostT }
   | { kind: 'versions'; post: PostT }
   | { kind: 'new-channel' }
   | { kind: 'settings' }
@@ -129,7 +130,12 @@ export function VersionsView({ post, open }: { post: PostT; open: Opener }) {
     <div className="reader versions">
       <header>
         <h2>{t('Post {seq} in {channel}, by {author}', { seq: post.seq, channel: post.channel, author: post.author })}</h2>
-        {post.edited && (
+        {post.deleted && (
+          <p className="hint">
+            {t('Deleted by its author {when}. What it said:', { when: full(post.deleted) })}
+          </p>
+        )}
+        {post.edited && !post.deleted && (
           <p className="hint">
             {t('Edited {when}. What it said before each edit:', { when: full(post.edited) })}
           </p>

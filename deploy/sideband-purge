@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Remove the copies of a post's deleted attachments that Sideband can't reach (D19), on the
-# computer holding the vault and its backups, as the sideband user:
+# Remove the copies Sideband can't reach of what was deleted for good: a post's deleted
+# attachments (D19), or a post deleted for good by its author with its earlier versions and
+# attachments (D20). On the computer holding the vault and its backups, as the sideband user:
 #   sideband-purge [--dry-run] PROJECT POST_ID...
-# Deleting an attachment in Sideband removes it from the vault for good. Copies may remain:
+# Sideband removes them from the vault for good. Copies may remain:
 #   1. in the vault's .trash/: files taken back from drafts or discarded before D19, a folder
-#      trashed by hand;                                   → the post's folders there are removed
+#      trashed by hand;                    → the post's attachment and version folders there
+#                                            are removed
 #   2. in VaultDB's scaled images, .vaultdb/thumbs/ (derived data, always safe to delete);
-#                                                         → the whole folder is removed
+#                                          → the whole folder is removed
 #   3. in each backup's vault.tar.gz (sideband-backup):   → rewritten without the post's
-#      attachment files the vault no longer has, and without its .trash/ copies.
+#      attachment and version files the vault no longer has, without its .trash/ copies, and,
+#      for a post deleted for good, with the post's file (wherever it was then: posts move,
+#      D14) replaced by the vault's note that it was deleted.
 # Not reached: copies off this host (off-site backups, synced computers), browsers' caches,
 # and the file's name in older backups' posts and Sideband's state. It may run while Sideband
 # serves, but not while sideband-backup runs (around 03:30).
-# POST_ID: the post's id (its `id` property; Sideband's log names it when an attachment is
-# deleted).
+# POST_ID: the post's id (its `id` property; Sideband's log names it when an attachment or a
+# post is deleted).
 set -euo pipefail
 umask 077
 DRY=
@@ -30,10 +34,26 @@ BACKUPS=${BACKUPS:-/var/lib/sideband/$P/backups}
 [[ -d $VAULT ]] || { echo "no vault at $VAULT" >&2; exit 1; }
 say() { echo "${DRY:+would }$*"; }
 
-# A post's attachment folder, relative to the vault, in or out of .trash/: by month (D18) or
-# under a channel (before D18); VaultDB names a second trashed copy "<id> 1".
+# A post's attachment or version folder, relative to the vault, in or out of .trash/: by month
+# (D18) or under a channel (before D18); VaultDB names a second trashed copy "<id> 1".
 ids=$(IFS='|'; echo "$*")
-pattern="^(\\.trash/)?(Attachments/[^/]+|Channels/[^/]+/Documents)/($ids)( [0-9]+)?(/|\$)"
+pattern="^(\\.trash/)?(Attachments/[^/]+|Versions/[^/]+|Channels/[^/]+/(Documents|Versions))/($ids)( [0-9]+)?(/|\$)"
+
+# Posts deleted for good (D20): the vault's file is the note left in the post's place. Its name,
+# <stamp>-<seq>-<author>.md, keeps its stamp and author wherever the post was (D14), so older
+# copies in backups are found by that, then checked for the id.
+declare -A erased=()   # backup member pattern → post id
+for id in "$@"; do
+  while IFS= read -r -d '' f; do
+    grep -q '^erased:' "$f" || continue
+    name=${f##*/}
+    stamp=${name%%-*}
+    tail=${name#*-}
+    tail=${tail#*-}
+    [[ $stamp =~ ^[0-9TZ]+$ && $tail =~ ^[a-z0-9_-]+\.md$ ]] || continue
+    erased["^(\\./)?Channels/[^/]+/Posts/[^/]+/$stamp-[0-9]+-${tail//./\\.}\$"]=$id
+  done < <(grep -rlZE "^id: \"?$id\"?\$" "$VAULT"/Channels/*/Posts 2>/dev/null || true)
+done
 
 # 1. The vault's trash.
 if [[ -d $VAULT/.trash ]]; then
@@ -52,38 +72,55 @@ if [[ -d $VAULT/.vaultdb/thumbs ]]; then
   [[ $DRY ]] || rm -rf -- "$VAULT/.vaultdb/thumbs"
 fi
 
-# 3. The backups: members of the post's folders the vault no longer has, and .trash/ copies.
+# 3. The backups: members of the post's folders the vault no longer has, .trash/ copies, and
+#    the files of posts deleted for good.
 shopt -s nullglob
 for tgz in "$BACKUPS"/*/vault.tar.gz; do
   [[ $tgz == *.partial/* ]] && continue
   list=$(mktemp)
+  put=$(mktemp)   # members to put back as the vault has them now
   while IFS= read -r m; do
     # Files only: deleting a folder's entry takes its files along, and tar then misses them.
     # The emptied folders stay; their names are post ids.
     [[ $m == */ ]] && continue
     rel=${m#./}
-    [[ $rel =~ $pattern ]] || continue
-    if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
-      printf '%s\n' "$m" >>"$list"
+    if [[ $rel =~ $pattern ]]; then
+      if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
+        printf '%s\n' "$m" >>"$list"
+      fi
+      continue
     fi
+    for re in "${!erased[@]}"; do
+      [[ $m =~ $re ]] || continue
+      # Already as the vault has it (purged before): nothing to do.
+      [[ -f $VAULT/$rel ]] && cmp -s <(tar -xzOf "$tgz" -- "$m") "$VAULT/$rel" && break
+      tar -xzOf "$tgz" -- "$m" | grep -qE "^id: \"?${erased[$re]}\"?\$" || continue
+      printf '%s\n' "$m" >>"$list"
+      # The vault's file in that place: the note that the post was deleted, or moved.
+      [[ -f $VAULT/$rel ]] && printf '%s\n' "$m" >>"$put"
+      break
+    done
   done < <(tar -tzf "$tgz")
   n=$(wc -l <"$list")
   if ((n == 0)); then
-    rm -f "$list"
+    rm -f "$list" "$put"
     continue
   fi
-  say "remove $n file(s) from $tgz"
+  say "remove $n file(s) from $tgz$( (($(wc -l <"$put") > 0)) && echo ", putting $(wc -l <"$put") back as the vault has them now")"
   if [[ ! $DRY ]]; then
     tmp=${tgz%/*}/.vault.tar.purge
-    trap 'rm -f "$tmp" "$tmp.gz" "$list"' EXIT
+    trap 'rm -f "$tmp" "$tmp.gz" "$list" "$put"' EXIT
     rm -f "$tmp" "$tmp.gz"
     gzip -dc "$tgz" >"$tmp"
     tar --delete --no-wildcards --verbatim-files-from -f "$tmp" -T "$list"
+    if [[ -s $put ]]; then
+      tar --append --no-recursion --verbatim-files-from -f "$tmp" -C "$VAULT" -T "$put"
+    fi
     gzip -c "$tmp" >"$tmp.gz"
     rm -f "$tmp"
     tar -tzf "$tmp.gz" >/dev/null
     mv -f "$tmp.gz" "$tgz"
   fi
-  rm -f "$list"
+  rm -f "$list" "$put"
 done
 [[ $DRY ]] || echo "purged post(s) $*; copies off this host are not reached (see the header)"
