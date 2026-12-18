@@ -126,8 +126,9 @@ pub async fn reload(app: &App) -> anyhow::Result<()> {
     // Channels before posts: only posts of a described channel are imported.
     let channels = crate::channels::load(app).await?;
     let imported = crate::posts::import_from_vault(app).await?;
+    let documents = crate::documents::load(app).await?;
     tracing::info!(
-        "vault: {files} files, {people} participants, {channels} channels, {imported} posts imported into the log"
+        "vault: {files} files, {people} participants, {channels} channels, {imported} posts imported into the log, {documents} documents"
     );
     Ok(())
 }
@@ -175,6 +176,10 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
     match action {
         "flag" => {
             tracing::warn!("{path}: {kind} outside Sideband (posts are history; not republished)");
+            // An administrator's change to a post: its documents as it says now (D22).
+            if kind != "deleted" && path.starts_with("Channels/") && path.contains("/Posts/") {
+                crate::documents::refresh_path(app, path).await;
+            }
             app.emit(Event::External {
                 path: path.into(),
                 kind: kind.into(),

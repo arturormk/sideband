@@ -340,12 +340,73 @@ if (!gone7.erased || gone7.versions !== 0 || gone7.body !== '') problems.push(`d
 if (JSON.parse(await asAgent(AGENT, 'GET', `/api/posts/${id}/versions`)).versions.length) problems.push('versions left after deleting for good')
 await step('28-deleted-for-good')
 
+// Documents (D22): an agent publishes a new version of TEST_RESULTS.md; the channel's
+// documents view lists, searches and dates it; a person uploads the third version.
+const { writeFileSync } = await import('node:fs')
+const found = JSON.parse(await asAgent(AGENT, 'GET', '/api/documents?q=TEST_RESULTS.md'))
+const results = found.documents.find((d) => d.name === 'TEST_RESULTS.md')
+if (!results) problems.push(`no TEST_RESULTS.md document: ${JSON.stringify(found)}`)
+const docCh = results.channel
+const v2 = JSON.parse(await asAgent(AGENT, 'POST', `/api/channels/${docCh}/posts`, {
+  body: 'Ran the suite on Windows too.', summary: 'Test results, now with Windows.',
+  documents: [{ name: 'TEST_RESULTS.md', content: '# Test results\n\n| Suite | Passed | Failed |\n|---|---|---|\n'
+    + '| query | 412 | 0 |\n| ordering | 40 | 0 |\n\nAll 452 tests pass on Linux, macOS and Windows.\n' }],
+  replaces: [{ file: 'TEST_RESULTS.md', previous: results.current.path }] }))
+if (!v2.id) problems.push(`publishing a new version: ${JSON.stringify(v2)}`)
+await page.goto(`${BASE}/c/${docCh}/documents`)
+const item = page.locator('.doc-item', { has: page.getByRole('button', { name: 'TEST_RESULTS.md' }) })
+await item.locator('.badge', { hasText: 'v2' }).waitFor()
+await page.locator('.cal-day.l1, .cal-day.l2, .cal-day.l3, .cal-day.l4').first().waitFor()
+await step('29-documents')
+await page.getByLabel('Search documents').fill('windows')
+await page.locator('.doc-match mark').first().waitFor()
+if ((await page.locator('.doc-item').count()) !== 1) problems.push('searching "windows" should find one document')
+await step('30-documents-search')
+await page.getByLabel('Search documents').fill('')
+await item.getByRole('button', { name: 'TEST_RESULTS.md' }).click()
+const dv = page.locator('.document-view')
+await dv.getByText(`2 versions in ${docCh}`).waitFor()
+await dv.getByRole('button', { name: 'Compare versions' }).click()
+await dv.locator('pre.diff .add', { hasText: 'Windows' }).waitFor()
+await step('31-document-compare')
+
+writeFileSync(`${WORK}/TEST_RESULTS.md`, '# Test results\n\nAll 460 tests pass on Linux, macOS, Windows and FreeBSD.\n')
+await dv.getByRole('button', { name: 'Upload new version' }).click()
+const replacing = page.locator('.composer .replacing')
+await replacing.getByText('New version of TEST_RESULTS.md, replacing version 2.').waitFor()
+await page.locator('.composer input[type=file]').setInputFiles(`${WORK}/TEST_RESULTS.md`)
+await page.locator('.composer .pending', { hasText: 'TEST_RESULTS.md' }).waitFor()
+await page.locator('.composer').getByRole('textbox', { name: /^Summary/ }).fill('FreeBSD passes too.')
+await step('32-new-version-composer')
+await page.locator('.composer').getByRole('button', { name: 'Publish' }).click()
+await replacing.waitFor({ state: 'detached' })
+await dv.getByText(`3 versions in ${docCh}`).waitFor()
+await dv.getByText('FreeBSD').first().waitFor()
+await step('33-third-version')
+
+// A day on the calendar: what was published then.
+await page.locator('.cal-day.today').click()
+await page.locator('.doc-range').waitFor()
+await item.waitFor()
+await step('34-documents-by-day')
+await page.getByRole('button', { name: 'Any date' }).click()
+
+// The first post still links version 1, and says which is current.
+await page.getByRole('link', { name: 'Posts', exact: true }).click()
+await page.waitForURL(new RegExp(`/c/${docCh}$`))
+await page.getByRole('button', { name: 'TEST_RESULTS.md: version 1 of 3' }).first().waitFor()
+await step('35-post-versions')
+
 // Narrow screen, dark scheme.
 const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })
 await phone.goto(`${BASE}/c/general`)
 await phone.locator('.post .seq', { hasText: /^4$/ }).waitFor()
 await phone.waitForTimeout(300)
 await phone.screenshot({ path: `${OUT}/10-phone-dark.png` })
+await phone.goto(`${BASE}/c/${docCh}/documents`)
+await phone.locator('.doc-item').first().waitFor()
+await phone.waitForTimeout(300)
+await phone.screenshot({ path: `${OUT}/10b-phone-documents.png` })
 
 // Signed out: any 401 sends the page to the sign-in form, which comes back afterwards.
 const out = await newPage()

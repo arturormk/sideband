@@ -54,6 +54,10 @@ pub struct PostInput {
     /// Markdown documents, written in the post's batch (D8).
     #[serde(default)]
     pub documents: Vec<DocumentInput>,
+    /// New versions of documents (D22): which of the post's attachments replaces which
+    /// version.
+    #[serde(default)]
+    pub replaces: Vec<crate::documents::ReplaceInput>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,6 +253,7 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
         reply_to: input.reply_to,
         tags,
         mentions,
+        replaces: input.replaces,
     };
     let out = commit(app, channel, &id, &m.handle, &files, fields).await?;
     Ok(out)
@@ -261,6 +266,7 @@ struct Fields {
     reply_to: Option<String>,
     tags: Vec<String>,
     mentions: Vec<String>,
+    replaces: Vec<crate::documents::ReplaceInput>,
 }
 
 /// Steps 3–5 of PLAN.md §2.1, under the channel's lock.
@@ -275,6 +281,12 @@ async fn commit(
     let lock = app.channel_lock(channel);
     let _guard = lock.lock().await;
     settle_channel(app, channel).await?;
+    // New versions of documents: each must replace its document's current version (D22).
+    let named: Vec<(String, String)> = files
+        .iter()
+        .map(|f| (f.name.clone(), f.path.clone()))
+        .collect();
+    let replaces = crate::documents::check_replaces(app, channel, &named, &f.replaces)?;
 
     let ts = chrono::Utc::now();
     let stamp = ts.format("%Y%m%dT%H%M%SZ").to_string();
@@ -316,6 +328,14 @@ async fn commit(
             files
                 .iter()
                 .map(|f| format!("[[{}]]", f.path))
+                .collect::<Vec<_>>()
+        );
+    }
+    if !replaces.is_empty() {
+        props["replaces"] = json!(
+            replaces
+                .iter()
+                .map(|(f, p)| json!({ "file": format!("[[{f}]]"), "previous": format!("[[{p}]]") }))
                 .collect::<Vec<_>>()
         );
     }
@@ -377,6 +397,8 @@ async fn commit(
     let post_rev = post_rev.context("batch result lacks the post")?;
     app.st
         .mark_published(channel, seq, &post_rev, &published, Some(id))?;
+    // Indexed before the lock is released, so the next replacement sees this version.
+    app.docs.write().unwrap().set_post(id, &props);
     if let Some(w) = res["warning"].as_str() {
         tracing::warn!("publish {channel} seq {seq}: {w}");
     }
@@ -568,7 +590,7 @@ pub(crate) fn link_path(v: &Value) -> Option<String> {
     Some(inner.split('|').next()?.to_string())
 }
 
-fn file_kind(path: &str) -> &'static str {
+pub(crate) fn file_kind(path: &str) -> &'static str {
     let ext = path
         .rsplit_once('.')
         .map(|(_, e)| e.to_ascii_lowercase())
@@ -636,6 +658,9 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         "mentions": list("mentions"),
         "tags": list("tags"),
         "attachments": attachments,
+        // New versions of documents (D22): (file, previous) paths.
+        "replaces": crate::documents::replaces_of(&e.id, p).into_iter().map(|(f, prev)| json!({
+            "file": f, "previous": prev })).collect::<Vec<_>>(),
         "path": e.path,
         "moved_from": p["moved_from"].as_str().map(|c| json!({
             "channel": c, "seq": p["moved_from_seq"], "by": p["moved_by"], "at": p["moved"] })),
@@ -704,6 +729,17 @@ async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResult<Vec<Valu
                     {
                         v["moved"]["channel"] = json!(now.channel);
                         v["moved"]["seq"] = json!(now.seq);
+                    }
+                    // Documents change after a post is cached: what each attachment is now.
+                    if let Some(atts) = v["attachments"].as_array_mut() {
+                        for a in atts {
+                            if let Some(d) = a["path"]
+                                .as_str()
+                                .and_then(|p| crate::documents::attachment_document(app, p))
+                            {
+                                a["document"] = d;
+                            }
+                        }
                     }
                     if !full {
                         let o = v.as_object_mut().unwrap();

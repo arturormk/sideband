@@ -1487,3 +1487,330 @@ label select {
   gap: 0.15rem;
   flex: none;
 }
+
+/* --- a channel's documents (D22) -------------------------------------------------------- */
+
+.channel-tabs {
+  display: flex;
+  gap: 0.25rem;
+  align-self: center;
+  flex: none;
+}
+.channel-tabs a {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  padding: 0.15rem 0.6rem;
+  border-radius: 4px;
+}
+.channel-tabs a:hover {
+  color: var(--ink);
+  background: var(--wash);
+}
+.channel-tabs a[aria-current='page'] {
+  color: var(--ink);
+  background: var(--wash);
+  box-shadow: inset 0 -2px var(--person);
+}
+
+.documents {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.documents-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 1rem 1.5rem 2rem;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+.doc-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  max-width: var(--measure);
+}
+.doc-filters input[type='search'] {
+  flex: 1 1 100%;
+}
+.doc-filters select {
+  width: auto;
+}
+.doc-filters .tag-filter {
+  width: 9rem;
+}
+.doc-filters label.check {
+  font-size: 0.875rem;
+}
+.doc-range {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-weight: 600;
+}
+.doc-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  max-width: var(--measure);
+}
+.doc-item {
+  display: grid;
+  gap: 0.3rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.doc-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.doc-name {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.doc-item .summary,
+.document-view .summary {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+.badge {
+  font-size: 0.75rem;
+  color: var(--muted);
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  padding: 0 0.35rem;
+}
+.doc-match {
+  font-size: 0.875rem;
+  color: var(--muted);
+  border-left: 3px solid var(--rule-strong);
+  padding-left: 0.6rem;
+}
+.snippet {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.snippet mark {
+  background: var(--mention-wash);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.calendar {
+  flex: none;
+  width: 15.5rem;
+  border-left: 1px solid var(--rule);
+  padding: 1rem;
+  display: grid;
+  gap: 0.6rem;
+  align-content: start;
+  overflow-y: auto;
+}
+.calendar header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.calendar h3 {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  text-transform: capitalize;
+}
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+  user-select: none;
+  touch-action: none;
+}
+.cal-weekday {
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.cal-day {
+  aspect-ratio: 1;
+  padding: 0;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+}
+.cal-day:hover {
+  border-color: var(--rule-strong);
+}
+.cal-day.today {
+  border-color: var(--ink);
+}
+/* Shades of the person colour, by how many versions were published that day. */
+.cal-day.l1,
+.cal-swatch.l1 {
+  background: color-mix(in srgb, var(--person) 18%, var(--surface));
+}
+.cal-day.l2,
+.cal-swatch.l2 {
+  background: color-mix(in srgb, var(--person) 38%, var(--surface));
+}
+.cal-day.l3,
+.cal-swatch.l3 {
+  background: color-mix(in srgb, var(--person) 62%, var(--surface));
+  color: var(--surface);
+}
+.cal-day.l4,
+.cal-swatch.l4 {
+  background: var(--person);
+  color: var(--surface);
+}
+.cal-day.chosen {
+  outline: 2px solid var(--mention);
+  outline-offset: -2px;
+}
+.cal-legend {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.cal-legend span:first-child {
+  margin-right: 0.25rem;
+}
+.cal-legend span:last-child {
+  margin-left: 0.25rem;
+}
+.cal-swatch {
+  width: 0.8rem;
+  height: 0.8rem;
+  border-radius: 2px;
+}
+.cal-help {
+  font-size: 0.8125rem;
+}
+
+.document-view .doc-actions {
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.doc-content {
+  display: grid;
+  gap: 0.6rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.document-view h3 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.doc-versions {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.doc-versions li {
+  display: grid;
+  gap: 0.2rem;
+  justify-items: start;
+  padding: 0.4rem 0.5rem;
+  border-radius: 4px;
+}
+.doc-versions li .doc-line {
+  width: 100%;
+}
+.doc-versions li.shown {
+  background: var(--wash);
+}
+.doc-versions .version-name {
+  font-weight: 700;
+  color: var(--ink);
+}
+.doc-compare {
+  display: grid;
+  gap: 0.6rem;
+}
+.doc-compare select {
+  width: auto;
+}
+pre.diff {
+  margin: 0;
+  padding: 0.5rem 0;
+  font: 0.8125rem/1.45 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+pre.diff span {
+  display: block;
+  padding: 0 0.6rem;
+}
+pre.diff .add {
+  background: color-mix(in srgb, var(--person) 16%, transparent);
+}
+pre.diff .del {
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+}
+pre.diff .same {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.replacing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--person);
+  background: var(--wash);
+  font-size: 0.9375rem;
+}
+.replacing p {
+  flex: 1 1 16rem;
+}
+.replacing label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.doc-versions-of {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 760px) {
+  .documents {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .documents-main {
+    overflow: visible;
+    padding: 1rem;
+  }
+  .calendar {
+    width: auto;
+    max-width: 22rem;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    overflow: visible;
+  }
+}

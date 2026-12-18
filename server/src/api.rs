@@ -20,7 +20,7 @@ use tokio_stream::wrappers::BroadcastStream;
 use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
-use crate::{channels, files, names, participants, posts, scratchpad, uploads, web};
+use crate::{channels, documents, files, names, participants, posts, scratchpad, uploads, web};
 
 pub fn router(app: Shared) -> Router {
     let api = Router::new()
@@ -61,6 +61,8 @@ pub fn router(app: Shared) -> Router {
             "/api/posts/{id}/attachments",
             axum::routing::delete(remove_attachment),
         )
+        .route("/api/documents", get(list_documents))
+        .route("/api/documents/{*path}", get(get_document))
         .route("/api/notes/{*path}", get(get_note))
         .route("/api/render", post(render))
         .route("/api/events", get(events))
@@ -364,6 +366,22 @@ struct RenderInput {
 }
 
 /// The composer's preview, rendered as published posts are (D12).
+async fn list_documents(
+    State(app): State<Shared>,
+    _c: Caller,
+    Query(q): Query<documents::ListQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(documents::list(&app, q).await?))
+}
+
+async fn get_document(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(path): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(documents::get(&app, &path)?))
+}
+
 async fn render(
     State(app): State<Shared>,
     _c: Caller,

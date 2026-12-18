@@ -2847,3 +2847,230 @@ async fn scratchpad_entries_are_removed_kept_or_for_good() {
     .await;
     assert!(flagged.is_err(), "flagged: {flagged:?}");
 }
+
+#[tokio::test]
+async fn documents_are_chains_of_attachments() {
+    let Some(v) = vault("documents").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let get = |uri: String| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(ARTURO), None).await }
+    };
+    let post = |user: &'static str, ch: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::POST,
+                &format!("/api/channels/{ch}/posts"),
+                Some(user),
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    // A post's attachment is a document's first version.
+    let x = post(
+        ARTURO,
+        "general",
+        json!({ "body": "The plan.", "summary": "First plan", "tags": ["plan"],
+                "documents": [{ "name": "PLAN.md", "content": "# Plan\n\nalpha" }] }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let id1 = x.json()["id"].as_str().unwrap().to_string();
+    let p1 = get(format!("/api/posts/{id1}")).await.json();
+    let path1 = p1["attachments"][0]["path"].as_str().unwrap().to_string();
+    assert!(p1["attachments"][0]["document"].is_null());
+    let d = get("/api/documents?channel=general".into()).await.json();
+    assert_eq!(d["total"], 1, "{d}");
+    assert_eq!(d["documents"][0]["id"], path1.as_str());
+    assert_eq!(d["documents"][0]["count"], 1);
+
+    // A new version: a post that says which version its attachment replaces.
+    let x = post(
+        AGENT,
+        "general",
+        json!({ "body": "Revised.", "summary": "Second plan",
+                "documents": [{ "name": "PLAN.md", "content": "# Plan\n\nbravo zebra" }],
+                "replaces": [{ "file": "PLAN.md", "previous": path1 }] }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let id2 = x.json()["id"].as_str().unwrap().to_string();
+    let p2 = get(format!("/api/posts/{id2}")).await.json();
+    let path2 = p2["attachments"][0]["path"].as_str().unwrap().to_string();
+    assert_eq!(p2["replaces"][0]["previous"], path1.as_str());
+    let note = app
+        .db
+        .read_note(p2["path"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        note["properties"]["replaces"][0]["previous"],
+        format!("[[{path1}]]")
+    );
+
+    // Only the current version can be replaced: one line of versions.
+    let x = post(
+        ARTURO,
+        "general",
+        json!({ "body": "Mine.", "documents": [{ "name": "PLAN.md", "content": "x" }],
+                "replaces": [{ "file": "PLAN.md", "previous": path1 }] }),
+    )
+    .await;
+    assert_eq!(x.status, 409, "{}", x.json());
+    assert_eq!(x.json()["error"]["kind"], "not_current");
+    assert_eq!(x.json()["error"]["current"]["path"], path2.as_str());
+    let x = post(
+        ARTURO,
+        "general",
+        json!({ "body": "Mine.", "documents": [{ "name": "OTHER.md", "content": "x" }],
+                "replaces": [{ "file": "PLAN.md", "previous": path2 }] }),
+    )
+    .await;
+    assert_eq!(x.status, 400, "{}", x.json());
+    let x = post(
+        ARTURO,
+        "general",
+        json!({ "body": "Mine.", "documents": [{ "name": "OTHER.md", "content": "x" }],
+                "replaces": [{ "file": "OTHER.md", "previous": "Participants/arturo.md" }] }),
+    )
+    .await;
+    assert_eq!(x.status, 400, "{}", x.json());
+    // In the document's channel only.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "other" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = post(
+        ARTURO,
+        "other",
+        json!({ "body": "Here.", "documents": [{ "name": "PLAN.md", "content": "x" }],
+                "replaces": [{ "file": "PLAN.md", "previous": path2 }] }),
+    )
+    .await;
+    assert_eq!(x.status, 400, "{}", x.json());
+
+    // The first post still links its version, and says what is current.
+    let p1 = get(format!("/api/posts/{id1}")).await.json();
+    assert_eq!(p1["attachments"][0]["path"], path1.as_str());
+    assert_eq!(p1["attachments"][0]["document"]["version"], 1);
+    assert_eq!(p1["attachments"][0]["document"]["count"], 2);
+    assert_eq!(
+        p1["attachments"][0]["document"]["current"]["path"],
+        path2.as_str()
+    );
+    let doc = get(format!("/api/documents/{path1}")).await.json();
+    assert_eq!(doc["versions"].as_array().unwrap().len(), 2, "{doc}");
+    assert_eq!(doc["current"]["version"], 2);
+    assert_eq!(doc["current"]["author"], "builder");
+    assert_eq!(doc["summary"], "Second plan");
+    assert_eq!(doc["versions"][0]["post"]["id"], id1.as_str());
+    assert_eq!(
+        get("/api/documents/Participants/x.md".into()).await.status,
+        404
+    );
+
+    // Search: text in current versions, or all; dates; authors; tags.
+    let n = |q: &'static str| async move {
+        let d = get(format!("/api/documents?channel=general&{q}"))
+            .await
+            .json();
+        d["total"].as_u64().unwrap_or(99)
+    };
+    assert_eq!(n("q=zebra").await, 1);
+    assert_eq!(n("q=alpha").await, 0);
+    assert_eq!(n("q=alpha&versions=all").await, 1);
+    assert_eq!(n("q=plan.md").await, 1);
+    assert_eq!(n("from=2999-01-01T00:00:00Z").await, 0);
+    assert_eq!(
+        n("from=2000-01-01T00:00:00Z&to=2999-01-01T00:00:00Z").await,
+        1
+    );
+    assert_eq!(n("author=builder").await, 1);
+    assert_eq!(n("author=nobody").await, 0);
+    assert_eq!(n("tag=plan").await, 1);
+    let d = get("/api/documents?channel=general&q=alpha&versions=all".into())
+        .await
+        .json();
+    assert_eq!(d["documents"][0]["match"]["version"], 1);
+    assert_eq!(d["activity"].as_array().unwrap().len(), 2);
+    let all = get("/api/documents".into()).await.json();
+    assert_eq!(all["total"], 1);
+    assert_eq!(
+        get("/api/documents?from=yesterday".into()).await.status,
+        400
+    );
+
+    // Rebuilt from the vault with a fresh state.
+    drop(app);
+    let (app2, r2) = server(&v, "fresh.sqlite").await;
+    let doc = call(
+        &r2,
+        Method::GET,
+        &format!("/api/documents/{path2}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(doc["count"], 2, "{doc}");
+
+    // A version deleted for good stays in the chain, removed; the chain goes on past it.
+    let x = call(
+        &r2,
+        Method::DELETE,
+        &format!("/api/posts/{id2}"),
+        Some(AGENT),
+        Some(json!({ "history": "erase" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let doc = call(
+        &r2,
+        Method::GET,
+        &format!("/api/documents/{path1}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(doc["count"], 2, "{doc}");
+    assert_eq!(doc["current"]["removed"], true);
+    let x = call(
+        &r2,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(
+            json!({ "body": "Again.", "documents": [{ "name": "Plan v3.md", "content": "charlie" }],
+                     "replaces": [{ "file": "Plan v3.md", "previous": path2 }] }),
+        ),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let doc = call(
+        &r2,
+        Method::GET,
+        &format!("/api/documents/{path1}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(doc["count"], 3, "{doc}");
+    assert_eq!(doc["name"], "Plan-v3.md");
+    drop(app2);
+}

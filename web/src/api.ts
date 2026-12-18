@@ -56,6 +56,61 @@ export interface Attachment {
   kind: FileKind
   url: string
   view?: string
+  /** Set when it is one of several versions of a document (D22). */
+  document?: { id: string; version: number; count: number; current: DocVersion }
+}
+
+/** One version of a document (D22): an attachment of a post. */
+export interface DocVersion {
+  version: number
+  path: string
+  name: string
+  kind: FileKind
+  /** Deleted for good (D19, D20): its place in the chain stays. */
+  removed: boolean
+  published: string | null
+  author: string | null
+  summary: string | null
+  post: { id: string; channel: string; seq: number } | null
+  url?: string
+  view?: string
+}
+
+/** A channel's document: a chain of attachments, the last one current (D22). */
+export interface Doc {
+  /** The path of its first version. */
+  id: string
+  name: string
+  kind: FileKind
+  channel: string
+  created: string | null
+  updated: string | null
+  updated_by: string | null
+  summary: string | null
+  tags: string[]
+  authors: string[]
+  count: number
+  current: DocVersion
+  versions?: DocVersion[]
+  /** With a text search: where it matched (`snippet` has the matched words in [brackets]). */
+  match?: { path: string; heading: string; snippet: string; version?: number }
+}
+
+export interface DocQuery {
+  channel?: string
+  q?: string
+  from?: string
+  to?: string
+  author?: string
+  tag?: string
+  versions?: 'all'
+}
+
+export interface DocList {
+  documents: Doc[]
+  total: number
+  /** When each version of the channel's documents was published, for the calendar. */
+  activity: string[]
 }
 
 export interface Post {
@@ -70,6 +125,8 @@ export interface Post {
   mentions: string[]
   tags: string[]
   attachments: Attachment[]
+  /** New versions of documents it published (D22): paths. */
+  replaces?: { file: string; previous: string }[]
   path: string
   body?: string
   html?: string
@@ -272,6 +329,12 @@ export const api = {
   discardDraft: (id: string) => request<unknown>('DELETE', `/api/drafts/${enc(id)}`),
   removeFile: (id: string, name: string) =>
     request<unknown>('DELETE', `/api/drafts/${enc(id)}/files/${enc(name)}`),
+  documents: (q: DocQuery) => {
+    const params = new URLSearchParams()
+    for (const [k, v] of Object.entries(q)) if (v) params.set(k, v)
+    return request<DocList>('GET', `/api/documents?${params}`)
+  },
+  document: (path: string) => request<Doc>('GET', `/api/documents/${encodePath(path)}`),
   note: (path: string) => request<Note>('GET', `/api/notes/${encodePath(path)}`),
   render: (markdown: string, channel: string) =>
     request<{ html: string }>('POST', '/api/render', { markdown, channel }),

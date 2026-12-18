@@ -10,7 +10,7 @@ import { full, when } from './time'
 export interface PostContext {
   me: string
   kinds: Map<string, Kind>
-  open: Opener & { profile: (h: string) => void; post: (id: string) => void }
+  open: Opener & { profile: (h: string) => void; post: (id: string) => void; document?: (path: string) => void }
   reply: (p: PostT) => void
   postById: (id: string) => PostT | undefined
   /** Set where posts of several channels are shown together: each says where it is. */
@@ -185,6 +185,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
             </button>
           ))}
         {p.attachments.length > 0 && <Attachments list={p.attachments} open={ctx.open} />}
+        {ctx.open.document && <Versions p={p} open={ctx.open.document} />}
         {(p.removed_attachments ?? []).map((r, i) => (
           <p key={i} className="removed-attachment">
             {t('An attachment was deleted by {who}', { who: r.by })},{' '}
@@ -259,6 +260,34 @@ function Body({ html, open, long }: { html: string; open: Opener; long: boolean 
         </button>
       )}
     </div>
+  )
+}
+
+/** Attachments that are versions of a document (D22): which one, and the current one. */
+function Versions({ p, open }: { p: PostT; open: (path: string) => void }) {
+  const versioned = p.attachments.filter((a) => a.document)
+  if (versioned.length === 0) return null
+  return (
+    <ul className="doc-versions-of">
+      {versioned.map((a) => {
+        const d = a.document!
+        const current = d.version === d.count
+        return (
+          <li key={a.path}>
+            <button className="quiet" onClick={() => open(a.path)}>
+              {current
+                ? t('{name}: version {n}, the current one', { name: a.name, n: d.version })
+                : t('{name}: version {n} of {count}', { name: a.name, n: d.version, count: d.count })}
+            </button>
+            {!current && !d.current.removed && (
+              <button className="quiet" onClick={() => open(d.current.path)}>
+                {t('Current: version {n}', { n: d.count })}
+              </button>
+            )}
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

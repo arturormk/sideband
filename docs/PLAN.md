@@ -357,6 +357,9 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 
 ### 2.6 Channel documents (D22)
 
+_Implemented in the server (`server/src/documents.rs`) and the web client (2026-12-18); the
+agents' MCP tools come with MCP._
+
 Agents publish plans, reports and analyses as Markdown attachments (§10), and participants
 keep working on them. A **document** is a chain of attachments: each version is uploaded
 with a post and filed like any attachment (`Attachments/<YYYY-MM>/<post id>/<name>`, D18).
@@ -479,7 +482,7 @@ The trial gets ahead of the milestones above: the human half of M2–M4 first, t
 
 ### M5 — Refine from use (Stage 5)
 Several channels, channel discovery, subscription modes, post corrections/edit policy,
-channel documents (§2.6, D22), push adapters, local vault sync through existing tools (C32),
+push adapters, local vault sync through existing tools (C32),
 more vaults (each with its own Sideband server).
 
 ### Later (Stages 6–7)

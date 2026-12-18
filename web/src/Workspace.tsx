@@ -1,7 +1,9 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
 // of every channel), and a side pane for the scratchpad or whatever was opened.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { api, ApiError, encodePath, type Channel, type Me, type Kind, type Participant, type Post as PostT } from './api'
+import { api, ApiError, encodePath, type Channel, type Doc, type Me, type Kind, type Participant, type Post as PostT } from './api'
+import { Documents } from './Documents'
+import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
 import { MovePost } from './MovePost'
@@ -21,6 +23,7 @@ import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
 
 const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
+const documentsUrl = (name: string) => `${channelUrl(name)}/documents`
 
 // The widths of the rail and of the side pane, in pixels, dragged by their inner edges and
 // kept on this device.
@@ -141,12 +144,15 @@ export function Workspace({
   const [paneWidth, setPaneWidth] = useStoredWidth(PANE)
   const [editing, setEditing] = useState<PostT | null>(null)
   const [edits, setEdits] = useState(0) // posts edited: views of one post load it again
+  const [docsVersion, setDocsVersion] = useState(0) // posts changed: documents load again
+  const [replacing, setReplacing] = useState<Doc | null>(null) // a new version being posted (D22)
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
   const active = channels.filter((c) => !c.archived)
   const archived = channels.filter((c) => c.archived)
   const onRecent = route.page === 'recent'
+  const onDocuments = route.page === 'channel' && route.documents
   const firstActive = active[0]?.name
   const channel =
     route.page === 'channel' ? route.channel : onRecent ? null : (lastChannel ?? firstActive ?? null)
@@ -174,6 +180,7 @@ export function Workspace({
 
   // A reply started in Recent carries over to its channel; anything else starts afresh.
   useEffect(() => setReplyTo((r) => (r && r.channel === channel ? r : null)), [channel])
+  useEffect(() => setReplacing((d) => (d && d.channel === channel ? d : null)), [channel])
 
   const kinds = useMemo(() => new Map<string, Kind>(people.map((p) => [p.handle, p.kind])), [people])
 
@@ -189,6 +196,7 @@ export function Workspace({
       },
       file: (url: string, name: string) => show({ kind: 'file', url, name }),
       profile: (handle: string) => show({ kind: 'profile', handle }),
+      document: (path: string) => show({ kind: 'document', path }),
       post: (id: string) => {
         if (!(stream.current?.reveal(id) || recent.current?.reveal(id))) show({ kind: 'post', id })
       },
@@ -201,6 +209,8 @@ export function Workspace({
   }, [])
 
   useLiveEvents((e: LiveEvent) => {
+    if (['ready', 'post', 'edited', 'deleted', 'attachment_removed', 'moved', 'lagged'].includes(e.type))
+      setDocsVersion((n) => n + 1)
     switch (e.type) {
       case 'ready':
         if (channel && e.last_seq[channel]) stream.current?.catchUp(e.last_seq[channel])
@@ -297,6 +307,22 @@ export function Workspace({
     versions: (p: PostT) => show({ kind: 'versions', post: p }),
   }
   const recentCtx = { ...ctx, openChannel: (name: string) => go(channelUrl(name)) }
+  const isOpen = (name: string) => !!channels.find((c) => c.name === name && !c.archived)
+  // "Upload new version": the composer of the document's channel carries it (D22).
+  const replace = (d: Doc) => {
+    setReplacing(d)
+    if (d.channel !== channel) go(onDocuments ? documentsUrl(d.channel) : channelUrl(d.channel))
+  }
+  const replacingStale = () => {
+    if (!replacing) return
+    api
+      .document(replacing.id)
+      .then((d) => {
+        setReplacing(d)
+        show({ kind: 'document', path: d.id })
+      })
+      .catch((e: ApiError) => setProblem(e.message))
+  }
   const current = channels.find((c) => c.name === channel)
   const shownChannel = pane.kind === 'channel' ? channels.find((c) => c.name === pane.name) : undefined
 
@@ -405,6 +431,30 @@ export function Workspace({
               <h1 className="channel-name">{channel ?? ''}</h1>
               {current?.archived && <span className="badge">{t('archived')}</span>}
               {current?.topic && <p className="topic">{current.topic}</p>}
+              {channel && (
+                <nav className="channel-tabs" aria-label={t('Views of the channel')}>
+                  <a
+                    href={channelUrl(channel)}
+                    aria-current={!onDocuments ? 'page' : undefined}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      go(channelUrl(channel))
+                    }}
+                  >
+                    {t('Posts')}
+                  </a>
+                  <a
+                    href={documentsUrl(channel)}
+                    aria-current={onDocuments ? 'page' : undefined}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      go(documentsUrl(channel))
+                    }}
+                  >
+                    {t('Documents')}
+                  </a>
+                </nav>
+              )}
             </>
           )}
           <span className="spacer" />
@@ -448,7 +498,18 @@ export function Workspace({
         {onRecent && <Recent ctx={recentCtx} ref={recent} onError={reportError} />}
         {channel && (
           <>
-            <Stream key={`stream-${channel}`} channel={channel} ctx={ctx} ref={stream} onError={reportError} />
+            {onDocuments ? (
+              <Documents
+                key={`documents-${channel}`}
+                channel={channel}
+                kinds={kinds}
+                version={docsVersion}
+                openDocument={(d) => show({ kind: 'document', path: d.id })}
+                openChannel={(name) => go(documentsUrl(name))}
+              />
+            ) : (
+              <Stream key={`stream-${channel}`} channel={channel} ctx={ctx} ref={stream} onError={reportError} />
+            )}
             {current?.archived ? (
               <div className="archived-note" role="status">
                 <p>{t('This channel is archived: its posts stay readable, and nothing new can be written in it.')}</p>
@@ -465,6 +526,9 @@ export function Workspace({
                 clearReply={() => setReplyTo(null)}
                 open={open}
                 onPublished={(seq) => stream.current?.catchUp(seq)}
+                replacing={replacing && replacing.channel === channel ? replacing : null}
+                clearReplacing={() => setReplacing(null)}
+                onReplacingStale={replacingStale}
               />
             )}
           </>
@@ -522,6 +586,16 @@ export function Workspace({
               />
             )}
             {pane.kind === 'note' && <NoteView path={pane.path} open={open} />}
+            {pane.kind === 'document' && (
+              <DocumentView
+                path={pane.path}
+                version={docsVersion}
+                open={open}
+                openPost={open.post}
+                canReplace={(d) => isOpen(d.channel)}
+                onReplace={replace}
+              />
+            )}
             {pane.kind === 'file' && <FileView url={pane.url} name={pane.name} />}
             {pane.kind === 'profile' && <ProfileView handle={pane.handle} open={open} />}
             {pane.kind === 'post' && <PostView key={`${pane.id}-${edits}`} id={pane.id} ctx={ctx} />}
@@ -567,6 +641,7 @@ function paneTitle(v: PaneView): string {
     case 'scratchpad':
       return t('Scratchpad')
     case 'note':
+    case 'document':
       return t('Document')
     case 'file':
       return t('Attachment')

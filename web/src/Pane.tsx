@@ -10,6 +10,7 @@ import { t } from './i18n'
 export type PaneView =
   | { kind: 'scratchpad' }
   | { kind: 'note'; path: string }
+  | { kind: 'document'; path: string }
   | { kind: 'file'; url: string; name: string }
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }

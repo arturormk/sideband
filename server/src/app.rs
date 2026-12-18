@@ -29,6 +29,8 @@ pub struct App {
     pub channels: RwLock<Registry>,
     /// The vault's files, for resolving links in Markdown.
     pub files: RwLock<Vault>,
+    /// Channel documents: chains of post attachments (D22), a cache of posts' frontmatter.
+    pub docs: RwLock<crate::documents::Index>,
     pub cleaner: ammonia::Builder<'static>,
     /// Parsed posts by `path@revision`: posts never change (C16).
     pub post_cache: Mutex<HashMap<String, Arc<Value>>>,
@@ -105,6 +107,7 @@ impl App {
             people: RwLock::new(Directory::default()),
             channels: RwLock::new(Registry::default()),
             files: RwLock::new(Vault::default()),
+            docs: RwLock::new(crate::documents::Index::default()),
             cleaner: crate::render::cleaner(),
             post_cache: Mutex::new(HashMap::new()),
             channel_locks: Mutex::new(HashMap::new()),

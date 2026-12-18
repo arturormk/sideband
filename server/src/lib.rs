@@ -9,6 +9,7 @@ pub mod app;
 pub mod channels;
 pub mod config;
 pub mod deletions;
+pub mod documents;
 pub mod edits;
 pub mod files;
 pub mod follow;

@@ -44,8 +44,9 @@ pub struct DeleteInput {
 }
 
 /// What a deleted post keeps, in this order: where it is, who wrote it when, what it replied
-/// to, how it got here (D14), and who deleted its attachments (D19). Never what it said.
-const KEPT: [&str; 11] = [
+/// to, how it got here (D14), who deleted its attachments (D19), and which document versions
+/// it published (D22). Never what it said.
+const KEPT: [&str; 12] = [
     "id",
     "channel",
     "seq",
@@ -57,6 +58,8 @@ const KEPT: [&str; 11] = [
     "moved_by",
     "moved",
     "removed_attachments",
+    // Which document versions it published (D22): paths only, so chains reach past it.
+    "replaces",
 ];
 
 /// Is `path` one of post `id`'s own earlier versions: `Versions/<YYYY-MM>/<id>/` (D18), or
@@ -276,6 +279,7 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
         }
     }
 
+    crate::documents::refresh(app, id).await;
     app.emit(Event::Deleted {
         channel: e.channel.clone(),
         seq: e.seq,

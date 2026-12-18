@@ -272,6 +272,7 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
         tracing::warn!("edit of {}: {w}", e.path);
     }
     app.files.write().unwrap().insert(version_path.clone());
+    crate::documents::refresh(app, id).await;
     app.emit(Event::Edited {
         channel: e.channel.clone(),
         seq: e.seq,

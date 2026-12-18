@@ -1,10 +1,12 @@
 // Writing a post: the body, optionally a summary and rationale (§10), tags, a reply, and
 // attachments. Small at the foot of the stream, or expanded over the whole work area with the
 // Markdown source beside its preview. Files go to a draft through tus (resumable) before publishing; Markdown files
-// are sent with the post as documents, which become notes in the vault.
+// are sent with the post as documents, which become notes in the vault. A post can carry a new
+// version of a document (D22): one of its attachments then replaces the document's current
+// version.
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import * as tus from 'tus-js-client'
-import { api, ApiError, type DraftFile, type Kind, type Post } from './api'
+import { api, ApiError, type Doc as Document, type DraftFile, type Kind, type Post } from './api'
 import { DetailFields, mentionsIn, SplitEditor, tagsIn } from './Editor'
 import { Html, type Opener } from './Html'
 import { IconButton } from './Icons'
@@ -50,6 +52,9 @@ export function Composer({
   clearReply,
   open,
   onPublished,
+  replacing = null,
+  clearReplacing = () => {},
+  onReplacingStale = () => {},
 }: {
   channel: string
   kinds: Map<string, Kind>
@@ -57,6 +62,11 @@ export function Composer({
   clearReply: () => void
   open: Opener
   onPublished: (seq: number) => void
+  /** The document whose new version this post carries (D22). */
+  replacing?: Document | null
+  clearReplacing?: () => void
+  /** Someone published a newer version meanwhile: fetch the document again. */
+  onReplacingStale?: () => void
 }) {
   const [s, setS] = useState<Saved>(() => loadSaved(channel))
   const [files, setFiles] = useState<DraftFile[]>([])
@@ -68,6 +78,7 @@ export function Composer({
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [expanded, setExpanded] = useState(false)
+  const [replaceWith, setReplaceWith] = useState<string | null>(null)
   const draftId = useRef<Promise<string> | null>(s.draft ? Promise.resolve(s.draft) : null)
   const fileInput = useRef<HTMLInputElement>(null)
   const text = useRef<HTMLTextAreaElement>(null)
@@ -100,6 +111,10 @@ export function Composer({
   useEffect(() => {
     if (expanded) text.current?.focus()
   }, [expanded])
+  // A new version says what changed: the summary is offered.
+  useEffect(() => {
+    if (replacing) setDetails(true)
+  }, [replacing])
 
   const set = (k: keyof Saved) => (v: string) => setS((x) => ({ ...x, [k]: v }))
 
@@ -189,6 +204,17 @@ export function Composer({
     }
   }
 
+  // The attachment that is the new version: the one chosen, else the only one, else the one
+  // named like the current version.
+  const attached = [...docs.map((d) => d.name), ...files.map((f) => f.name)]
+  const newVersion = !replacing
+    ? null
+    : replaceWith && attached.includes(replaceWith)
+      ? replaceWith
+      : attached.length === 1
+        ? attached[0]
+        : (attached.find((n) => n.toLowerCase() === replacing.name.toLowerCase()) ?? attached[0] ?? null)
+
   const mentions = mentionsIn(s.body, kinds)
   const tags = tagsIn(s.tags)
   const hasContent = !!(s.body.trim() || s.summary.trim() || docs.length || files.length)
@@ -203,11 +229,14 @@ export function Composer({
     setDetails(false)
     setExpanded(false)
     draftId.current = null
+    setReplaceWith(null)
     clearReply()
+    clearReplacing()
   }
 
   const publish = async () => {
     if (!hasContent || busy || uploading) return
+    if (replacing && !newVersion) return setError(t('Attach the new version of {name} first.', { name: replacing.name }))
     setBusy(true)
     setError(null)
     try {
@@ -220,11 +249,21 @@ export function Composer({
         ...(replyTo ? { reply_to: replyTo.id } : {}),
         documents: docs,
         ...(s.draft ? { draft: s.draft } : {}),
+        ...(replacing && newVersion ? { replaces: [{ file: newVersion, previous: replacing.current.path }] } : {}),
       })
       reset()
       onPublished(r.seq)
     } catch (e) {
       const x = e as ApiError
+      if (x.kind === 'not_current' && replacing) {
+        setError(
+          t('Someone published a newer version of {name} meanwhile. Look at it in the side pane; publish again to replace it.', {
+            name: replacing.name,
+          }),
+        )
+        onReplacingStale()
+        return
+      }
       setError(x.kind === 'rate_limited' ? t('You’re posting faster than the channel allows. Wait a minute and publish again.') : x.message)
     } finally {
       setBusy(false)
@@ -294,6 +333,33 @@ export function Composer({
             {t('Cancel reply')}
           </button>
         </p>
+      )}
+      {replacing && (
+        <div className="replacing" role="status">
+          <p>
+            {t('New version of {name}, replacing version {n}.', { name: replacing.name, n: replacing.count })}{' '}
+            {attached.length === 0 && t('Attach its file, and say what changed.')}
+          </p>
+          {attached.length > 1 && (
+            <label>
+              {t('The new version is')}
+              <select value={newVersion ?? ''} onChange={(e) => setReplaceWith(e.target.value)}>
+                {attached.map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {attached.length === 0 && <button onClick={() => fileInput.current?.click()}>{t('Choose the file')}</button>}
+          <button className="quiet" onClick={() => {
+            setReplaceWith(null)
+            clearReplacing()
+          }}>
+            {t('Not a new version')}
+          </button>
+        </div>
       )}
       {(details || expanded) && <DetailFields v={s} set={(k, v) => set(k)(v)} onKeyDown={keys} />}
       {expanded ? (

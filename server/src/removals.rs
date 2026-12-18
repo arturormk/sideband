@@ -214,6 +214,7 @@ pub async fn remove(app: &App, m: &Member, id: &str, i: RemoveInput) -> ApiResul
         drop_if_empty(app, dir).await;
     }
 
+    crate::documents::refresh(app, id).await;
     app.emit(Event::AttachmentRemoved {
         channel: e.channel.clone(),
         seq: e.seq,
