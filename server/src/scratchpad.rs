@@ -392,7 +392,9 @@ pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) ->
                       "body": format!("{}\n", s.text) },
                     copy,
                 ]);
-                write_batch(app, &[&kept_path, &path], steps).await?
+                write_batch(app, &[&kept_path, &path], steps)
+                    .await?
+                    .is_some()
             }
         };
         if done {
@@ -440,7 +442,7 @@ pub async fn erase_removed(app: &App, m: &Member, channel: &str, id: &str) -> Ap
         return Err(ApiError::not_found("no such removed entry"));
     }
     let steps = json!([{ "op": "delete_note", "path": path, "permanent": true }]);
-    if !write_batch(app, &[&path], steps).await? {
+    if write_batch(app, &[&path], steps).await?.is_none() {
         return Err(ApiError::new(
             409,
             "changed",
@@ -461,9 +463,13 @@ pub async fn erase_removed(app: &App, m: &Member, channel: &str, id: &str) -> Ap
     Ok(json!({ "id": id, "deleted": true }))
 }
 
-/// Several of Sideband's own writes in one `batch`, recorded. `Ok(false)`: a file changed
+/// Several of Sideband's own writes in one `batch`, recorded. `Ok(None)`: a file changed
 /// meanwhile (409); nothing was written.
-async fn write_batch(app: &App, paths: &[&str], steps: Value) -> ApiResult<bool> {
+pub(crate) async fn write_batch(
+    app: &App,
+    paths: &[&str],
+    steps: Value,
+) -> ApiResult<Option<Value>> {
     for p in paths {
         app.st.write_in_flight(p, &now())?;
     }
@@ -479,9 +485,9 @@ async fn write_batch(app: &App, paths: &[&str], steps: Value) -> ApiResult<bool>
                 }
             }
             if let Some(w) = r["warning"].as_str() {
-                tracing::warn!("scratchpad batch: {w}");
+                tracing::warn!("batch: {w}");
             }
-            Ok(true)
+            Ok(Some(r))
         }
         Err(e) => {
             if e.definitely_not_applied() {
@@ -490,7 +496,7 @@ async fn write_batch(app: &App, paths: &[&str], steps: Value) -> ApiResult<bool>
                 }
             }
             if e.kind() == "conflict" {
-                return Ok(false);
+                return Ok(None);
             }
             Err(e.into())
         }

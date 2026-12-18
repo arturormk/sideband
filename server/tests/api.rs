@@ -1410,6 +1410,100 @@ async fn channels_have_properties_and_maps() {
         json!(["40.4168", "-3.7038", "15"])
     );
 
+    // A new order: the keys that move are written again, with their types, in one batch.
+    let keys = |c: &Value| -> Vec<String> {
+        c["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    };
+    assert_eq!(keys(&c), ["holding", "gla_m2", "contact email", "brands"]);
+    let all = json!({ "holding": "Grupo Andes", "gla_m2": 48000,
+        "contact email": "ops@plaza.example", "brands": ["Zara", "Mango"] });
+    for (bad, set) in [
+        (json!(["brands", "holding", "gla_m2"]), all.clone()),
+        (
+            json!(["brands", "holding", "gla_m2", "gla_m2"]),
+            all.clone(),
+        ),
+        (
+            json!(["brands", "holding", "gla_m2", "contact email", "x"]),
+            all.clone(),
+        ),
+        (
+            json!(["holding", "brands", "gla_m2", "contact email"]),
+            json!({}),
+        ),
+    ] {
+        let x = patch(
+            &r,
+            ARTURO,
+            json!({ "revision": rev(&r).await, "properties": { "set": set, "order": bad } }),
+        )
+        .await;
+        assert_eq!(x.status, 400, "{bad}: {}", x.json());
+    }
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await, "properties": { "set": all,
+        "order": ["holding", "brands", "gla_m2", "contact email"] } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["changed"], true);
+    assert_eq!(
+        keys(&x.json()),
+        ["holding", "brands", "gla_m2", "contact email"]
+    );
+    let content = app.db.read_note(path).await.unwrap().unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        content.contains("gla_m2: 48000\n"),
+        "still a number: {content}"
+    );
+    assert!(content.contains("geo:"), "the rest stays: {content}");
+    // With a new key and a renamed one, as the editor sends them.
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await, "properties": {
+        "set": { "phone": "+34 600 000 000", "holding": "Grupo Andes", "brands": ["Zara", "Mango"],
+                 "gla": 48000, "contact email": "ops@plaza.example" },
+        "remove": ["gla_m2"],
+        "order": ["phone", "holding", "brands", "gla", "contact email"] } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(
+        keys(&x.json()),
+        ["phone", "holding", "brands", "gla", "contact email"]
+    );
+    // The same order again changes nothing.
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await, "properties": {
+        "set": { "phone": "+34 600 000 000" },
+        "order": ["phone", "holding", "brands", "gla", "contact email"] } }),
+    )
+    .await;
+    assert_eq!(x.json()["changed"], false, "{}", x.json());
+
+    // Back as it was, for what follows.
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await, "properties": {
+        "set": { "gla_m2": 48000 }, "remove": ["gla", "phone"] } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+
     // A stale revision is a conflict, as for the topic.
     let x = patch(&r, AGENT, json!({ "revision": "blake3:old", "geo": null })).await;
     assert_eq!(x.status, 409);

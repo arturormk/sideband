@@ -209,6 +209,10 @@ export function Workspace({
   // A reply started in Recent carries over to its channel; anything else starts afresh.
   useEffect(() => setReplyTo((r) => (r && r.channel === channel ? r : null)), [channel])
   useEffect(() => setReplacing((d) => (d && d.channel === channel ? d : null)), [channel])
+  // About a channel: the one selected, as it changes.
+  useEffect(() => {
+    if (channel) setPane((v) => (v.kind === 'channel' && v.name !== channel ? { kind: 'channel', name: channel } : v))
+  }, [channel])
 
   const kinds = useMemo(() => new Map<string, Kind>(people.map((p) => [p.handle, p.kind])), [people])
 

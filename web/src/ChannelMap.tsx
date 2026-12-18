@@ -7,16 +7,43 @@
 //
 // Tiles come from Sideband (`/tiles/…`), which fetches them from the configured tile server
 // (OpenStreetMap's by default) and caches them: browsers never ask the tile server. With maps
-// off, the picture (or the coordinates and a link) is shown. The map is at most 600 × 600 px,
+// off, the picture (or the coordinates and links) is shown. The picture carries the tile
+// server's credit, so the caption doesn't repeat it. The map is at most 600 × 600 px,
 // and loads tiles only when it stops moving.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import type { Geo, Maps } from './api'
-import { formatGeo, normalise, osmLink, parseLocation, sameGeo } from './geo'
+import { formatGeo, googleLink, normalise, osmLink, parseLocation, sameGeo } from './geo'
 import { t } from './i18n'
 
 const WORLD: Geo = [20, 0, 2]
+
+// Marks for the map sites, in their colours, drawn here: their words are the links' names.
+function OsmMark() {
+  return (
+    <svg className="site-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="1" y="1" width="22" height="22" rx="5" fill="#7ebc6f" />
+      <path d="M1 15l7-4 5 3 10-6" fill="none" stroke="#fff" strokeWidth="2" />
+      <circle cx="10" cy="10" r="5" fill="#fff" fillOpacity="0.35" stroke="#2d3c4a" strokeWidth="2" />
+      <path d="M13.6 13.6l5.4 5.4" stroke="#2d3c4a" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  )
+}
+function GoogleMark() {
+  return (
+    <svg className="site-mark" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 1.5a7.5 7.5 0 0 0-7.5 7.5c0 5.6 7.5 13.5 7.5 13.5S19.5 14.6 19.5 9A7.5 7.5 0 0 0 12 1.5z"
+        fill="#ea4335"
+      />
+      <path d="M12 1.5a7.5 7.5 0 0 0-5.3 2.2L12 9z" fill="#4285f4" />
+      <path d="M6.7 3.7A7.5 7.5 0 0 0 4.5 9c0 1.6.6 3.4 1.5 5.1L12 9z" fill="#fbbc04" />
+      <path d="M6 14.1c2.2 4.3 6 8.4 6 8.4s1.6-1.7 3.2-4L12 9z" fill="#34a853" />
+      <circle cx="12" cy="9" r="2.8" fill="#fff" />
+    </svg>
+  )
+}
 
 const escape = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!)
@@ -179,22 +206,26 @@ export default function ChannelMap({
         <span className="coords" title={shown.join(', ')}>
           {formatGeo(shown)}
         </span>
-        {' · '}
-        <a href={osmLink(shown)} target="_blank" rel="noopener noreferrer">
-          {t('Open in OpenStreetMap')}
-        </a>
-        {still && maps.attribution && (
-          <>
-            {' · '}
-            {maps.attribution_url ? (
-              <a href={maps.attribution_url} target="_blank" rel="noopener noreferrer">
-                {maps.attribution}
-              </a>
-            ) : (
-              maps.attribution
-            )}
-          </>
-        )}
+        <span className="map-links">
+          <a
+            href={osmLink(shown)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('Open in OpenStreetMap')}
+            aria-label={t('Open in OpenStreetMap')}
+          >
+            <OsmMark />
+          </a>
+          <a
+            href={googleLink(shown)}
+            target="_blank"
+            rel="noopener noreferrer"
+            title={t('Open in Google Maps')}
+            aria-label={t('Open in Google Maps')}
+          >
+            <GoogleMark />
+          </a>
+        </span>
       </p>
       {canEdit && !live && (
         <div className="entry-actions">

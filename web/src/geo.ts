@@ -56,6 +56,11 @@ export function osmLink([lat, lon, zoom]: Geo): string {
   return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=${zoom}/${lat}/${lon}`
 }
 
+/** The place on Google Maps, with a pin (Maps URLs: from there it can find a route). */
+export function googleLink([lat, lon]: Geo): string {
+  return `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`
+}
+
 /** Coordinates as people write them: `40.4168° N, 3.7038° W`. */
 export function formatGeo([lat, lon]: Geo): string {
   const f = (v: number, pos: string, neg: string) => `${Math.abs(v).toFixed(4)}° ${v < 0 ? neg : pos}`

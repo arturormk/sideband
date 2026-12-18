@@ -494,6 +494,9 @@ pub struct PropertyChange {
     pub set: serde_json::Map<String, Value>,
     #[serde(default)]
     pub remove: Vec<String>,
+    /// The channel's own keys in the order to show them, all of them, once each. Keys that
+    /// move are written again, so each must be in `set` (only there is its type known).
+    pub order: Option<Vec<String>>,
 }
 
 /// A map's centre and zoom: `[lat, lon, zoom]`.
@@ -693,6 +696,58 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
             "a channel has at most {PROPERTIES_MAX} properties of its own"
         )));
     }
+    // A new order: the keys up to the first out of place stay; those from there on are
+    // removed and set again, in order, so VaultDB adds them at the end (`moved`).
+    let mut moved = serde_json::Map::new();
+    if let Some(order) = &props.order {
+        let wanted: std::collections::BTreeSet<&str> = order.iter().map(String::as_str).collect();
+        if wanted.len() != order.len() || wanted != keys {
+            return Err(ApiError::bad(
+                "order lists each of the channel's own properties once, after the change",
+            ));
+        }
+        // The order VaultDB would leave: the keys there, less those removed, then new ones.
+        let natural: Vec<&str> = now_
+            .properties
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !remove.iter().any(|r| r == k))
+            .chain(
+                props
+                    .set
+                    .keys()
+                    .map(String::as_str)
+                    .filter(|k| !now_.properties.contains_key(*k)),
+            )
+            .collect();
+        let kept = natural
+            .iter()
+            .zip(order)
+            .take_while(|(a, b)| **a == b.as_str())
+            .count();
+        for k in &order[kept..] {
+            // Kept as written (a nested map from Obsidian): it can't be written again.
+            let kept_as_is = |v: &Value| match v {
+                Value::String(_) => false,
+                Value::Array(a) => !a.iter().all(Value::is_string),
+                _ => true,
+            };
+            if now_.properties.get(k).is_some_and(kept_as_is) {
+                return Err(ApiError::bad(format!(
+                    "{k} is kept as it was written elsewhere: it can't be moved here"
+                )));
+            }
+            let v = props
+                .set
+                .get(k)
+                .ok_or_else(|| ApiError::bad(format!("to move {k}, give its value in set")))?;
+            set.remove(k);
+            moved.insert(k.clone(), v.clone());
+        }
+        if !moved.is_empty() {
+            what_props += 1;
+        }
+    }
     let mut what_geo = None;
     match geo {
         Some(Some(g)) if now_.geo != Some(g) => {
@@ -706,7 +761,7 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
         _ => {}
     }
     let new_description = description.filter(|d| *d != now_.description);
-    if set.is_empty() && remove.is_empty() && new_description.is_none() {
+    if set.is_empty() && remove.is_empty() && moved.is_empty() && new_description.is_none() {
         let mut v = to_json(app, &now_)?;
         v["changed"] = json!(false);
         return Ok(v);
@@ -719,12 +774,38 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
     if !remove.is_empty() {
         args["remove"] = json!(remove);
     }
-    let Some(r) = crate::scratchpad::write(app, &path, "update_properties", args).await? else {
-        return Err(changed(reload(app, name).await?)?);
+    let revision = if moved.is_empty() {
+        let Some(r) = crate::scratchpad::write(app, &path, "update_properties", args).await? else {
+            return Err(changed(reload(app, name).await?)?);
+        };
+        r["revision"].clone()
+    } else {
+        // Moved keys: removed in the first step (with the rest of the change), set again in
+        // the second, so they come last in the order given. One batch: all or nothing.
+        let out: Vec<&String> = moved
+            .keys()
+            .filter(|k| now_.properties.contains_key(*k))
+            .collect();
+        let first = args["remove"].as_array().cloned().unwrap_or_default();
+        args["remove"] = json!(
+            first
+                .into_iter()
+                .chain(out.iter().map(|k| json!(k)))
+                .collect::<Vec<_>>()
+        );
+        if args["remove"].as_array().is_some_and(Vec::is_empty) {
+            args.as_object_mut().unwrap().remove("remove");
+        }
+        args["op"] = json!("update_properties");
+        let steps = json!([args, { "op": "update_properties", "path": path, "set": moved }]);
+        let Some(r) = crate::scratchpad::write_batch(app, &[&path], steps).await? else {
+            return Err(changed(reload(app, name).await?)?);
+        };
+        r["files"][0]["revision"].clone()
     };
     // Then the description, the body, after the frontmatter as it is on disk.
     if let Some(d) = new_description {
-        let rev = r["revision"].as_str().unwrap_or_default();
+        let rev = revision.as_str().unwrap_or_default();
         let n = app
             .db
             .call("read_note", json!({ "path": path, "part": "all" }))

@@ -237,6 +237,32 @@ await page.locator('.properties dd a[href="https://plaza.example/"]').waitFor()
 const dr = JSON.parse(await asAgent(AGENT, 'GET', '/api/channels/design-review'))
 if (dr.properties.holding !== 'Grupo Andes' || dr.properties.gla_m2 !== '12000')
   problems.push(`properties: ${JSON.stringify(dr.properties)}`)
+// Their order: a row moves by its handle, with the keyboard or dragged; the vault keeps it,
+// and a number stays a number.
+await page.getByRole('button', { name: 'Edit the properties' }).click()
+await page.getByRole('button', { name: /^Move website/ }).focus()
+await page.keyboard.press('Home')
+{
+  const handle = await page.getByRole('button', { name: /^Move gla_m2/ }).boundingBox()
+  const above = await page.locator('.prop-row').nth(1).boundingBox()
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handle.x + handle.width / 2, above.y + 4, { steps: 8 })
+  await step('16b2-properties-drag')
+  await page.mouse.up()
+}
+const rowKeys = await page.locator('.prop-row .prop-key').evaluateAll((es) => es.map((e) => e.value))
+if (rowKeys.join() !== 'website,gla_m2,holding') problems.push(`rows after moving: ${rowKeys}`)
+await page.getByRole('button', { name: 'Save' }).click()
+await page.getByRole('button', { name: 'Edit the properties' }).waitFor()
+const shownKeys = await page.locator('.properties dt').allTextContents()
+if (shownKeys.join() !== 'website,gla_m2,holding') problems.push(`properties shown in order: ${shownKeys}`)
+{
+  const file = readFileSync(`${WORK}/vault/Channels/design-review/_channel.md`, 'utf8')
+  const at = (k) => file.indexOf(`\n${k}:`)
+  if (!(at('website') < at('gla_m2') && at('gla_m2') < at('holding')) || !file.includes('\ngla_m2: 12000\n'))
+    problems.push(`_channel.md after moving: ${file}`)
+}
 await page.getByRole('button', { name: 'Channels where holding is Grupo Andes' }).click()
 await page.locator('.channel-find .chip', { hasText: 'holding: Grupo Andes' }).waitFor()
 await page.locator('.rail').getByRole('link', { name: /^general/ }).waitFor()
@@ -346,10 +372,17 @@ await page.locator('.channel .post .moved-from').nth(1).waitFor()
 await page.locator('.channel .post .thumb img').waitFor()
 await step('21-moved-here')
 
-// Archived: listed apart, readable, closed to new posts.
-await page.getByRole('link', { name: 'design-review' }).click()
+// About the channel follows the channel selected.
 const about = page.locator('.channel-head').getByRole('button', { name: 'About this channel', exact: true })
+await page.locator('.rail').getByRole('link', { name: /^general/ }).click()
+await page.waitForURL(/\/c\/general$/)
 if ((await about.getAttribute('aria-pressed')) !== 'true') await about.click()
+await page.locator('.channel-about .channel-name', { hasText: /^general$/ }).waitFor()
+await page.locator('.rail').getByRole('link', { name: /^design-review/ }).click()
+await page.locator('.channel-about .channel-name', { hasText: /^design-review$/ }).waitFor()
+if ((await about.getAttribute('aria-pressed')) !== 'true') problems.push('About this channel should stay pressed for the new channel')
+
+// Archived: listed apart, readable, closed to new posts.
 await page.getByRole('button', { name: 'Archive' }).click()
 await page.locator('.archived-note').waitFor()
 await page.locator('.rail .archived summary', { hasText: 'Archived (1)' }).waitFor()

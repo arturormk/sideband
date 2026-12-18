@@ -2,8 +2,9 @@
 // Sideband's. No field is predefined: the editor suggests the keys peer channels use, and for
 // a key the values they use, and gives a value the type peers give it. Sideband gives no
 // property any meaning; values from others are shown as text (C39), and only email addresses,
-// phone numbers and http(s) addresses become links.
-import { useMemo, useState, type FormEvent } from 'react'
+// phone numbers and http(s) addresses become links. In the editor, rows are dragged by their
+// handle (or moved with the arrow keys on it) to change the order the channel shows them in.
+import { useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { api, ApiError, type Channel, type PropertyInput, type PropertyValue } from './api'
 import { t } from './i18n'
 
@@ -179,6 +180,38 @@ export function PropertiesEditor({
   const [busy, setBusy] = useState(false)
 
   const change = (id: number, f: Partial<Row>) => setRows((rs) => rs.map((r) => (r.id === id ? { ...r, ...f } : r)))
+  // Moving rows: by the handle, with a pointer (mouse, pen or touch) or the arrow keys.
+  const rowEls = useRef(new Map<number, HTMLElement>())
+  const [dragging, setDragging] = useState<number | null>(null)
+  const move = (id: number, to: number) =>
+    setRows((rs) => {
+      const from = rs.findIndex((r) => r.id === id)
+      if (from < 0 || to < 0 || to >= rs.length || to === from) return rs
+      const next = [...rs]
+      next.splice(to, 0, ...next.splice(from, 1))
+      return next
+    })
+  const onHandleDown = (id: number) => (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    setDragging(id)
+  }
+  const onHandleMove = (id: number) => (e: PointerEvent<HTMLButtonElement>) => {
+    if (dragging !== id) return
+    // Its place: after every other row whose middle is above the pointer.
+    const to = rows.filter((r) => {
+      const b = r.id !== id && rowEls.current.get(r.id)?.getBoundingClientRect()
+      return b && e.clientY > b.top + b.height / 2
+    }).length
+    move(id, to)
+  }
+  const onHandleKey = (id: number) => (e: KeyboardEvent<HTMLButtonElement>) => {
+    const i = rows.findIndex((r) => r.id === id)
+    const to = e.key === 'ArrowUp' ? i - 1 : e.key === 'ArrowDown' ? i + 1 : e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : null
+    if (to === null) return
+    e.preventDefault()
+    move(id, to)
+  }
   const add = (key = '') =>
     setRows((rs) => [...rs, { id: nextId++, original: null, key, kind: kindOf(used.get(key) ?? []), value: '', fixed: false }])
 
@@ -211,7 +244,17 @@ export function PropertiesEditor({
       if (now === undefined || !same(now, written(v)) || r.original !== k) set[k] = v
     }
     for (const k of Object.keys(from.properties ?? {})) if (!kept.has(k) && !remove.includes(k)) remove.push(k)
-    return { set, remove: remove.filter((k) => !(k in set)) }
+    const removed = remove.filter((k) => !(k in set))
+    // The order the vault would keep: the keys there, less those removed, then new ones. If the
+    // rows want another, the order goes too, with every value (the keys that move are written again).
+    const there = Object.keys(from.properties ?? {})
+    const natural = [...there.filter((k) => !removed.includes(k)), ...keys.filter((k) => !there.includes(k))]
+    if (natural.join('\n') === keys.join('\n')) return { set, remove: removed }
+    for (const r of rows) {
+      if (r.fixed) continue
+      set[r.key.trim()] = input(r) as PropertyInput
+    }
+    return { set, remove: removed, order: keys }
   }
 
   const save = async (e?: FormEvent) => {
@@ -291,7 +334,27 @@ export function PropertiesEditor({
         const list = `prop-values-${r.id}`
         const problem = r.key.trim() !== '' ? keyProblem(r) : null
         return (
-          <fieldset key={r.id} className="prop-row">
+          <fieldset
+            key={r.id}
+            className={`prop-row${dragging === r.id ? ' dragging' : ''}`}
+            ref={(el) => {
+              if (el) rowEls.current.set(r.id, el)
+              else rowEls.current.delete(r.id)
+            }}
+          >
+            <button
+              type="button"
+              className="quiet handle"
+              onPointerDown={onHandleDown(r.id)}
+              onPointerMove={onHandleMove(r.id)}
+              onPointerUp={() => setDragging(null)}
+              onPointerCancel={() => setDragging(null)}
+              onKeyDown={onHandleKey(r.id)}
+              aria-label={t('Move {key}: drag, or use the arrow keys', { key: r.key || t('this property') })}
+              title={t('Drag to change the order')}
+            >
+              ⠿
+            </button>
             <input
               className="prop-key"
               value={r.key}

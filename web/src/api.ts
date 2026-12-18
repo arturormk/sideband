@@ -66,7 +66,7 @@ export interface ChannelChange {
   topic?: string
   description?: string
   archived?: boolean
-  properties?: { set?: Record<string, PropertyInput>; remove?: string[] }
+  properties?: { set?: Record<string, PropertyInput>; remove?: string[]; order?: string[] }
   geo?: Geo | null
 }
 
