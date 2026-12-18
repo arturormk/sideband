@@ -76,8 +76,8 @@ Cargo workspace (Rust 2024 edition, MSRV 1.89); members are `server` and `tools/
   `vaultdb serve` on a scratch vault and skip when `vaultdb` isn't on PATH.
 - `web/`: the web client (Vite + React + TypeScript, served by the server from `web/dist`).
   `web/e2e/run.sh` runs it end to end in Chrome against a scratch vault (see its README).
-- `deploy/`: configuration example, systemd units, LoginProxy and NGINX snippets, and the
-  install guide for the trial host.
+- `deploy/`: configuration example, systemd units, LoginProxy and NGINX snippets, backup
+  script, `check-chain`. The install guide is `docs/DEPLOYMENT.md`.
 
 - `tools/store-lab/`: spike 1, the VaultDB server as Sideband's store: VaultDB client
   (`vaultdb.rs`), Sideband's SQLite state (`state.rs`), publishing and recovery
