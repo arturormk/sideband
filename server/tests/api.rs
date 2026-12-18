@@ -680,6 +680,25 @@ async fn attachments() {
     );
     assert_eq!(img.header("x-content-type-options"), "nosniff");
     assert_eq!(img.header("cross-origin-resource-policy"), "same-origin");
+    // Revalidated: a 304's headers are merged into the browser's copy: no type, and `inline`
+    // (never `attachment`) for a file shown inline.
+    let etag = img.header("etag").to_string();
+    let again = send(
+        &r,
+        Method::GET,
+        &format!("{base}/My-Photo.png"),
+        Some(AGENT),
+        &[("if-none-match", etag.as_str())],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(again.status, 304);
+    assert_eq!(again.header("content-disposition"), "inline");
+    assert!(again.headers.get("content-type").is_none());
+    assert_eq!(
+        again.header("content-security-policy"),
+        sideband::files::SANDBOX_CSP
+    );
     let s = send(
         &r,
         Method::GET,
@@ -691,6 +710,18 @@ async fn attachments() {
     .await;
     assert_eq!(s.header("content-type"), "application/octet-stream");
     assert!(s.header("content-disposition").starts_with("attachment"));
+    let s_etag = s.header("etag").to_string();
+    let s304 = send(
+        &r,
+        Method::GET,
+        &format!("{base}/evil.js"),
+        Some(AGENT),
+        &[("if-none-match", s_etag.as_str())],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(s304.status, 304);
+    assert!(s304.headers.get("content-disposition").is_none());
     let part = send(
         &r,
         Method::GET,

@@ -52,6 +52,41 @@ fn inline_type(essence: &str) -> bool {
         || essence.starts_with("audio/")
 }
 
+/// A name whose type, as VaultDB gives it, is one a browser shows (`inline_type`).
+fn inline_ext(path: &str) -> bool {
+    let ext = path
+        .rsplit('/')
+        .next()
+        .and_then(|n| n.rsplit_once('.'))
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    matches!(
+        ext.as_str(),
+        "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "avif"
+            | "svg"
+            | "pdf"
+            | "txt"
+            | "md"
+            | "csv"
+            | "mp4"
+            | "m4v"
+            | "webm"
+            | "mov"
+            | "mp3"
+            | "m4a"
+            | "ogg"
+            | "oga"
+            | "opus"
+            | "wav"
+            | "flac"
+    )
+}
+
 /// The security headers every file response gets.
 pub fn protect(h: &mut HeaderMap) {
     h.insert(
@@ -137,7 +172,17 @@ pub async fn get_file(
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    if !status.is_success() && status.as_u16() != 304 {
+    if status.as_u16() == 304 {
+        // A browser merges a 304's headers into the copy it keeps, so no type here (VaultDB
+        // sends none) and a disposition only to restore `inline` where an earlier 304 of
+        // Sideband's had stored `attachment` (a cached PDF became a download: a blank frame).
+        if inline_ext(&path) && !q.contains_key("download") {
+            out.insert(
+                header::CONTENT_DISPOSITION,
+                HeaderValue::from_static("inline"),
+            );
+        }
+    } else if !status.is_success() {
         // VaultDB's JSON error, passed on.
         out.insert(
             header::CONTENT_TYPE,
