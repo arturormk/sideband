@@ -9,6 +9,8 @@
 #   ./quickstart.sh remove-service HOST     stop serving that vault: its NGINX block, LoginProxy
 #                                           entries, units and configuration go; the vault itself,
 #                                           its state and its backups stay
+#   ./quickstart.sh list-services           list the vaults: host, port, HTTPS, units, last
+#                                           backup, realm, and what is missing or not running
 #
 # Run it from the Sideband checkout as your own user: it uses sudo where root is needed. It
 # asks before every change, shows the difference before replacing a file, and keeps what it
@@ -1007,13 +1009,8 @@ loginproxy_remove_step() {
   fi
   sudo_ cat "$cfg" >"$TMP/lp-live.yaml"
   # The realm is the one this vault's scope names.
-  realm=$(awk -v key="sideband-$P:" '
-    /^[^ \t#]/ { sec = $0; sub(/:.*/, "", sec); inside = 0; next }
-    sec == "session_scopes" && /^[ \t]+[^ \t#]/ {
-      match($0, /^ */); l = RLENGTH; if (ind == "") ind = l
-      if (l == ind) { k = substr($0, l + 1); sub(/[ \t#].*/, "", k); inside = (k == key); next }
-      if (inside && $1 == "realm:") { print $2; exit }
-    }' "$TMP/lp-live.yaml" | tr -d '"'"'")
+  realm=$(loginproxy_index <"$TMP/lp-live.yaml" | awk -v s="sideband-$P" '$1 == "scope" && $2 == s {print $3}')
+  [[ $realm != - ]] || realm=''
   entries="session_scopes.sideband-$P applications.sideband-$P routes.sideband-$P"
   if [[ -n $realm ]]; then
     others=$(awk -v r="$realm" '$1 == "realm:" { v = $2; gsub(/["\047]/, "", v); if (v == r) c++ } END { print c + 0 }' "$TMP/lp-live.yaml")
@@ -1089,6 +1086,142 @@ cmd_remove_service() {
 EOF
 }
 
+# --- list-services --------------------------------------------------------------------------
+
+# loginproxy_index < CONFIG: one line per session scope ("scope NAME REALM") and per route
+# ("route NAME UPSTREAM") of LoginProxy's configuration.
+loginproxy_index() {
+  awk '
+  function unq(s) { gsub(/^["\047]|["\047]$/, "", s); return s }
+  /^[^ \t#]/ { sec = $0; sub(/:.*/, "", sec); ind = ""; cur = ""; next }
+  (sec == "session_scopes" || sec == "routes") && /^[ \t]+[^ \t#]/ {
+    match($0, /^ */); l = RLENGTH; if (ind == "") ind = l
+    if (l == ind) {
+      cur = substr($0, l + 1); sub(/[ \t]*:.*/, "", cur); cur = unq(cur)
+      if (sec == "routes") up[cur] = "-"; else realm[cur] = "-"
+      next
+    }
+    if (sec == "session_scopes" && $1 == "realm:") realm[cur] = unq($2)
+    if (sec == "routes" && $1 == "upstream:") up[cur] = unq($2)
+  }
+  END {
+    for (s in realm) print "scope", s, realm[s]
+    for (r in up) print "route", r, up[r]
+  }'
+}
+
+# nginx_index < CONFIG: one line per server block that sets an X-Gateway-Route:
+# "ROUTE HOST https|http" (https if the block listens with ssl or names a certificate).
+nginx_index() {
+  awk '
+  function count(s, c,   t) { t = s; return gsub(c, "", t) }
+  {
+    code = $0; sub(/#.*/, "", code)
+    if (depth == 0 && code ~ /^[ \t]*server[ \t]*\{/) { inblk = 1; names = ""; route = ""; tls = "http" }
+    if (inblk) {
+      if (code ~ /^[ \t]*server_name[ \t]/) { s = code; sub(/^[ \t]*server_name[ \t]+/, "", s); sub(/;.*/, "", s); names = s }
+      if (code ~ /X-Gateway-Route[ \t]/) { s = code; sub(/.*X-Gateway-Route[ \t]+/, "", s); sub(/;.*/, "", s); route = s }
+      if (code ~ /^[ \t]*listen[ \t][^;]*ssl/ || code ~ /^[ \t]*ssl_certificate[ \t]/) tls = "https"
+      depth += count(code, "\\{") - count(code, "\\}")
+      if (depth == 0) {
+        inblk = 0
+        if (route != "") { n = split(names, nm, /[ \t]+/); for (i = 1; i <= n; i++) if (nm[i] != "") print route, nm[i], tls }
+      }
+    }
+  }'
+}
+
+cmd_list_services() {
+  (($# == 0)) || usage
+  preflight
+  local names p host port tls realm route vd sb timer last f
+  local -a notes
+  local lp=$TMP/lp-index ng=$TMP/nginx-index
+  : >"$lp"
+  : >"$ng"
+  if sudo_ test -f "$LOGINPROXY_CONFIG"; then sudo_ cat "$LOGINPROXY_CONFIG" | loginproxy_index >"$lp"; fi
+  mapfile -t f < <(sudo_ find "$NGINX_DIR/sites-available" "$NGINX_DIR/conf.d" -maxdepth 1 -type f 2>/dev/null)
+  if ((${#f[@]})); then sudo_ cat "${f[@]}" | nginx_index >"$ng"; fi
+
+  # Every vault any part of the arrangement knows of: a leftover shows up too.
+  names=$(
+    {
+      sudo_ find /etc/sideband -maxdepth 1 \( -name '*.toml' -o -name '*.env' \) -printf '%f\n' 2>/dev/null |
+        sed 's/\.[a-z]*$//'
+      sudo_ find /srv/sideband -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null
+      systemctl list-units --all --plain --no-legend 'sideband@*' 'sideband-vaultdb@*' 2>/dev/null |
+        awk '{print $1}' | sed -n 's/^sideband\(-vaultdb\)\{0,1\}@\(.*\)\.service$/\2/p'
+      awk '$1 == "route" && $2 ~ /^sideband-/ {print substr($2, 10)}' "$lp"
+      awk '$1 ~ /^sideband-/ {print substr($1, 10)}' "$ng"
+    } | sort -u
+  )
+  if [[ -z $names ]]; then
+    info "no vaults here. Add one with ./quickstart.sh new-service HOST PORT"
+    return 0
+  fi
+
+  printf '\n%s%-14s %-40s %-5s %-6s %-9s %-9s %-17s %s%s\n' "$B" \
+    VAULT HOST PORT TLS VAULTDB SIDEBAND "LAST BACKUP" REALM "$N"
+  local -a problems=() retired=()
+  for p in $names; do
+    notes=()
+    host=$(awk -v r="sideband-$p" '$1 == r {print $2}' "$ng" | sort -u | paste -sd, -)
+    tls=$(awk -v r="sideband-$p" '$1 == r {print $3}' "$ng" | sort -u | tail -n1)
+    port=$(sudo_ sed -n 's/^VAULTDB_PORT=//p' "/etc/sideband/$p.env" 2>/dev/null || true)
+    realm=$(awk -v s="sideband-$p" '$1 == "scope" && $2 == s {print $3}' "$lp")
+    route=$(awk -v r="sideband-$p" '$1 == "route" && $2 == r {print $3}' "$lp")
+    vd=$(systemctl is-active "sideband-vaultdb@$p" 2>/dev/null || true)
+    sb=$(systemctl is-active "sideband@$p" 2>/dev/null || true)
+    if unit_enabled "sideband-backup@$p.timer"; then timer=on; else timer=off; fi
+    last=$(sudo_ find "/var/lib/sideband/$p/backups" -mindepth 1 -maxdepth 1 -type d -name '*Z' \
+      -printf '%f\n' 2>/dev/null | sort | tail -n1 || true)
+    if [[ -n $last ]]; then
+      last="${last:0:4}-${last:4:2}-${last:6:2} ${last:9:2}:${last:11:2}Z"
+    else
+      last=none
+    fi
+
+    if ! sudo_ test -f "/etc/sideband/$p.toml" && ! sudo_ test -f "/etc/sideband/$p.env" &&
+      [[ $vd != active && $sb != active && -z $host && -z $route ]]; then
+      if sudo_ test -d "/srv/sideband/$p"; then retired+=("$p"); fi
+    else
+      sudo_ test -f "/etc/sideband/$p.toml" || notes+=("no /etc/sideband/$p.toml")
+      [[ -n $port ]] || notes+=("no VaultDB port (/etc/sideband/$p.env)")
+      sudo_ test -d "/srv/sideband/$p" || notes+=("no vault folder /srv/sideband/$p")
+      [[ $vd == active ]] || notes+=("sideband-vaultdb@$p is $vd")
+      [[ $sb == active ]] || notes+=("sideband@$p is $sb")
+      if [[ $sb == active ]] && ! sudo_ test -S "/run/sideband/$p/http.sock"; then
+        notes+=("no socket /run/sideband/$p/http.sock")
+      fi
+      [[ $timer == on ]] || notes+=("backup timer is off")
+      if [[ -z $route ]]; then
+        notes+=("no LoginProxy route sideband-$p")
+      elif [[ $route != "unix:/run/sideband/$p/http.sock" ]]; then
+        notes+=("LoginProxy route sideband-$p goes to $route")
+      fi
+      [[ -n $realm ]] || notes+=("no LoginProxy session scope sideband-$p")
+      if [[ -z $host ]]; then
+        notes+=("no NGINX server block with route sideband-$p")
+      elif [[ $tls != https ]]; then
+        notes+=("plain HTTP: sudo certbot --nginx -d ${host%%,*} --redirect")
+      fi
+    fi
+    printf '%-14s %-40s %-5s %-6s %-9s %-9s %-17s %s\n' "$p" "${host:--}" "${port:--}" "${tls:--}" \
+      "${vd:--}" "${sb:--}" "$last" "${realm:--}"
+    if ((${#notes[@]})); then problems+=("$p:" "${notes[@]/#/  }"); fi
+  done
+  echo
+  if ((${#retired[@]})); then
+    info "retired (only the vault and its state are kept): ${retired[*]}"
+  fi
+  if ((${#problems[@]})); then
+    printf '   %snot complete or not running:%s\n' "$YEL" "$N"
+    printf '     %s\n' "${problems[@]}"
+  else
+    ok "every vault in service is complete and running"
+  fi
+}
+
 main() {
   case ${1:-} in
   install)
@@ -1103,6 +1236,10 @@ main() {
   remove-service)
     shift
     cmd_remove_service "$@"
+    ;;
+  list-services)
+    shift
+    cmd_list_services "$@"
     ;;
   -h | --help | help) usage 0 ;;
   *) usage ;;
