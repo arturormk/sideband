@@ -170,7 +170,7 @@ The port must differ from every other vault's, and appears in both files: as
   identify; by default it is Sideband's home page. Set `tiles` to another tile server (one host, `{z}`, `{x}`, `{y}`) or to `""` to
   turn maps off. The cache may be deleted at any time (with the server stopped, or not):
   tiles are fetched again. Each channel's map is also kept in the vault as a picture,
-  `Channels/<name>/map.png` (400 × 400, with the attribution), drawn again when its view
+  `Channels/<name>/map.png` (600 × 600, with the attribution), drawn again when its view
   changes, so maps can be seen in Obsidian and offline.
 
 Never add a `[dev]` section on this server: a dev listener makes every request on it act as

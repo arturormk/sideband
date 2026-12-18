@@ -450,11 +450,13 @@ geo: [40.4168, -3.7038, 15]   # latitude, longitude, zoom
   stale when the tile server is unreachable, and keeps the cache under `cache_mb`. Two
   fetches at a time, `upstream_per_minute` for the server, `tiles_per_minute` per
   participant. The CSP stays `img-src 'self'`; the tile server never sees viewers. The map
-  is at most 400 × 400 px and loads tiles only when it stops moving.
+  is at most 600 × 600 px and loads tiles only when it stops moving. At rest the channel
+  shows the picture below (or a map that ignores the mouse until it is drawn), so the wheel
+  scrolls the pane; "Change the map" makes it live.
 - **The map as a picture** (`server/src/snapshot.rs`): `Channels/<name>/map.png`, the stored
   view drawn from cached tiles (marker, attribution), written through VaultDB, drawn again
   when the view changes and removed with the map. Seen in Obsidian and offline; shown by the
-  web client when maps are off. Which view it shows is in Sideband's state.
+  web client at rest. Only a `map.png` at the revision Sideband wrote is replaced or removed. Which view it shows is in Sideband's state.
 - **Server work.** Keep a channel's other properties in the registry and return them with
   the channel (`properties`, `geo`); accept `properties: {set, remove}` and `geo` in a
   channel change; validate keys, values and `geo`; the `[maps]` configuration; the tile proxy and its cache.

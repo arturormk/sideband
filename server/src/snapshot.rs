@@ -1,4 +1,4 @@
-//! A channel's map as a picture in the vault (D23): `Channels/<name>/map.png`, 400 × 400 px,
+//! A channel's map as a picture in the vault (D23): `Channels/<name>/map.png`, 600 × 600 px,
 //! the stored view (`geo`) made from Sideband's cached tiles, with a marker at the centre and
 //! the tile server's attribution in the corner. One small file per channel: the map can be
 //! seen in Obsidian, with Sideband stopped and without a network, and the web client shows it
@@ -14,11 +14,11 @@ use std::io::Cursor;
 use base64::Engine;
 use serde_json::json;
 
-use crate::app::{App, Shared, now};
+use crate::app::{App, Event, Shared, now};
 use crate::channels::Geo;
 use crate::posts::channel_dir;
 
-pub const SIZE: u32 = 400;
+pub const SIZE: u32 = 600;
 const TILE: i64 = 256;
 const BACKGROUND: [u8; 3] = [0xe8, 0xee, 0xf2];
 const MARKER: [u8; 3] = [0x0f, 0x76, 0x6e];
@@ -280,6 +280,9 @@ async fn try_update(app: &App, channel: &str) -> anyhow::Result<()> {
                 }
                 app.files.write().unwrap().remove(&path);
                 tracing::info!("map picture of channel {channel} removed");
+                app.emit(Event::Channel {
+                    name: channel.into(),
+                });
             }
             app.st.set_meta(&key, "")?;
         }
@@ -309,6 +312,10 @@ async fn try_update(app: &App, channel: &str) -> anyhow::Result<()> {
             let m = json!({ "geo": geo_text(g), "revision": revision });
             app.st.set_meta(&key, &m.to_string())?;
             tracing::info!("map picture of channel {channel} drawn ({})", geo_text(g));
+            // Clients load the channel again, and with it the new picture.
+            app.emit(Event::Channel {
+                name: channel.into(),
+            });
         }
     }
     Ok(())
@@ -322,13 +329,17 @@ pub fn update_all(app: &App) {
 }
 
 /// The picture to show for a channel, when there is one: its `/files/` URL.
-pub fn url_of(app: &App, channel: &str) -> Option<String> {
+/// Only Sideband's picture of the view stored now, pinned to the revision it wrote (`rev`):
+/// one of an earlier view, or changed elsewhere, isn't offered (the client shows the live map).
+pub fn url_of(app: &App, channel: &str, geo: Option<Geo>) -> Option<String> {
     let p = path_of(channel);
-    app.files
-        .read()
-        .unwrap()
-        .contains(&p)
-        .then(|| format!("/files/{p}"))
+    if !app.files.read().unwrap().contains(&p) {
+        return None;
+    }
+    let m: serde_json::Value =
+        serde_json::from_str(&app.st.get_meta(&meta_key(channel)).ok()??).ok()?;
+    let rev = m["revision"].as_str().filter(|r| !r.is_empty())?;
+    (m["geo"].as_str()? == geo_text(geo?)).then(|| format!("/files/{p}?rev={rev}"))
 }
 
 /// 5 × 8 pixel letters for the attribution (rows top to bottom, `#` drawn). Others are `?`.
@@ -571,13 +582,13 @@ mod tests {
 
     #[test]
     fn a_view_covers_its_tiles() {
-        // Madrid at 15: a 400 px square needs 2 or 3 tiles each way.
+        // Madrid at 15: a 600 px square needs 3 or 4 tiles each way.
         let t = tiles_for(Geo {
             lat: 40.4168,
             lon: -3.7038,
             zoom: 15,
         });
-        assert!((4..=9).contains(&t.len()), "{t:?}");
+        assert!((9..=16).contains(&t.len()), "{t:?}");
         for (_, (left, top)) in &t {
             assert!(*left > -TILE && *left < i64::from(SIZE));
             assert!(*top > -TILE && *top < i64::from(SIZE));
@@ -611,7 +622,7 @@ mod tests {
     #[test]
     fn a_picture_is_a_png() {
         let mut c = Canvas::new();
-        c.marker(200.0, 200.0);
+        c.marker(300.0, 300.0);
         c.credit("© OpenStreetMap contributors");
         let g = Geo {
             lat: 1.0,
@@ -623,7 +634,7 @@ mod tests {
         assert_eq!(rgb.len(), (TILE * TILE * 3) as usize);
         assert!(png.starts_with(b"\x89PNG"));
         // The marker's middle is the marker's colour.
-        let i = ((200 * SIZE + 200) * 3) as usize;
+        let i = ((300 * SIZE + 300) * 3) as usize;
         assert_eq!(&c.px[i..i + 3], &MARKER);
     }
 }

@@ -108,16 +108,18 @@ export function ChannelAbout({
   const [mapError, setMapError] = useState<string | null>(null)
   const [mapBusy, setMapBusy] = useState(false)
 
-  const saveGeo = async (geo: Geo | null) => {
+  const saveGeo = async (geo: Geo | null): Promise<boolean> => {
     setMapError(null)
     setMapBusy(true)
     try {
       onChanged(await api.changeChannel(channel.name, channel.revision, { geo }))
       setAddingMap(false)
+      return true
     } catch (err) {
       const x = err as ApiError
       if (x.kind === 'channel_changed' && x.extra.current) onChanged(x.extra.current as Channel)
       setMapError(x.kind === 'channel_changed' ? t('The channel was changed meanwhile; look at it again, then retry.') : x.message)
+      return false
     } finally {
       setMapBusy(false)
     }

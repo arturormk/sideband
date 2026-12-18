@@ -1448,12 +1448,18 @@ button.chip,
 .channel-map {
   display: grid;
   gap: 0.5rem;
-  max-width: 400px;
+  max-width: 600px;
+}
+/* A live map says so: it takes the mouse. */
+.map-view.live {
+  border-color: var(--rule-strong);
+  box-shadow: 0 0 0 2px var(--wash);
 }
 .map-view {
+  display: block;
   aspect-ratio: 1;
   width: 100%;
-  max-width: 400px;
+  max-width: 600px;
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--wash);

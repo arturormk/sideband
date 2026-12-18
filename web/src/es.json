@@ -339,5 +339,7 @@
   "{key} is there twice.": "{key} está dos veces.",
   "{key}: not a number": "{key}: no es un número",
   "{key}: one line": "{key}: una sola línea",
-  "Map of {place}": "Mapa de {place}"
+  "Map of {place}": "Mapa de {place}",
+  "Change the map": "Cambiar el mapa",
+  "Done": "Listo"
 }

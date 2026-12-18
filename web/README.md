@@ -64,6 +64,6 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff, "Upload new version". |
 | `Channels.tsx` | Making a channel; its "About" pane: topic, description, archiving (D13). |
 | `ChannelProperties.tsx` | A channel's own properties (D23): shown (emails, phones, http(s) links become links; a value finds the channels sharing it), and edited with peers' keys, values and types suggested. |
-| `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): Leaflet, loaded with the first map; storing the view, coordinates and map links parsed without a geocoder. |
+| `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): still at rest (the vault's `map.png`, or a map that ignores the mouse), live after "Change the map" (Leaflet, loaded with the first map): storing the view; coordinates and map links parsed without a geocoder. |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
 | `Html.tsx` | Server-rendered HTML; vault links open in the side pane. |

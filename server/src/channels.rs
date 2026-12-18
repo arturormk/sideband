@@ -280,7 +280,7 @@ fn to_json(app: &App, c: &Channel) -> ApiResult<Value> {
         "revision": c.revision,
         "properties": c.properties,
         "geo": c.geo.map(Geo::to_json),
-        "map_image": crate::snapshot::url_of(app, &c.name),
+        "map_image": crate::snapshot::url_of(app, &c.name, c.geo),
         "last_seq": app.st.last_seq(&c.name)?,
         "posts": app.st.post_count(&c.name)?,
     }))

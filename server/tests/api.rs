@@ -3453,21 +3453,22 @@ async fn map_tiles_are_fetched_once_and_cached() {
     .await;
     assert_eq!(x.status, 200, "{}", x.json());
     let first = png_at(app.clone()).await.expect("map.png drawn");
-    let c = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
-        .await
-        .json();
-    assert_eq!(c["map_image"], "/files/Channels/general/map.png");
-    let x = send(
-        &r,
-        Method::GET,
-        "/files/Channels/general/map.png",
-        Some(ARTURO),
-        &[],
-        Body::empty(),
-    )
-    .await;
+    // Offered once drawn, pinned to the revision Sideband wrote.
+    let mut url = String::new();
+    for _ in 0..100 {
+        let c = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+            .await
+            .json();
+        if let Some(u) = c["map_image"].as_str() {
+            url = u.to_string();
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(url, format!("/files/Channels/general/map.png?rev={first}"));
+    let x = send(&r, Method::GET, &url, Some(ARTURO), &[], Body::empty()).await;
     assert!(x.body.starts_with(b"\x89PNG"));
-    assert_eq!(&x.body[16..24], &[0, 0, 1, 144, 0, 0, 1, 144], "400 × 400");
+    assert_eq!(&x.body[16..24], &[0, 0, 2, 88, 0, 0, 2, 88], "600 × 600");
     call(
         &r,
         Method::PATCH,

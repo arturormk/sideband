@@ -1,12 +1,14 @@
-// A channel's map (D23): a square, pannable view of `geo` (Leaflet, loaded only when a map is
-// shown). Any participant stores the current view with "Update location", goes back to the
-// stored one with "Reset", or removes the map. A place is found by panning, by pasting
-// coordinates or a map link, or with the browser's location: no geocoding service.
+// A channel's map (D23). At rest it is still: the picture Sideband keeps in the vault
+// (`map.png`), or, until that is drawn, a map that ignores the mouse, so the wheel scrolls the
+// pane. "Change the map" makes it live (Leaflet): pan and zoom, then "Update location" stores
+// the view, "Reset" goes back to the stored one, "Done" leaves; or remove the map. A place is
+// found by panning, by pasting coordinates or a map link, or with the browser's location: no
+// geocoding service.
 //
 // Tiles come from Sideband (`/tiles/…`), which fetches them from the configured tile server
 // (OpenStreetMap's by default) and caches them: browsers never ask the tile server. With maps
-// off, the coordinates and a link are shown instead. The map is at most 400 × 400 px, and
-// loads tiles only when it stops moving, so a view costs a few tiles.
+// off, the picture (or the coordinates and a link) is shown. The map is at most 600 × 600 px,
+// and loads tiles only when it stops moving.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -31,11 +33,12 @@ export default function ChannelMap({
   /** The stored view; null while a map is being added. */
   geo: Geo | null
   maps: Maps
-  /** The map's picture in the vault, shown when maps are off. */
+  /** The map's picture in the vault, when it shows the stored view. */
   image: string | null
   canEdit: boolean
   busy: boolean
-  onSave: (g: Geo | null) => void
+  /** Store the view (null: remove the map); true when it was stored. */
+  onSave: (g: Geo | null) => Promise<boolean>
   /** Leaves adding a map. */
   onCancel?: () => void
 }) {
@@ -46,11 +49,28 @@ export default function ChannelMap({
   const [place, setPlace] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const tiles = maps.tiles !== ''
+  // Live: the map can be moved and the view stored. Adding a map starts live.
+  const [live, setLive] = useState(geo === null)
+  const [brokenImage, setBrokenImage] = useState<string | null>(null)
+  const still = !live && !!image && brokenImage !== image
+  const leaflet = tiles && !still
 
   useEffect(() => {
-    if (!tiles || !el.current) return
-    const start = geo ?? WORLD
-    const m = L.map(el.current, { worldCopyJump: true, maxZoom: maps.max_zoom, zoomSnap: 1 })
+    if (!leaflet || !el.current) return
+    const start = (live ? view : geo) ?? WORLD
+    // At rest it ignores the mouse, the wheel and the keyboard.
+    const m = L.map(el.current, {
+      worldCopyJump: true,
+      maxZoom: maps.max_zoom,
+      zoomSnap: 1,
+      zoomControl: live,
+      dragging: live,
+      touchZoom: live,
+      scrollWheelZoom: live,
+      doubleClickZoom: live,
+      boxZoom: live,
+      keyboard: live,
+    })
     m.setView([start[0], start[1]], start[2])
     const credit = maps.attribution_url
       ? `<a href="${escape(maps.attribution_url)}" target="_blank" rel="noopener noreferrer">${escape(maps.attribution)}</a>`
@@ -68,15 +88,16 @@ export default function ChannelMap({
       setView(normalise(c.lat, c.lng, m.getZoom()))
     }
     m.on('moveend', now)
+    if (geo) marker.current = L.circleMarker([geo[0], geo[1]], { radius: 7, weight: 2, className: 'map-marker' }).addTo(m)
     map.current = m
     return () => {
       m.remove()
       map.current = null
       marker.current = null
     }
-    // The map is made once; the stored view is followed below.
+    // Made again when it becomes live or still; the stored view is followed below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tiles, maps.tiles])
+  }, [leaflet, live, maps.tiles])
 
   // The stored place: a marker, and the view when it changes (here or elsewhere).
   const stored = geo ? geo.join() : ''
@@ -121,7 +142,19 @@ export default function ChannelMap({
   }
 
   const reset = () => {
-    if (geo && map.current) map.current.setView([geo[0], geo[1]], geo[2])
+    if (!geo) return
+    if (map.current) map.current.setView([geo[0], geo[1]], geo[2])
+    else setView(geo)
+  }
+
+  const save = async (g: Geo | null) => {
+    if ((await onSave(g)) && g) setLive(false)
+  }
+
+  const done = () => {
+    reset()
+    setProblem(null)
+    setLive(false)
   }
 
   const moved = !sameGeo(view, geo)
@@ -129,10 +162,16 @@ export default function ChannelMap({
 
   return (
     <section className="channel-map" aria-label={t('Map')}>
-      {tiles ? (
-        <div ref={el} className="map-view" data-testid="map" />
-      ) : image && geo ? (
-        <img className="map-view" src={image} alt={t('Map of {place}', { place: formatGeo(geo) })} />
+      {still && geo ? (
+        <img
+          key={image}
+          className="map-view"
+          src={image!}
+          alt={t('Map of {place}', { place: formatGeo(geo) })}
+          onError={() => setBrokenImage(image)}
+        />
+      ) : leaflet ? (
+        <div ref={el} className={`map-view${live ? ' live' : ''}`} data-testid="map" />
       ) : (
         <p className="hint">{t('Maps are turned off on this server.')}</p>
       )}
@@ -144,8 +183,27 @@ export default function ChannelMap({
         <a href={osmLink(shown)} target="_blank" rel="noopener noreferrer">
           {t('Open in OpenStreetMap')}
         </a>
+        {still && maps.attribution && (
+          <>
+            {' · '}
+            {maps.attribution_url ? (
+              <a href={maps.attribution_url} target="_blank" rel="noopener noreferrer">
+                {maps.attribution}
+              </a>
+            ) : (
+              maps.attribution
+            )}
+          </>
+        )}
       </p>
-      {canEdit && (
+      {canEdit && !live && (
+        <div className="entry-actions">
+          <button className="quiet" onClick={() => setLive(true)}>
+            {t('Change the map')}
+          </button>
+        </div>
+      )}
+      {canEdit && live && (
         <>
           <form className="map-find" onSubmit={go}>
             <input
@@ -167,21 +225,22 @@ export default function ChannelMap({
           <div className="entry-actions">
             {geo ? (
               <>
-                <button onClick={() => onSave(view)} disabled={busy || !moved}>
+                <button onClick={() => save(view)} disabled={busy || !moved}>
                   {t('Update location')}
                 </button>
-                {tiles && (
-                  <button className="quiet" onClick={reset} disabled={busy || !moved}>
-                    {t('Reset')}
-                  </button>
-                )}
-                <button className="quiet" onClick={() => onSave(null)} disabled={busy}>
+                <button className="quiet" onClick={reset} disabled={busy || !moved}>
+                  {t('Reset')}
+                </button>
+                <button className="quiet" onClick={done} disabled={busy}>
+                  {t('Done')}
+                </button>
+                <button className="quiet" onClick={() => save(null)} disabled={busy}>
                   {t('Remove the map')}
                 </button>
               </>
             ) : (
               <>
-                <button onClick={() => onSave(view)} disabled={busy}>
+                <button onClick={() => save(view)} disabled={busy}>
                   {t('Save this location')}
                 </button>
                 <button className="quiet" onClick={onCancel}>
