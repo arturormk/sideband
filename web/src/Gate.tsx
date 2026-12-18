@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { api, ApiError, type Me } from './api'
 import { go } from './route'
 import { t } from './i18n'
+import { IconButton } from './Icons'
 
 export function SignIn({ next, failed, me }: { next: string; failed: boolean; me: Me | null | 'signed-out' }) {
   const signedIn = me !== null && me !== 'signed-out'
@@ -45,12 +46,16 @@ export function SignIn({ next, failed, me }: { next: string; failed: boolean; me
   )
 }
 
-export function SignOut({ className }: { className?: string }) {
+export function SignOut({ className, icon }: { className?: string; icon?: boolean }) {
   return (
     <form method="post" action="/logout" className={className}>
-      <button type="submit" className="quiet">
-        {t('Sign out')}
-      </button>
+      {icon ? (
+        <IconButton type="submit" icon="sign-out" label={t('Sign out')} />
+      ) : (
+        <button type="submit" className="quiet">
+          {t('Sign out')}
+        </button>
+      )}
     </form>
   )
 }

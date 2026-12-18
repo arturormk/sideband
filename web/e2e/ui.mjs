@@ -173,7 +173,7 @@ await step('21-moved-here')
 
 // Archived: listed apart, readable, closed to new posts.
 await page.getByRole('link', { name: 'design-review' }).click()
-const about = page.getByRole('button', { name: 'About', exact: true })
+const about = page.locator('.channel-head').getByRole('button', { name: 'About this channel', exact: true })
 if ((await about.getAttribute('aria-pressed')) !== 'true') await about.click()
 await page.getByRole('button', { name: 'Archive' }).click()
 await page.locator('.archived-note').waitFor()

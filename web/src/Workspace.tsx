@@ -9,6 +9,7 @@ import { t, type Settings } from './i18n'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
+import { IconButton } from './Icons'
 import { Author } from './Post'
 import { FileView, NoteView, PostView, ProfileView, type PaneView } from './Pane'
 import { Recent, type RecentHandle } from './Recent'
@@ -300,14 +301,15 @@ export function Workspace({
         </div>
         <div className="me">
           <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
-          <button
-            className="quiet"
-            aria-pressed={paneOpen && pane.kind === 'settings'}
-            onClick={() => (paneOpen && pane.kind === 'settings' ? setPaneOpen(false) : show({ kind: 'settings' }))}
-          >
-            {t('Settings')}
-          </button>
-          <SignOut />
+          <span className="me-actions">
+            <IconButton
+              icon="settings"
+              label={t('Settings')}
+              aria-pressed={paneOpen && pane.kind === 'settings'}
+              onClick={() => (paneOpen && pane.kind === 'settings' ? setPaneOpen(false) : show({ kind: 'settings' }))}
+            />
+            <SignOut icon />
+          </span>
         </div>
         <RailResize width={railWidth} onWidth={setRailWidth} />
       </nav>
@@ -328,28 +330,26 @@ export function Workspace({
           )}
           <span className="spacer" />
           {channel && (
-            <>
-              <button
-                className="quiet"
+            <span className="head-actions">
+              <IconButton
+                icon="info"
+                label={t('About this channel')}
                 aria-pressed={paneOpen && pane.kind === 'channel' && pane.name === channel}
                 onClick={() => {
                   if (paneOpen && pane.kind === 'channel' && pane.name === channel) setPaneOpen(false)
                   else show({ kind: 'channel', name: channel })
                 }}
-              >
-                {t('About')}
-              </button>
-              <button
-                className="quiet"
+              />
+              <IconButton
+                icon="scratchpad"
+                label={t('Scratchpad')}
                 aria-pressed={paneOpen && pane.kind === 'scratchpad'}
                 onClick={() => {
                   if (paneOpen && pane.kind === 'scratchpad') setPaneOpen(false)
                   else show({ kind: 'scratchpad' })
                 }}
-              >
-                {t('Scratchpad')}
-              </button>
-            </>
+              />
+            </span>
           )}
         </header>
         {(problem || external) && (
@@ -397,20 +397,17 @@ export function Workspace({
           <header className="pane-head">
             <h2>{paneTitle(pane)}</h2>
             {pane.kind !== 'scratchpad' && channel && (
-              <button className="quiet" onClick={() => setPane({ kind: 'scratchpad' })}>
-                {t('Back to the scratchpad')}
-              </button>
+              <IconButton icon="back" label={t('Back to the scratchpad')} onClick={() => setPane({ kind: 'scratchpad' })} />
             )}
-            <button
-              className="quiet close"
-              aria-label={t('Close the side pane')}
+            <IconButton
+              icon="close"
+              label={t('Close the side pane')}
+              className="close"
               onClick={() => {
                 setPaneOpen(false)
                 if (route.page === 'vault') go(lastChannel ? channelUrl(lastChannel) : '/recent')
               }}
-            >
-              {t('Close')}
-            </button>
+            />
           </header>
           <div className="pane-body">
             {pane.kind === 'scratchpad' && channel && (

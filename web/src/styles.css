@@ -133,6 +133,30 @@ button.quiet:hover:not(:disabled) {
   color: var(--ink);
   background: var(--wash);
 }
+/* A button that is only an icon (its words are its label and tooltip). */
+button.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.3rem;
+  line-height: 1;
+}
+button.icon-button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--wash);
+}
+.icon {
+  display: block;
+  flex: none;
+}
+.head-actions {
+  display: flex;
+  gap: 0.25rem;
+  align-self: center;
+}
+.pane-head .icon-button {
+  align-self: center;
+}
 button.quiet.danger {
   color: var(--error);
 }
@@ -1228,5 +1252,16 @@ label select {
 }
 .rail .me {
   gap: 0.5rem;
-  flex-wrap: wrap;
+}
+.rail .me .author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.me-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.15rem;
+  flex: none;
 }
