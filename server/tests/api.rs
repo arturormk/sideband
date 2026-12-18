@@ -96,6 +96,7 @@ fn config(v: &Vault, state: &str) -> Config {
         channels = ["general"]
         [limits]
         posts_per_minute = 1000
+        channel_changes_per_minute = 1000
         "#,
         v.url,
         v.dir.join("vault/.vaultdb/server.token").display(),
@@ -1346,6 +1347,37 @@ async fn channels_have_properties_and_maps() {
         assert_eq!(x.status, 400, "{bad}: {}", x.json());
     }
 
+    // At most 100 of its own, however a change is written: a key removed many times counts once.
+    let many: serde_json::Map<String, Value> =
+        (0..95).map(|i| (format!("k{i}"), json!(i))).collect();
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await,
+        "properties": { "set": many } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let more: serde_json::Map<String, Value> =
+        (95..110).map(|i| (format!("k{i}"), json!(i))).collect();
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await,
+        "properties": { "set": more, "remove": vec!["k0"; 50] } }),
+    )
+    .await;
+    assert_eq!(x.status, 400, "{}", x.json());
+    let all: Vec<String> = (0..95).map(|i| format!("k{i}")).collect();
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await,
+        "properties": { "remove": all } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+
     // A map: checked, normalised, removed with null.
     for bad in [
         json!([95, 0, 3]),
@@ -1471,6 +1503,7 @@ async fn channels_have_properties_and_maps() {
         json!({ "revision": rev(&r).await, "geo": null }),
     )
     .await;
+    assert_eq!(x.status, 200, "{}", x.json());
     assert_eq!(x.json()["geo"], Value::Null);
     let note = app.db.read_note(path).await.unwrap().unwrap();
     assert!(note["properties"].get("geo").is_none());

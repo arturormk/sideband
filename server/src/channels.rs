@@ -669,18 +669,19 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
         what_props += 1;
     }
     for k in &props.remove {
-        if now_.properties.contains_key(k) {
+        if now_.properties.contains_key(k) && !remove.contains(k) {
             remove.push(k.clone());
             what_props += 1;
         }
     }
-    let count = now_.properties.len()
-        + props
-            .set
-            .keys()
-            .filter(|k| !now_.properties.contains_key(*k))
-            .count();
-    if count.saturating_sub(remove.len()) > PROPERTIES_MAX {
+    // The keys the channel will have: what it has, plus what is set, less what is removed.
+    let mut keys: std::collections::BTreeSet<&str> =
+        now_.properties.keys().map(String::as_str).collect();
+    keys.extend(props.set.keys().map(String::as_str));
+    for k in &remove {
+        keys.remove(k.as_str());
+    }
+    if keys.len() > PROPERTIES_MAX {
         return Err(ApiError::bad(format!(
             "a channel has at most {PROPERTIES_MAX} properties of its own"
         )));
