@@ -72,6 +72,32 @@
 * {
   box-sizing: border-box;
 }
+
+/* Scrollbars: thin, and unseen until the pointer is over what scrolls; then they fade in. The
+   thumb's colour is a registered property, so it can be faded (scrollbar-color itself is not
+   animated everywhere). Touch screens keep their own, which show while scrolling. */
+@property --scroll-thumb {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
+}
+@media (hover: hover) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) transparent;
+    transition: --scroll-thumb 0.25s ease-out;
+  }
+  *:hover,
+  *:focus-within {
+    --scroll-thumb: var(--rule-strong);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: reduce) {
+  * {
+    transition: none;
+  }
+}
+
 html,
 body,
 #root {
