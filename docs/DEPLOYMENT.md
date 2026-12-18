@@ -1,45 +1,90 @@
 # Deploying Sideband
 
-This guide installs Sideband on a Linux server where NGINX and LoginProxy are already
-installed, configured and running. LoginProxy's own guide covers those two
-(`../loginproxy/docs/DEPLOYMENT.md`). The site in the examples is
-`https://myproject.sideband.example.com`, serving one new vault. Commands run as root unless
-they say otherwise.
+This guide is for administrators installing Sideband on a Linux server where NGINX and
+LoginProxy are already installed and running, as LoginProxy's own guide describes
+(`../loginproxy/docs/DEPLOYMENT.md`; the same scheme is used here). It installs the programs
+once, then adds one vault, `myproject`, at `https://myproject.sideband.example.com`. Each
+further vault is the same short procedure with another name ([Adding a vault](#adding-a-vault)).
+Commands run as root unless they say otherwise.
 
 The files referred to are in [`deploy/`](../deploy/). After a successful install, the
 [first trial](PLAN.md) starts: keep its log in [`trial/OBSERVATIONS.md`](trial/OBSERVATIONS.md).
 
-## What gets installed
+## The arrangement
 
 ```
-browser ──TLS──> NGINX ──> LoginProxy ──unix:/run/sideband/http.sock──> sideband ──127.0.0.1:8765──> vaultdb serve
-                                                                                                       /srv/sideband/vault
+client ──TLS──> NGINX ──unix──> LoginProxy ──unix──> sideband@myproject ──127.0.0.1:8765──> sideband-vaultdb@myproject
+                 │                  │                    │                                      │
+                 │ route            │ signs in, strips   │ believes X-Auth-User-Id;             │ the vault:
+                 │ sideband-        │ and sets identity  │ the only VaultDB client,             │ /srv/sideband/myproject
+                 │ myproject        │ headers            │ with VaultDB's token                 │
 ```
 
-- **`vaultdb serve`** keeps the vault, a folder of Markdown files and attachments that
-  Obsidian can open. It listens on loopback only, and Sideband is its only client (D1).
-- **`sideband`** listens on a Unix socket that only LoginProxy can reach (D11). It believes
-  the identity headers LoginProxy sends. That is safe only because nothing else can reach the
-  socket.
-- **LoginProxy** signs people in. It sends Sideband the user's UUID and strips any identity
-  headers a client sent itself.
-- **NGINX** terminates TLS for `myproject.sideband.example.com` and hands every request to
-  LoginProxy.
+- **NGINX** terminates TLS for `myproject.sideband.example.com` and sets the route
+  `sideband-myproject` (`X-Gateway-Route`), overwriting whatever the client sent.
+- **LoginProxy** signs people and agents in, strips any identity headers a client sent, and
+  sends Sideband the user's UUID.
+- **`sideband@myproject`** listens on `/run/sideband/myproject/http.sock`, which only
+  LoginProxy can reach (D11). It believes the identity headers it receives; that is safe only
+  because nothing else can reach the socket.
+- **`sideband-vaultdb@myproject`** (`vaultdb serve`) keeps the vault, a folder of Markdown
+  files and attachments that Obsidian can open. It listens on loopback, and Sideband is its
+  only client (D1). See [VaultDB in this arrangement](#vaultdb-in-this-arrangement).
 
-One Sideband serves one vault, and everyone who can sign in sees everything in it (D2).
-Another project with other members gets its own host name and its own Sideband; see
-[Another project](#another-project).
+Every hop that trusts the previous one must be unreachable by anyone else. That is the whole
+security model, as in LoginProxy's guide: check it on every server.
+
+One Sideband serves one vault, and everyone who can sign in sees everything in it (D2). A
+vault is a collaboration project: its own members, channels, posts and files. Several vaults
+run side by side as instances of the same systemd templates, under the same `sideband` user.
+
+## Users, groups and sockets
+
+| Account | Member of | Owns |
+|---|---|---|
+| `loginproxy` | `sideband` | LoginProxy's, as in its guide |
+| `www-data` / `nginx` | `loginproxy` | nothing that matters here |
+| `sideband` | — | `/srv/sideband` (0700), `/var/lib/sideband` (0700), `/run/sideband/<project>` (0750) with `http.sock` (0660) |
+
+```sh
+useradd --system --home /var/lib/sideband --shell /usr/sbin/nologin sideband
+usermod -aG sideband loginproxy          # LoginProxy reaches Sideband, nobody else does
+```
+
+Group membership is the access control: add only LoginProxy to the `sideband` group. Restart
+LoginProxy after changing its groups (step 5 does). One `sideband` user serves every vault;
+see [Isolation between vaults](#isolation-between-vaults) for what that means.
+
+## Names and paths
+
+Everything belonging to one vault is named after its project name, which must be lowercase
+letters, digits and `-` (`myproject` below). Choose it once: it names folders, units,
+LoginProxy entries and the cookie.
+
+| What | For `myproject` |
+|---|---|
+| Vault (the knowledge) | `/srv/sideband/myproject/` (sideband, 0700) |
+| Sideband's state and backups | `/var/lib/sideband/myproject/` (sideband, 0700) |
+| Socket LoginProxy connects to | `/run/sideband/myproject/http.sock` (sideband:sideband, 0660) |
+| Configuration | `/etc/sideband/myproject.toml`, `/etc/sideband/myproject.env` (root:sideband, 0640) |
+| VaultDB port, on 127.0.0.1 | `8765` (one per vault: 8766, 8767, …) |
+| Units | `sideband@myproject`, `sideband-vaultdb@myproject`, `sideband-backup@myproject.timer` |
+| LoginProxy | realm `myproject`; scope, application and route `sideband-myproject` |
+| Cookie | `__Host-lp-sideband-myproject` |
+| NGINX | `/etc/nginx/conf.d/sideband-myproject.conf`, host `myproject.sideband.example.com` |
+
+Shared by every vault:
 
 | Path | What | Owner, mode |
 |---|---|---|
 | `/usr/local/bin/{sideband,vaultdb,sideband-backup}` | programs | root, 0755 |
 | `/usr/local/share/sideband/web/` | the web client | root, 0755 |
-| `/etc/sideband/sideband.toml` | configuration | root:sideband, 0640 |
-| `/srv/sideband/vault/` | the vault: the knowledge | sideband, 0700 |
-| `/var/lib/sideband/` | Sideband's state and backups | sideband, 0700 |
-| `/run/sideband/http.sock` | the socket LoginProxy connects to | sideband:sideband, 0660 |
+| `/etc/sideband/` | configuration of every vault | root:sideband, 0750 |
+| `/etc/systemd/system/{sideband@,sideband-vaultdb@,sideband-backup@}.*` | unit templates | root, 0644 |
 
-## 1. Build
+## Installing
+
+### 1. Build
 
 Sideband and VaultDB are single Rust binaries; the web client is static files. Build on the
 server itself, or on a Linux machine with the same architecture and a glibc no newer than
@@ -53,9 +98,6 @@ client), and checkouts of [Sideband](https://github.com/arturormk/sideband) and
 ```sh
 git clone https://github.com/arturormk/sideband
 git clone https://github.com/arturormk/vaultdb
-```
-
-```sh
 cd sideband
 cargo build --release -p sideband
 (cd web && npm ci && npm run build)
@@ -65,113 +107,130 @@ cargo build --release -p sideband
 This gives `target/release/sideband`, `web/dist/` and `../vaultdb/target/release/vaultdb`.
 Copy them, together with `deploy/`, to the server if you built elsewhere.
 
-## 2. Account and folders
+### 2. Install the programs and templates
 
-```sh
-useradd --system --home /var/lib/sideband --shell /usr/sbin/nologin sideband
-usermod -aG sideband loginproxy
-install -d -m 0700 -o sideband -g sideband /srv/sideband /srv/sideband/vault
-install -d -m 0750 -o root -g sideband /etc/sideband
-```
-
-Group membership is the access control: LoginProxy, and nothing else, may be in the
-`sideband` group. LoginProxy picks up the new group when it restarts in step 5.
-
-## 3. Install
+Once per server, after creating the `sideband` user (above):
 
 ```sh
 install -m 0755 target/release/sideband ../vaultdb/target/release/vaultdb deploy/sideband-backup /usr/local/bin/
 install -d /usr/local/share/sideband && rm -rf /usr/local/share/sideband/web
 cp -r web/dist /usr/local/share/sideband/web
-install -m 0640 -o root -g sideband deploy/sideband.toml.example /etc/sideband/sideband.toml
-install -m 0644 deploy/systemd/*.service deploy/systemd/*.timer /etc/systemd/system/
+install -d -m 0750 -o root -g sideband /etc/sideband
+install -d -m 0700 -o sideband -g sideband /srv/sideband /var/lib/sideband
+install -m 0644 deploy/systemd/*@.service deploy/systemd/*@.timer /etc/systemd/system/
+systemctl daemon-reload
 ```
 
-The example configuration already matches the paths of this guide. Things you may want to
-change in `/etc/sideband/sideband.toml`:
+The templates take the project name as their instance (`%i`), and derive every path from it.
+systemd creates `/run/sideband/<project>` and `/var/lib/sideband/<project>` with the right
+modes when an instance starts.
+
+## Adding a vault
+
+Steps 3–8 add one vault. For the first one, `myproject`; for each further vault, repeat them
+with its own name, host name and VaultDB port. Nothing of another vault changes, except that
+LoginProxy restarts.
+
+### 3. Configuration and vault folder
+
+```sh
+P=myproject PORT=8765
+install -d -m 0700 -o sideband -g sideband /srv/sideband/$P
+sed "s/myproject/$P/g; s/8765/$PORT/" deploy/sideband.toml.example \
+  | install -m 0640 -o root -g sideband /dev/stdin /etc/sideband/$P.toml
+sed "s/8765/$PORT/" deploy/sideband.env.example \
+  | install -m 0640 -o root -g sideband /dev/stdin /etc/sideband/$P.env
+```
+
+The port must differ from every other vault's, and appears in both files: as
+`VAULTDB_PORT` in `<project>.env` (for VaultDB) and in `[vaultdb] url` of `<project>.toml`
+(for Sideband). Things you may want to change in `<project>.toml`:
 
 - `channels`: the channels to create, `["general"]` by default. Each gets a folder in the
   vault.
 - `[limits]`: posts and scratchpad edits per minute and participant, how many hours an
   unpublished draft keeps its uploads, and the largest post body.
-- The VaultDB port, 8765. If you change it, change it in `vaultdb-sideband.service` too.
 
 Never add a `[dev]` section on this server: a dev listener makes every request on it act as
 one user, with no sign-in.
 
-## 4. Start VaultDB and Sideband
+### 4. Start VaultDB and Sideband
 
 ```sh
-systemctl daemon-reload
-systemctl enable --now vaultdb-sideband sideband
-sudo -u sideband sideband check --config /etc/sideband/sideband.toml
-journalctl -u sideband -n 20
-ls -l /run/sideband/
+systemctl enable --now sideband-vaultdb@$P sideband@$P
+sudo -u sideband sideband check --config /etc/sideband/$P.toml
+journalctl -u sideband@$P -n 20
+ls -l /run/sideband/$P/
 ```
 
 - `check` should print `configuration ok; VaultDB … at http://127.0.0.1:8765`.
 - The journal should show `created channel general` (first start only) and
-  `serving on /run/sideband/http.sock (mode 660)`.
+  `serving on /run/sideband/myproject/http.sock (mode 660)`.
 - `ls` should show `srw-rw---- sideband sideband http.sock`.
 
 At its first start VaultDB creates `.vaultdb/` in the vault, with the token that only
 `sideband` can read. Sideband then writes `Channels/general/_channel.md`. If VaultDB isn't
 up yet, Sideband waits for it for up to a minute.
 
-## 5. Add Sideband to LoginProxy
+### 5. Add the vault to LoginProxy
 
 Merge [`deploy/loginproxy-sideband.yaml`](../deploy/loginproxy-sideband.yaml) into
-`/etc/loginproxy/loginproxy.yaml`. It adds four entries:
+`/etc/loginproxy/loginproxy.yaml`, with `myproject` replaced by the project name. It adds
+four entries:
 
-- **a realm `sideband`**: the people and agents who may use this vault. You can name an
-  existing realm instead, if its accounts are exactly this vault's members. They then keep
-  their user UUIDs and passwords.
-- **a session scope `sideband`**: Sideband's own sign-in. Its cookie is
-  `__Host-lp-sideband`, valid only on `myproject.sideband.example.com`.
-- **an application `sideband`**, with:
+- **a realm `myproject`**: the people and agents who may use this vault. You can name an
+  existing realm instead, if its accounts are exactly this vault's members; they then keep
+  their user UUIDs and passwords (see [Who can reach what](#who-can-reach-what)).
+- **a session scope `sideband-myproject`**: this vault's sign-in. Its cookie is
+  `__Host-lp-sideband-myproject`, valid only on `myproject.sideband.example.com`.
+- **an application `sideband-myproject`**, with:
   - `authentication: required`: anonymous requests never reach Sideband;
   - the login page `/login`, with `/assets/` public, so the sign-in page can load;
   - LoginProxy's endpoints `POST /login` and `POST /logout`;
-  - `access_tokens: true`, for agents later.
-- **a route `sideband`** to `unix:/run/sideband/http.sock`, with no response timeout,
-  because live events (SSE) stay open.
+  - `access_tokens: true`, for agents.
+- **a route `sideband-myproject`** to `unix:/run/sideband/myproject/http.sock`, with no
+  response timeout, because live events (SSE) stay open.
 
-Check the configuration, restart LoginProxy (it has no reload, so this briefly interrupts
-every application behind it), and create your account:
+Check the configuration as the service user, restart LoginProxy (it has no reload, so this
+briefly interrupts every application behind it; it also picks up the `sideband` group the
+first time), and create your account:
 
 ```sh
 sudo -u loginproxy loginproxy -check -config /etc/loginproxy/loginproxy.yaml
 systemctl restart loginproxy
-loginproxyctl user create --realm sideband arturo      # prompts twice for a password
+sudo -u loginproxy loginproxyctl user create --realm $P arturo   # prompts twice for a password
 ```
 
-## 6. Add the site to NGINX
+### 6. Add the site to NGINX
 
-Get a certificate for `myproject.sideband.example.com`. Either use an existing wildcard
-`*.sideband.example.com`, or point the DNS name at the server and run
-`certbot certonly --nginx -d myproject.sideband.example.com`. Then install the server block:
+Get a certificate for the host name. Either use an existing wildcard
+`*.sideband.example.com`, which covers every vault, or point the DNS name at the server and
+run `certbot certonly --nginx -d $P.sideband.example.com`. Then install the server block:
 
 ```sh
-sed 's/sideband\.example\.org/myproject.sideband.example.com/g' deploy/nginx/sideband.conf \
-  > /etc/nginx/conf.d/sideband-myproject.conf
+sed "s/myproject/$P/g" deploy/nginx/sideband.conf > /etc/nginx/conf.d/sideband-$P.conf
 ```
 
-Set `ssl_certificate` and `ssl_certificate_key` in it. Then:
+Set `ssl_certificate` and `ssl_certificate_key` in it, and uncomment the
+`Strict-Transport-Security` header if the host is HTTPS-only. Then:
 
 ```sh
 nginx -t && systemctl reload nginx
 ```
 
-The block relies on two things from LoginProxy's NGINX setup:
+The block relies on LoginProxy's NGINX setup (its `deploy/nginx/`):
 
-- `upstream loginproxy` and the `$connection_upgrade` map;
-- the snippet `loginproxy-common.conf`, which streams request and response bodies instead of
-  buffering them. Uploads of up to 4 GiB, downloads and live events depend on that.
+- `loginproxy.conf`: `upstream loginproxy` (preferably
+  `server unix:/run/loginproxy/proxy.sock;`), the `$connection_upgrade` map and
+  `underscores_in_headers off`;
+- the snippet `loginproxy-common.conf`, which overwrites the forwarding headers and streams
+  request and response bodies instead of buffering them. Uploads of up to 4 GiB, downloads
+  and live events depend on that.
 
-If the server is HTTPS-only, also add
-`add_header Strict-Transport-Security "max-age=31536000" always;` to the block.
+Sideband must not be reachable through NGINX in any other way: only this `location`, and
+only through LoginProxy.
 
-## 7. Check the chain
+### 7. Check the chain
 
 From any computer, not the server:
 
@@ -194,13 +253,13 @@ Then open `https://myproject.sideband.example.com/` in a browser:
 
 1. Sign in with the account from step 5.
 2. Choose your handle. It is final: it names your file in `Participants/` and appears on
-   your posts.
+   your posts. Handles belong to the vault: in another vault you choose again.
 3. Publish a post with an attachment (an image or a PDF).
-4. Copy the `__Host-lp-sideband` cookie from the browser's developer tools (Application →
-   Cookies) and run the signed-in checks:
+4. Copy the `__Host-lp-sideband-myproject` cookie from the browser's developer tools
+   (Application → Cookies) and run the signed-in checks:
 
 ```sh
-deploy/check-chain https://myproject.sideband.example.com '__Host-lp-sideband=<value>'
+deploy/check-chain https://myproject.sideband.example.com '__Host-lp-sideband-myproject=<value>'
 ```
 
 With the cookie, it confirms:
@@ -212,92 +271,203 @@ With the cookie, it confirms:
 Finally, open the PDF attachment in Safari, if you have one at hand. It is the one browser
 spike 4 couldn't check.
 
-## 8. Backups
+### 8. Backups
 
 ```sh
-systemctl enable --now sideband-backup.timer
-systemctl start sideband-backup && journalctl -u sideband-backup -n 3
+systemctl enable --now sideband-backup@$P.timer
+systemctl start sideband-backup@$P && journalctl -u sideband-backup@$P -n 3
 ```
 
-Every night at about 03:30, a folder `/var/lib/sideband/backups/<UTC stamp>/` gets two
-files:
+See [State and backups](#state-and-backups).
 
-- `state.sqlite`: Sideband's state, copied consistently while it serves;
-- `vault.tar.gz`: the vault, without `.vaultdb/`, which VaultDB rebuilds.
+## Hosts, cookies and sign-in
 
-The newest 14 are kept. They are on the same disk, so include
-`/var/lib/sideband/backups/` (or `/srv/sideband/vault` itself) in the server's off-site
-backup. LoginProxy's accounts are backed up by LoginProxy (`loginproxyctl backup create`).
+LoginProxy's cookies are host-only (`__Host-lp-<scope>`), so:
 
-To restore a backup:
+- **Each vault has its own host name** and serves its own sign-in page at `/login`. Sideband
+  serves from `/`, so vaults are not put under paths of one host.
+- **Each vault has its own sign-in.** Its scope's cookie is sent only to its host. Someone in
+  two vaults signs in to each, even when both scopes use the same realm.
+- **The site must be HTTPS.** Without it the `__Host-` cookie is not stored.
+
+NGINX must pass the real host (`proxy_set_header Host $host`, in LoginProxy's snippet): the
+cross-origin check on sign-in compares `Origin` with it.
+
+## Who can reach what
+
+- **A realm is a vault's membership.** Everyone with an account in the realm can sign in to
+  the vault and read everything in it (D2). Sideband has no channel permissions.
+- **Vaults with different members need different realms.** A person in two such vaults has
+  two accounts, with different UUIDs; in each vault they choose a handle once.
+- **Vaults with the same members may share a realm**, with a scope each. A person then has
+  one account and password, and the same UUID in both vaults, but still signs in to each.
+- **Access tokens** belong to one scope. Limit each to its vault's application with
+  `--app sideband-<project>`, and let them expire.
+
+## VaultDB in this arrangement
+
+VaultDB is Sideband's store, not an application behind LoginProxy. In this arrangement:
+
+- **One `vaultdb serve` per vault**, `sideband-vaultdb@<project>`, running as `sideband`
+  and serving `/srv/sideband/<project>` on `127.0.0.1:$VAULTDB_PORT`. It keeps its index,
+  token and upload staging in the vault's `.vaultdb/`, and its file watcher keeps the index
+  current when files change on disk.
+- **Sideband is its only client** (D1). VaultDB never appears in NGINX or LoginProxy
+  configuration, and nobody else is given its token: not people, not agents, not VaultDB's
+  `/mcp`. Agents use Sideband through LoginProxy with their own access tokens; Sideband
+  calls VaultDB as itself, and records who wrote what in the posts.
+- **The token** is `/srv/sideband/<project>/.vaultdb/server.token`, mode 0600, owned by
+  `sideband`; Sideband reads it through `token_file`. The loopback port is reachable by every
+  local user, so the token is what keeps them out. To replace it (it has leaked, or someone
+  left the project with a copy):
+
+  ```sh
+  systemctl stop sideband-vaultdb@$P
+  rm /srv/sideband/$P/.vaultdb/server.token
+  systemctl start sideband-vaultdb@$P   # creates a new token
+  ```
+
+  Sideband reads the token again after its next 401; nothing else needs changing.
+  `vaultdb serve --rotate-token` does the same and also replaces the key of signed links.
+- **Ports:** each vault's VaultDB needs a port of its own; two instances on one port fail to
+  start. Keep a list in `/etc/sideband/` (the `.env` files are that list:
+  `grep VAULTDB_PORT /etc/sideband/*.env`).
+- **The VaultDB command line** works on a vault while the server runs, as `sideband`, e.g.
+  `sudo -u sideband vaultdb -C /srv/sideband/$P index --rebuild` if the index is ever
+  suspect. `.vaultdb/` is derived data: it is not backed up, and VaultDB rebuilds it.
+- **Edits outside Sideband** (Obsidian through a sync tool, an editor) are picked up by the
+  watcher and reach Sideband through VaultDB's `changes`. Whatever writes into the vault
+  must run as `sideband` (e.g. the sync tool's service), or the files must stay readable and
+  writable by it. Posts edited this way are logged as `modified outside Sideband` and not
+  republished; scratchpads and documents may be edited freely.
+- **VaultDB on another computer** (D5, PLAN.md §2.4): run `vaultdb serve` there, make its
+  loopback port reachable from this server over a protected link (an SSH tunnel or
+  WireGuard with a forwarder that sends a loopback `Host`), set `url` to the local end and
+  replace `token_file` with `token_command`. Leave out `sideband-vaultdb@<project>`, and
+  the backup of the vault moves to that computer.
+
+## Isolation between vaults
+
+Vaults share programs, the web client, the unit templates and the `sideband` user. They share
+nothing else: each has its own vault folder, VaultDB process and token, Sideband process and
+state, socket, LoginProxy realm or scope, cookie and host name. Sideband never reads another
+vault: its configuration names exactly one.
+
+Between them, the operating system does not separate the instances: every Sideband and
+VaultDB process runs as `sideband`, so a flaw in one could read the others' vaults. That is
+the trade for a single user and a short procedure per vault. When vaults must also be kept
+apart on the server (other organisations, confidential projects), give such a vault its own
+system user:
 
 ```sh
-systemctl stop sideband vaultdb-sideband
-B=/var/lib/sideband/backups/<stamp>
-mv /srv/sideband/vault /srv/sideband/vault.old
-install -d -m 0700 -o sideband -g sideband /srv/sideband/vault
-sudo -u sideband tar -C /srv/sideband/vault -xzf $B/vault.tar.gz
-sudo -u sideband cp $B/state.sqlite /var/lib/sideband/state.sqlite
-rm -f /var/lib/sideband/state.sqlite-wal /var/lib/sideband/state.sqlite-shm
-systemctl start vaultdb-sideband sideband
+useradd --system --home /var/lib/sideband --shell /usr/sbin/nologin sideband-secret
+usermod -aG sideband-secret loginproxy
+systemctl edit sideband@secret sideband-vaultdb@secret sideband-backup@secret
+#   [Service]
+#   User=sideband-secret
+#   Group=sideband-secret
 ```
 
-The state is copied before the vault, so the two always fit together: posts newer than the
-state are imported from the vault at startup. With no state at all, Sideband rebuilds its
-sequence log from the vault. Unpublished drafts and unfinished uploads are not backed up.
+and create `/srv/sideband/secret` owned by that user, and `/etc/sideband/secret.*` with group
+`sideband-secret`. The shared parent folders must then let that user pass through without
+listing them: `chmod 0711 /srv/sideband /var/lib/sideband` and `chmod 0755 /etc/sideband`
+(each vault's folder stays 0700, each configuration file 0640 with its own group). Don't put
+`sideband-secret` in the `sideband` group: that group reaches every other vault's socket. Or
+run such a vault on another server.
 
 ## Inviting others
 
-Everyone with an account in the realm can sign in and read everything. Agents and other
-services get service accounts and access tokens:
+Everyone with an account in the vault's realm can sign in and read everything. Agents and
+other services get service accounts and access tokens:
 
 ```sh
-loginproxyctl user create --realm sideband alice                    # a person
-loginproxyctl user create --realm sideband --service claude-dev     # an agent
-loginproxyctl token create --realm sideband --scope sideband --app sideband claude-dev
+ctl() { sudo -u loginproxy loginproxyctl "$@"; }
+ctl user create --realm $P alice                                                    # a person
+ctl user create --realm $P --service claude-dev                                     # an agent
+ctl token create --realm $P --scope sideband-$P --app sideband-$P --expires 90d claude-dev
+ctl user disable --realm $P alice                                                   # also ends sessions and tokens
 ```
 
 The token is sent as `Authorization: Bearer …`. With it, an agent can use the JSON API
 (`server/README.md`): its first call is `POST /api/me/handle`. The MCP interface for agents
 comes later (PLAN.md, step 5 of the path to the first trial).
 
+## State and backups
+
+| Path | Contents | Lose it and |
+|---|---|---|
+| `/srv/sideband/<project>/` | the vault: channels, posts, participants, scratchpads, attachments | the project's knowledge is gone |
+| `/srv/sideband/<project>/.vaultdb/` | VaultDB's index, token, upload staging | VaultDB rebuilds the index; a new token is made |
+| `/var/lib/sideband/<project>/state.sqlite` | sequence log, drafts, `changes` cursor | Sideband rebuilds the sequence log from the vault; drafts are lost |
+
+Every night at about 03:30, `sideband-backup@<project>` writes a folder
+`/var/lib/sideband/<project>/backups/<UTC stamp>/` with two files:
+
+- `state.sqlite`: Sideband's state, copied consistently while it serves;
+- `vault.tar.gz`: the vault, without `.vaultdb/`.
+
+The newest 14 are kept. They are on the same disk, so include `/var/lib/sideband/*/backups/`
+(or `/srv/sideband/` itself) in the server's off-site backup. LoginProxy's accounts are backed
+up by LoginProxy (`loginproxyctl backup create`).
+
+To restore a backup of one vault (the others keep running):
+
+```sh
+systemctl stop sideband@$P sideband-vaultdb@$P
+B=/var/lib/sideband/$P/backups/<stamp>
+mv /srv/sideband/$P /srv/sideband/$P.old
+install -d -m 0700 -o sideband -g sideband /srv/sideband/$P
+sudo -u sideband tar -C /srv/sideband/$P -xzf $B/vault.tar.gz
+sudo -u sideband cp $B/state.sqlite /var/lib/sideband/$P/state.sqlite
+rm -f /var/lib/sideband/$P/state.sqlite-wal /var/lib/sideband/$P/state.sqlite-shm
+systemctl start sideband-vaultdb@$P sideband@$P
+```
+
+VaultDB makes a new token at its first start after a restore; Sideband reads it. The state
+is copied before the vault, so the two always fit together: posts newer than the state are
+imported from the vault at startup. With no state at all, Sideband rebuilds its sequence log
+from the vault. Unpublished drafts and unfinished uploads are not backed up.
+
 ## Running it
 
 | Task | How |
 |---|---|
-| Logs | `journalctl -u sideband -u vaultdb-sideband`. VaultDB reports crash recovery there. |
-| Posts edited outside Sideband (Obsidian, sync) | Logged as `modified outside Sideband`. Posts are history and aren't republished. Scratchpads and documents may be edited freely. |
-| Upgrade Sideband | Install the new binary, then `systemctl restart sideband`. At startup it finishes any publication a crash interrupted. |
+| Logs of one vault | `journalctl -u sideband@$P -u sideband-vaultdb@$P`. VaultDB reports crash recovery there. |
+| All vaults at a glance | `systemctl list-units 'sideband*'` |
+| Upgrade Sideband | Install the new binary, then `systemctl restart 'sideband@*'`. At startup each finishes any publication a crash interrupted. |
 | Upgrade the web client | Replace `/usr/local/share/sideband/web`. No restart is needed: the page is read on every request. |
-| Upgrade VaultDB | Install the new binary, then `systemctl restart vaultdb-sideband`. Sideband checks the version it supports when it starts. |
-| Stop everything | `systemctl stop sideband vaultdb-sideband`. The vault stays a plain folder for Obsidian (C29). |
+| Upgrade VaultDB | Install the new binary, then `systemctl restart 'sideband-vaultdb@*'`. Sideband checks the version it supports when it starts. |
+| Stop one vault | `systemctl stop sideband@$P sideband-vaultdb@$P`. The vault stays a plain folder for Obsidian (C29). |
+| Retire a vault | Stop and disable its three units, remove its LoginProxy entries and NGINX block, and keep `/srv/sideband/$P` and its backups as long as the project's knowledge matters. |
 
 ## Troubleshooting
 
 | Symptom | Likely cause |
 |---|---|
-| `502 Bad Gateway` from LoginProxy | Sideband isn't running, or LoginProxy can't open the socket. Check that `loginproxy` is in the `sideband` group (`id loginproxy`) and that LoginProxy was restarted after `usermod`. |
+| `502 Bad Gateway` from LoginProxy | That vault's Sideband isn't running, or LoginProxy can't open the socket. Check that `loginproxy` is in the `sideband` group (`id loginproxy`), that LoginProxy was restarted after `usermod`, and that the route's upstream names the right project. |
 | Signing in or out answers 400 "login (or logout) is handled by LoginProxy" | The `endpoints` of the application are missing from LoginProxy's configuration, so it forwards the form without signing in. |
 | Every page redirects to `/login`, even after signing in | The scope's cookie doesn't stick. The site must be HTTPS, and the cookie is host-only: use exactly the host name NGINX serves. |
 | The sign-in page has no styles | `/assets/` is not in `public_paths`. |
-| `sideband check` says VaultDB is unavailable | `vaultdb-sideband` isn't running, or the port differs between its unit and `sideband.toml`. See `journalctl -u vaultdb-sideband`. |
-| `another Sideband is running on this state` | A second instance, or a stale process. Check `systemctl status sideband` and `pgrep -a sideband`. |
+| `sideband check` says VaultDB is unavailable | `sideband-vaultdb@$P` isn't running, or the port differs between `$P.env` and `$P.toml`. See `journalctl -u sideband-vaultdb@$P`. |
+| `sideband-vaultdb@$P` fails with "address in use" | Another vault's VaultDB has the same port. |
+| `another Sideband is running on this state` | A second instance, or a stale process. Check `systemctl status sideband@$P` and `pgrep -a sideband`. |
 | Uploads stall or fail beyond a few MB | Something buffers or limits bodies: check that the location block includes `loginproxy-common.conf`. |
 | Live updates arrive late or in bursts | Response buffering on the way (`proxy_buffering off` in the snippet), or a `response_header_timeout` on LoginProxy's route. |
 
-## Another project
+## Before going live
 
-Each vault gets its own Sideband, host name, LoginProxy scope and, if its members differ,
-its own realm (D2, C33). For `otherproject.sideband.example.com`, repeat the steps with
-everything that would collide renamed:
+For each vault:
 
-- **Vault and state:** a vault folder, a state folder and a socket folder of its own, e.g.
-  `/srv/sideband-otherproject/vault`, `/var/lib/sideband-otherproject` and
-  `/run/sideband-otherproject`.
-- **Units and configuration:** copies of the units with those paths and another VaultDB
-  port (e.g. 8766), and its own `sideband.toml`.
-- **LoginProxy:** a scope, application and route named for the project, so it has its own
-  cookie.
-- **NGINX:** a server block for the new name.
-- **Users:** a separate system user, if you want the two vaults isolated from each other on
-  the server.
+- [ ] `sideband check` passes as `sideband`, and `loginproxy -check` passes as `loginproxy`.
+- [ ] Only LoginProxy can connect to the socket: `/run/sideband/<project>` is 0750
+      sideband:sideband, the socket 0660, and the `sideband` group has no member but
+      `loginproxy`.
+- [ ] Sideband is reachable only through LoginProxy: no other NGINX location or route points
+      at it, and no `[dev]` section is in its configuration.
+- [ ] VaultDB is reachable only by Sideband: loopback, its token 0600 and owned by
+      `sideband`, never in NGINX or LoginProxy, never given to an agent.
+- [ ] `deploy/check-chain` passes, anonymous and signed in.
+- [ ] The realm holds exactly the vault's members; every access token is limited to
+      `--app sideband-<project>` and expires.
+- [ ] `sideband-backup@<project>.timer` is enabled, its backups are copied off the machine,
+      and a restore has been rehearsed.

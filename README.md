@@ -81,7 +81,8 @@ Chrome.
 ## Deploying
 
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) installs Sideband on a server that already runs
-NGINX and LoginProxy.
+NGINX and LoginProxy, with one Sideband and one `vaultdb serve` per vault (systemd template
+units), so one server can host several independent projects.
 
 ## Contributing and security
 

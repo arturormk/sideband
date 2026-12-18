@@ -1,15 +1,17 @@
 # Deployment files
 
 How to use them: [`docs/DEPLOYMENT.md`](../docs/DEPLOYMENT.md), for a server where NGINX and
-LoginProxy already run.
+LoginProxy already run. Each vault is an instance named after its project (`PROJECT` below,
+`myproject` in the examples): one Sideband, one `vaultdb serve`, one backup timer.
 
 | File | Installed as |
 |---|---|
-| `sideband.toml.example` | `/etc/sideband/sideband.toml` |
-| `systemd/vaultdb-sideband.service` | `/etc/systemd/system/`: `vaultdb serve` for the vault, on loopback |
-| `systemd/sideband.service` | `/etc/systemd/system/`: Sideband on `/run/sideband/http.sock` |
-| `systemd/sideband-backup.{service,timer}` | `/etc/systemd/system/`: nightly backups |
-| `sideband-backup` | `/usr/local/bin/`: the backup the timer runs |
-| `loginproxy-sideband.yaml` | merged into `/etc/loginproxy/loginproxy.yaml` |
-| `nginx/sideband.conf` | `/etc/nginx/conf.d/`, with the host name and certificate set |
+| `systemd/sideband@.service` | `/etc/systemd/system/`: Sideband for vault PROJECT on `/run/sideband/PROJECT/http.sock` |
+| `systemd/sideband-vaultdb@.service` | `/etc/systemd/system/`: `vaultdb serve` for `/srv/sideband/PROJECT`, on loopback |
+| `systemd/sideband-backup@.{service,timer}` | `/etc/systemd/system/`: nightly backups of PROJECT |
+| `sideband.toml.example` | `/etc/sideband/PROJECT.toml`, with `myproject` and the port replaced |
+| `sideband.env.example` | `/etc/sideband/PROJECT.env`: the vault's VaultDB port |
+| `sideband-backup` | `/usr/local/bin/`: the backup the timer runs (`sideband-backup PROJECT`) |
+| `loginproxy-sideband.yaml` | merged into `/etc/loginproxy/loginproxy.yaml`, once per vault |
+| `nginx/sideband.conf` | `/etc/nginx/conf.d/sideband-PROJECT.conf`, with the host name and certificate set |
 | `check-chain` | not installed: run it from any computer against the site |

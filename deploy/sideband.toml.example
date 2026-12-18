@@ -1,21 +1,24 @@
-# Sideband server configuration: /etc/sideband/sideband.toml
+# Sideband server configuration: /etc/sideband/PROJECT.toml, read by sideband@PROJECT.service.
 # One Sideband server per vault (D2), reached only through LoginProxy (D11).
+# The paths below are for the project "myproject": replace every "myproject" with the
+# instance name, and 8765 with the port in /etc/sideband/PROJECT.env.
 
 [vaultdb]
-# vaultdb-sideband.service serves the vault on loopback.
+# sideband-vaultdb@myproject.service serves the vault on loopback.
 url = "http://127.0.0.1:8765"
 # Sideband runs as the vault's owner, so it reads the vault's own token.
 # VaultDB elsewhere: token_command = "..." instead (PLAN.md §2.4).
-token_file = "/srv/sideband/vault/.vaultdb/server.token"
+token_file = "/srv/sideband/myproject/.vaultdb/server.token"
 
 [server]
-# LoginProxy's route upstream: "unix:/run/sideband/http.sock".
-# /run/sideband is 0750 sideband:sideband; only LoginProxy is in the sideband group.
-socket = "/run/sideband/http.sock"
+# LoginProxy's route upstream: "unix:/run/sideband/myproject/http.sock".
+# The folder is 0750 sideband:sideband; only LoginProxy is in the sideband group.
+socket = "/run/sideband/myproject/http.sock"
 socket_mode = "0660"
 # Operational state, never in the vault: rebuilt from the vault if lost.
-state = "/var/lib/sideband/state.sqlite"
-# The built web client (web/dist). Left out: a placeholder page with sign-in and sign-out forms.
+state = "/var/lib/sideband/myproject/state.sqlite"
+# The built web client (web/dist), shared by every vault. Left out: a placeholder page with
+# sign-in and sign-out forms.
 web = "/usr/local/share/sideband/web"
 channels = ["general"]
 

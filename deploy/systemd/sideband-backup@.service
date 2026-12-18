@@ -1,0 +1,21 @@
+# Backs up one vault and its Sideband state: sideband-backup@PROJECT, started by
+# sideband-backup@PROJECT.timer. Writes /var/lib/sideband/PROJECT/backups/<UTC stamp>/.
+
+[Unit]
+Description=Back up Sideband's vault and state for %i
+After=sideband@%i.service
+
+[Service]
+Type=oneshot
+User=sideband
+Group=sideband
+ExecStart=/usr/local/bin/sideband-backup %i
+Nice=10
+IOSchedulingClass=idle
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sideband/%i
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes

@@ -1,0 +1,12 @@
+# systemctl enable --now sideband-backup@PROJECT.timer
+
+[Unit]
+Description=Daily backup of Sideband's vault and state for %i
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

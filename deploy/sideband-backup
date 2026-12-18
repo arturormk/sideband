@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Daily backup of Sideband (run by sideband-backup.timer as the sideband user):
+# Daily backup of one vault's Sideband (run by sideband-backup@PROJECT.timer as the sideband
+# user):  sideband-backup PROJECT
 #   BACKUPS/<UTC stamp>/state.sqlite   Sideband's state (sequence log, drafts, cursor)
 #   BACKUPS/<UTC stamp>/vault.tar.gz   the vault, without VaultDB's rebuildable .vaultdb/
 # The state is copied first: a restored state may then lack the newest posts, which Sideband
 # imports from the vault at startup, but never names posts the vault lacks.
 # Copy BACKUPS off the host too; this only guards against mistakes and corruption here.
 set -euo pipefail
-CONFIG=${CONFIG:-/etc/sideband/sideband.toml}
-VAULT=${VAULT:-/srv/sideband/vault}
-BACKUPS=${BACKUPS:-/var/lib/sideband/backups}
+P=${1:?usage: sideband-backup PROJECT}
+[[ $P =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "bad project name: $P" >&2; exit 2; }
+CONFIG=${CONFIG:-/etc/sideband/$P.toml}
+VAULT=${VAULT:-/srv/sideband/$P}
+BACKUPS=${BACKUPS:-/var/lib/sideband/$P/backups}
 KEEP=${KEEP:-14}
 
 stamp=$(date -u +%Y%m%dT%H%M%SZ)

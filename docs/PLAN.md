@@ -307,7 +307,7 @@ applications:
     access_tokens: true
     endpoints: {login: "POST /login", logout: "POST /logout"}
 routes:
-  sideband-a: {application: sideband-a, upstream: "unix:/run/sideband-a/http.sock"}
+  sideband-a: {application: sideband-a, upstream: "unix:/run/sideband/a/http.sock"}
 ```
 
 What LoginProxy was checked to pass through intact, with its reference application behind it
