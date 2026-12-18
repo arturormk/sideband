@@ -108,7 +108,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Called when the session is gone (401): the app shows the sign-in page. */
+/** Called when the session is gone: the app shows the sign-in page. */
 let onSignedOut: () => void = () => {}
 export function whenSignedOut(f: () => void) {
   onSignedOut = f
@@ -122,9 +122,17 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       headers: body === undefined ? {} : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'same-origin',
+      // Sideband's API never redirects. LoginProxy does, without a session: it sends a GET to
+      // the sign-in page (and answers other methods with 401). Followed, that redirect would
+      // hand the sign-in page's HTML over as the answer.
+      redirect: 'manual',
     })
   } catch {
     throw new ApiError(0, 'offline', 'Sideband can’t be reached. Check your connection and try again.')
+  }
+  if (r.type === 'opaqueredirect') {
+    onSignedOut()
+    throw new ApiError(401, 'unauthenticated', 'You’re signed out. Sign in again to go on.')
   }
   const text = await r.text()
   let json: unknown = null

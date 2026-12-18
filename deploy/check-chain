@@ -10,17 +10,23 @@ fail=0
 ok() { printf '  ok    %s\n' "$1"; }
 bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+# "CODE LOCATION" of a request, for redirects.
+codeloc() { curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "$@"; }
 header() { curl -s -D - -o /dev/null "${@:2}" | tr -d '\r' | grep -i "^$1:" | head -1 | cut -d' ' -f2-; }
+# LoginProxy sends an anonymous GET or HEAD to the sign-in page (302 to /login?next=…) and
+# answers 401 to any other method (its docs/PROTOCOL.md): either way, Sideband isn't reached.
+signin=" $H/login?next="
 
 echo "anonymous"
-c=$(code "$H/api/me"); [ "$c" = 401 ] && ok "/api/me is 401" || bad "/api/me is $c, expected 401"
+c=$(codeloc "$H/api/me"); [[ $c == "302$signin"* ]] && ok "an anonymous GET /api/me is sent to sign in (302)" || bad "GET /api/me gave $c, expected 302 to /login?next=…"
+c=$(code -X POST "$H/api/me/handle"); [ "$c" = 401 ] && ok "an anonymous POST /api/me/handle is 401" || bad "POST /api/me/handle is $c, expected 401"
 c=$(code "$H/c/general"); case $c in 302|303) ok "a page redirects to sign-in ($c)";; *) bad "/c/general is $c, expected a redirect to /login";; esac
 c=$(code "$H/login"); [ "$c" = 200 ] && ok "/login is served" || bad "/login is $c"
 csp=$(header content-security-policy "$H/login")
 [[ $csp == *"'strict-dynamic'"* && $csp == *"script-src 'nonce-"* ]] && ok "the page's CSP has a nonce and 'strict-dynamic'" || bad "page CSP: $csp"
-c=$(code -H 'X-Auth-User-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Auth-Session-Id: 11111111-1111-4111-8111-111111111111' \
+c=$(codeloc -H 'X-Auth-User-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Auth-Session-Id: 11111111-1111-4111-8111-111111111111' \
    -H 'X-Auth-User-Kind: person' -H 'X-Auth-Credential: session' "$H/api/me")
-[ "$c" = 401 ] && ok "forged identity headers are stripped (401)" || bad "forged identity headers gave $c: LoginProxy must strip X-Auth-*"
+[[ $c == "302$signin"* ]] && ok "forged identity headers are stripped (still sent to sign in)" || bad "forged identity headers gave $c: LoginProxy must strip X-Auth-*"
 c=$(code -X POST -H 'Origin: https://evil.example' -H 'content-type: application/x-www-form-urlencoded' --data 'username=x&password=y' "$H/login")
 [ "$c" = 403 ] && ok "a cross-origin login post is refused (403)" || bad "a cross-origin login post gave $c, expected 403"
 hsts=$(header strict-transport-security "$H/login"); [ -n "$hsts" ] && ok "HSTS: $hsts" || printf '  note  no Strict-Transport-Security (set it in NGINX if the host is HTTPS-only)\n'

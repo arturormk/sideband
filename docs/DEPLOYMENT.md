@@ -260,10 +260,10 @@ deploy/check-chain https://myproject.sideband.example.com
 
 Every line should say `ok`. These checks run without signing in:
 
-- `/api/me` is 401, and pages redirect to `/login`, so anonymous requests don't reach
-  Sideband;
+- anonymous requests don't reach Sideband: LoginProxy sends a `GET` or `HEAD`, of a page or
+  of the API alike, to `/login?next=…` (302), and answers any other method with 401;
 - the sign-in page has its script-nonce CSP (D12);
-- forged `X-Auth-*` headers are stripped: still 401;
+- forged `X-Auth-*` headers are stripped: still sent to sign in;
 - a sign-in posted from another origin is refused (403).
 
 A failure here means something other than LoginProxy can impersonate users, or the wrong

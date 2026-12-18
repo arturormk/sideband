@@ -1449,11 +1449,21 @@ status_site() {
     return 0
   }
   base=$TLS://$DOMAIN
-  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/api/me" || true)
-  if [[ $code == 401 ]]; then
-    good "$base/api/me is 401: anonymous requests stop at LoginProxy"
+  # LoginProxy sends an anonymous GET or HEAD to the sign-in page and answers 401 to anything
+  # else (its docs/PROTOCOL.md): either way, the request doesn't reach Sideband.
+  local where
+  read -r code where < <(curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --max-time 10 \
+    "$base/api/me" || true)
+  if [[ $code == 302 && $where == "$base/login?next="* ]]; then
+    good "an anonymous GET $base/api/me is sent to the sign-in page (302): it stops at LoginProxy"
   else
-    bad "$base/api/me is ${code:-unreachable}, expected 401"
+    bad "an anonymous GET $base/api/me is ${code:-unreachable}${where:+ to $where}, expected 302 to $base/login?next=…"
+  fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST "$base/api/me/handle" || true)
+  if [[ $code == 401 ]]; then
+    good "an anonymous POST $base/api/me/handle is 401: it stops at LoginProxy"
+  else
+    bad "an anonymous POST $base/api/me/handle is ${code:-unreachable}, expected 401"
   fi
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/login" || true)
   if [[ $code == 200 ]]; then good "$base/login is served"; else bad "$base/login is ${code:-unreachable}, expected 200"; fi
