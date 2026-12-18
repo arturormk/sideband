@@ -136,11 +136,22 @@ export interface Entry {
   html: string
 }
 
+/** An entry its author removed and kept (D21): anyone may read it. */
+export interface RemovedEntry {
+  id: string
+  heading: string
+  text: string
+  html: string
+  removed: string
+}
+
 export interface Scratchpad {
   author: string
-  path: string
-  revision: string
+  /** Null when the author has only removed entries here. */
+  path: string | null
+  revision: string | null
   entries: Entry[]
+  removed: RemovedEntry[]
 }
 
 export interface Note {
@@ -272,6 +283,8 @@ export const api = {
       text,
       ...(expected === undefined ? {} : { expected }),
     }),
-  deleteEntry: (ch: string, heading: string, expected: string) =>
-    request<unknown>('DELETE', `/api/channels/${enc(ch)}/scratchpad`, { heading, expected }),
+  deleteEntry: (ch: string, heading: string, expected: string, history: 'keep' | 'erase') =>
+    request<unknown>('DELETE', `/api/channels/${enc(ch)}/scratchpad`, { heading, expected, history }),
+  eraseRemovedEntry: (ch: string, id: string) =>
+    request<unknown>('DELETE', `/api/channels/${enc(ch)}/scratchpad/removed/${enc(id)}`),
 }

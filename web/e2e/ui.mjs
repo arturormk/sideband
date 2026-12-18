@@ -89,6 +89,32 @@ await page.getByRole('button', { name: 'Add entry' }).click()
 await page.locator('.pad.mine .entry h4', { hasText: 'Current focus' }).waitFor()
 await step('05-scratchpad')
 
+// Removing an entry (D21): kept among removed entries, or deleted for good.
+async function addEntry(heading, text) {
+  await page.getByRole('button', { name: 'Add an entry' }).click()
+  await page.getByLabel('Heading').fill(heading)
+  await page.getByLabel('Text').fill(text)
+  await page.getByRole('button', { name: 'Add entry' }).click()
+  await page.locator('.pad.mine > .entry h4', { hasText: heading }).waitFor()
+}
+await addEntry('Idea', 'A stale idea.')
+await addEntry('Wifi', 'The password is hunter2.')
+const ownEntry = (h) => page.locator('.pad.mine > .entry', { has: page.locator('h4', { hasText: h }) })
+await ownEntry('Idea').getByRole('button', { name: 'Remove' }).click()
+await step('05b-remove-entry')
+await ownEntry('Idea').getByRole('button', { name: 'Keep it among removed entries' }).click()
+const removedList = page.locator('.pad.mine .removed-entries')
+await removedList.locator('summary', { hasText: '1 removed entry' }).click()
+await removedList.locator('.entry', { hasText: 'A stale idea.' }).waitFor()
+await ownEntry('Wifi').getByRole('button', { name: 'Remove' }).click()
+await ownEntry('Wifi').getByRole('button', { name: 'Delete for good' }).click()
+await ownEntry('Wifi').waitFor({ state: 'detached' })
+if (await page.getByText('hunter2').count()) problems.push('an entry deleted for good is still shown')
+await step('05c-removed-entries')
+await removedList.getByRole('button', { name: 'Delete for good' }).click()
+await removedList.getByRole('button', { name: 'Delete for good' }).click()
+await removedList.waitFor({ state: 'detached' })
+
 // Compose: text with a mention, a summary, an image through tus, a Markdown document.
 await page.getByLabel('Post', { exact: true }).fill('Here is the board after the change, @claude-dev. Looks right to me.')
 await page.getByRole('button', { name: 'Add a summary and tags' }).click()

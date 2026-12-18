@@ -1,10 +1,13 @@
 // The channel's scratchpads (§11): each participant's entries, by heading. Only your own are
 // editable. An entry changed elsewhere since you opened it is shown, never overwritten (D10).
+// Removing your entry keeps it among your removed entries, which anyone may read, or deletes
+// it for good (D21).
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, ApiError, type Entry, type Kind, type Scratchpad as Pad } from './api'
+import { api, ApiError, type Entry, type Kind, type RemovedEntry, type Scratchpad as Pad } from './api'
 import { Html, type Opener } from './Html'
 import { Author } from './Post'
-import { t } from './i18n'
+import { plural, t } from './i18n'
+import { full, when } from './time'
 
 export function Scratchpads({
   channel,
@@ -38,7 +41,7 @@ export function Scratchpads({
   if (error) return <p role="alert" className="error">{error}</p>
   if (!pads) return <div aria-busy="true" />
   const mine = pads.find((p) => p.author === me)
-  const others = pads.filter((p) => p.author !== me && p.entries.length > 0)
+  const others = pads.filter((p) => p.author !== me && (p.entries.length > 0 || p.removed.length > 0))
   return (
     <div className="pads">
       <section className="pad mine" aria-label={t('Your scratchpad')}>
@@ -50,6 +53,7 @@ export function Scratchpads({
           <OwnEntry key={e.heading} channel={channel} entry={e} open={open} onChanged={load} />
         ))}
         <NewEntry channel={channel} taken={mine?.entries.map((e) => e.heading) ?? []} onAdded={load} />
+        {mine && mine.removed.length > 0 && <Removed channel={channel} list={mine.removed} mine open={open} onChanged={load} />}
       </section>
       {others.map((p) => (
         <section key={p.author} className="pad" aria-label={t('{author}’s scratchpad', { author: p.author })}>
@@ -62,6 +66,7 @@ export function Scratchpads({
               <Html html={e.html} open={open} />
             </div>
           ))}
+          {p.removed.length > 0 && <Removed channel={channel} list={p.removed} mine={false} open={open} onChanged={load} />}
         </section>
       ))}
       {others.length === 0 && <p className="hint">{t('Nobody else has written in this scratchpad yet.')}</p>}
@@ -108,10 +113,10 @@ function OwnEntry({
     }
   }
 
-  const remove = async () => {
+  const remove = async (history: 'keep' | 'erase') => {
     setError(null)
     try {
-      await api.deleteEntry(channel, entry.heading, entry.text)
+      await api.deleteEntry(channel, entry.heading, entry.text, history)
       onChanged()
     } catch (err) {
       const x = err as ApiError
@@ -131,14 +136,18 @@ function OwnEntry({
             {t('Edit')}
           </button>
           {confirm ? (
-            <>
-              <button className="quiet danger" onClick={remove}>
-                {t('Remove “{heading}”', { heading: entry.heading })}
+            <span className="confirm" role="group" aria-label={t('Remove “{heading}”?', { heading: entry.heading })}>
+              <strong>{t('Remove “{heading}”?', { heading: entry.heading })}</strong>
+              <button className="quiet" onClick={() => remove('keep')} autoFocus>
+                {t('Keep it among removed entries')}
+              </button>
+              <button className="quiet danger" onClick={() => remove('erase')}>
+                {t('Delete for good')}
               </button>
               <button className="quiet" onClick={() => setConfirm(false)}>
-                {t('Keep it')}
+                {t('Cancel')}
               </button>
-            </>
+            </span>
           ) : (
             <button className="quiet" onClick={() => setConfirm(true)}>
               {t('Remove')}
@@ -245,5 +254,88 @@ function NewEntry({ channel, taken, onAdded }: { channel: string; taken: string[
         </button>
       </div>
     </form>
+  )
+}
+
+/** Entries their author removed and kept: anyone may read them; the author may delete them for good. */
+function Removed({
+  channel,
+  list,
+  mine,
+  open,
+  onChanged,
+}: {
+  channel: string
+  list: RemovedEntry[]
+  mine: boolean
+  open: Opener
+  onChanged: () => void
+}) {
+  return (
+    <details className="removed-entries">
+      <summary>{plural(list.length, '{n} removed entry', '{n} removed entries')}</summary>
+      {mine && <p className="hint">{t('Removed from your scratchpad and kept here; anyone can still read them.')}</p>}
+      {list.map((e) => (
+        <RemovedOne key={e.id} channel={channel} entry={e} mine={mine} open={open} onChanged={onChanged} />
+      ))}
+    </details>
+  )
+}
+
+function RemovedOne({
+  channel,
+  entry,
+  mine,
+  open,
+  onChanged,
+}: {
+  channel: string
+  entry: RemovedEntry
+  mine: boolean
+  open: Opener
+  onChanged: () => void
+}) {
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const erase = async () => {
+    setError(null)
+    try {
+      await api.eraseRemovedEntry(channel, entry.id)
+      onChanged()
+    } catch (err) {
+      setError((err as ApiError).message)
+    }
+  }
+  return (
+    <div className="entry removed">
+      <h4>{entry.heading}</h4>
+      <p className="hint">
+        {t('Removed')}{' '}
+        <time dateTime={entry.removed} title={full(entry.removed)}>
+          {when(entry.removed)}
+        </time>
+      </p>
+      <Html html={entry.html} open={open} />
+      {mine && (
+        <div className="entry-actions">
+          {confirm ? (
+            <span className="confirm" role="group" aria-label={t('Delete “{heading}” for good?', { heading: entry.heading })}>
+              <strong>{t('Delete “{heading}” for good?', { heading: entry.heading })}</strong>
+              <button className="quiet danger" onClick={erase} autoFocus>
+                {t('Delete for good')}
+              </button>
+              <button className="quiet" onClick={() => setConfirm(false)}>
+                {t('Cancel')}
+              </button>
+            </span>
+          ) : (
+            <button className="quiet" onClick={() => setConfirm(true)}>
+              {t('Delete for good')}
+            </button>
+          )}
+        </div>
+      )}
+      {error && <p role="alert" className="error">{error}</p>}
+    </div>
   )
 }

@@ -2721,3 +2721,129 @@ async fn authors_delete_their_posts() {
     assert!(flagged.is_err(), "flagged: {flagged:?}");
     assert_eq!(deleted, 2);
 }
+
+#[tokio::test]
+async fn scratchpad_entries_are_removed_kept_or_for_good() {
+    let Some(v) = vault("scratch-removed").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let mut ev = app.events.subscribe();
+    let root = v.dir.join("vault");
+    let url = "/api/channels/general/scratchpad";
+    for (h, text) in [
+        ("Focus", "M3"),
+        ("Access", "the code is 4711"),
+        ("Old", "stale"),
+    ] {
+        let x = call(
+            &r,
+            Method::PUT,
+            url,
+            Some(ARTURO),
+            Some(json!({ "heading": h, "text": text })),
+        )
+        .await;
+        assert_eq!(x.status, 200, "{}", x.json());
+    }
+    let remove = |heading: &'static str, expected: &'static str, history: Option<&'static str>| {
+        let r = r.clone();
+        async move {
+            let mut b = json!({ "heading": heading, "expected": expected });
+            if let Some(h) = history {
+                b["history"] = json!(h);
+            }
+            call(&r, Method::DELETE, url, Some(ARTURO), Some(b)).await
+        }
+    };
+    let pad =
+        || std::fs::read_to_string(root.join("Channels/general/Scratchpad/arturo.md")).unwrap();
+    let all_text = || {
+        files_under(&root)
+            .into_iter()
+            .filter(|p| !p.starts_with(root.join(".vaultdb")))
+            .filter_map(|p| std::fs::read_to_string(p).ok())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    // Kept: gone from the scratchpad, readable as a removed entry, by anyone.
+    let x = remove("Old", "stale", Some("keep")).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["kept"], true);
+    assert!(!pad().contains("stale"));
+    let list = call(&r, Method::GET, url, Some(AGENT), None).await.json();
+    let mine = &list["scratchpads"][0];
+    assert_eq!(mine["entries"].as_array().unwrap().len(), 2);
+    let removed = mine["removed"].as_array().unwrap();
+    assert_eq!(removed.len(), 1, "{list}");
+    assert_eq!(removed[0]["heading"], "Old");
+    assert_eq!(removed[0]["text"], "stale");
+    assert!(removed[0]["removed"].is_string());
+    let kept_id = removed[0]["id"].as_str().unwrap().to_string();
+    let kept = root.join(format!(
+        "Channels/general/Scratchpad/Removed/arturo/{kept_id}.md"
+    ));
+    assert!(kept.exists());
+
+    // For good: no copy anywhere in the vault (the default, as before).
+    let x = remove("Access", "the code is 4711", Some("erase")).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["kept"], false);
+    assert!(!all_text().contains("4711"));
+
+    // A kept one, later for good: only by its author.
+    let erase = |user: &'static str, id: String| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::DELETE,
+                &format!("{url}/removed/{id}"),
+                Some(user),
+                None,
+            )
+            .await
+        }
+    };
+    let x = erase(AGENT, kept_id.clone()).await;
+    assert_eq!(x.status, 404, "{}", x.json());
+    assert!(kept.exists());
+    let x = erase(ARTURO, kept_id.clone()).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert!(!kept.exists());
+    assert!(!all_text().contains("stale"));
+    assert!(files_under(&root.join(".trash")).is_empty());
+    let list = call(&r, Method::GET, url, Some(ARTURO), None).await.json();
+    assert_eq!(list["scratchpads"][0]["removed"], json!([]));
+
+    // Archived channels too; and with no history given, for good.
+    let ch = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+        .await
+        .json();
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": ch["revision"], "archived": true })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = remove("Focus", "M3", None).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert!(!all_text().contains("M3"));
+
+    // Sideband's own writes, never flagged as external.
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(Event::External { path, .. }) = ev.recv().await {
+                return path;
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+}

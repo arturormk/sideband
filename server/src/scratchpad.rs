@@ -5,11 +5,18 @@
 //! (`expected`); if the entry changed since (in Obsidian, say), that is an entry conflict,
 //! reported with the current text and never overwritten. A 409 from VaultDB for a change
 //! elsewhere in the file is retried on the new revision.
+//!
+//! An author removes an entry in one of two ways (D21), as a post is deleted (D20): **keeping
+//! it**, as one note per removed entry, `Channels/<ch>/Scratchpad/Removed/<handle>/<id>.md`
+//! (`type: sideband-scratchpad-removed`, `heading`, `removed`; the body is its text), which
+//! anyone can read and its author can later delete for good; or **for good**, leaving no copy
+//! in the vault. Either way the scratchpad file is rewritten without it, in the same `batch`.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::app::{ApiError, ApiResult, App, Event, now};
+use crate::deletions::History;
 use crate::names::{check_handle, check_heading};
 use crate::participants::Member;
 use crate::posts::channel_dir;
@@ -17,6 +24,14 @@ use crate::vaultdb;
 
 pub fn folder(channel: &str) -> String {
     format!("{}/Scratchpad", channel_dir(channel))
+}
+
+/// A removed entry, kept (D21).
+pub const REMOVED: &str = "sideband-scratchpad-removed";
+
+/// Where an author's removed entries are kept in a channel.
+pub fn removed_dir(channel: &str, handle: &str) -> String {
+    format!("{}/Removed/{handle}", folder(channel))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -137,7 +152,51 @@ pub async fn list(app: &App, channel: &str) -> ApiResult<Value> {
             .into_iter()
             .map(|s| json!({ "heading": s.heading, "text": s.text, "html": app.render(&s.text, &dir) }))
             .collect();
-        pads.push(json!({ "author": author, "path": path, "revision": n["revision"], "entries": entries }));
+        pads.push(
+            json!({ "author": author, "path": path, "revision": n["revision"],
+                          "entries": entries, "removed": [] }),
+        );
+    }
+    // Removed entries kept by their authors (D21), newest first.
+    let lo = format!("{}/Removed/", folder(channel));
+    let rows = app
+        .db
+        .query_all(
+            "SELECT path FROM documents WHERE type = :type AND path >= :lo AND path < :hi
+               AND path > :after ORDER BY path",
+            json!({ "type": REMOVED, "lo": lo, "hi": format!("{}/Removed0", folder(channel)) }),
+        )
+        .await?;
+    let paths: Vec<String> = rows
+        .iter()
+        .filter_map(|r| r[0].as_str().map(String::from))
+        .collect();
+    let mut removed = app.db.read_many(&paths).await?;
+    removed.sort_by(|a, b| b["path"].as_str().cmp(&a["path"].as_str()));
+    for n in removed {
+        let path = n["path"].as_str().unwrap_or_default();
+        let parts: Vec<&str> = path.strip_prefix(&lo).unwrap_or("").split('/').collect();
+        let [author, file] = parts.as_slice() else {
+            continue;
+        };
+        let Some(id) = file
+            .strip_suffix(".md")
+            .filter(|i| crate::names::is_ulid(i))
+        else {
+            continue;
+        };
+        let p = &n["properties"];
+        if check_handle(author).is_err() || p["author"].as_str() != Some(*author) {
+            continue;
+        }
+        let text = n["body"].as_str().unwrap_or("").trim().to_string();
+        let entry = json!({ "id": id, "heading": p["heading"], "removed": p["removed"],
+                            "html": app.render(&text, &folder(channel)), "text": text });
+        match pads.iter_mut().find(|x| x["author"] == *author) {
+            Some(pad) => pad["removed"].as_array_mut().unwrap().push(entry),
+            None => pads.push(json!({ "author": author, "path": null, "revision": null,
+                                      "entries": [], "removed": [entry] })),
+        }
     }
     Ok(json!({ "channel": channel, "scratchpads": pads }))
 }
@@ -261,11 +320,18 @@ pub struct DeleteInput {
     pub heading: String,
     #[serde(default, with = "double_option")]
     pub expected: Option<Option<String>>,
+    /// `keep`: kept as a removed entry; `erase` (the default): no copy left in the vault.
+    #[serde(default)]
+    pub history: Option<History>,
 }
 
-/// Remove one of the caller's entries.
+/// Remove one of the caller's entries: kept as a removed entry, or for good (D21). In archived
+/// channels too: what must not stay must go wherever it is.
 pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) -> ApiResult<Value> {
-    app.open_channel(channel)?;
+    if !app.has_channel(channel) {
+        return Err(ApiError::not_found("no such channel"));
+    }
+    let history = input.history.unwrap_or(History::Erase);
     app.allow(
         &m.handle,
         "scratchpad",
@@ -308,13 +374,42 @@ pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) ->
         kept.extend_from_slice(rest);
         let mut new = kept.join("\n");
         new.push('\n');
-        let args = json!({ "path": path, "content": new, "expected_revision": rev });
-        if write(app, &path, "replace_note", args).await?.is_some() {
+        let rewrite = json!({ "path": path, "content": new, "expected_revision": rev });
+        let done = match history {
+            History::Erase => write(app, &path, "replace_note", rewrite).await?.is_some(),
+            History::Keep => {
+                let kept_path = format!(
+                    "{}/{}.md",
+                    removed_dir(channel, &m.handle),
+                    ulid::Ulid::new()
+                );
+                let mut copy = rewrite.clone();
+                copy["op"] = json!("replace_note");
+                let steps = json!([
+                    { "op": "create_note", "path": kept_path,
+                      "properties": { "type": REMOVED, "channel": channel, "author": m.handle,
+                                      "heading": s.heading, "removed": now() },
+                      "body": format!("{}\n", s.text) },
+                    copy,
+                ]);
+                write_batch(app, &[&kept_path, &path], steps).await?
+            }
+        };
+        if done {
             app.emit(Event::Scratchpad {
                 channel: channel.into(),
                 author: m.handle.clone(),
             });
-            return Ok(json!({ "heading": input.heading, "deleted": true }));
+            if history == History::Erase {
+                // The log names where, never the heading: an administrator purges copies.
+                tracing::info!(
+                    "{} deleted a scratchpad entry in {channel} for good (sideband-purge: {channel}/{})",
+                    m.handle,
+                    m.handle
+                );
+            }
+            return Ok(json!({ "heading": input.heading, "deleted": true,
+                              "kept": history == History::Keep }));
         }
     }
     Err(ApiError::new(
@@ -322,6 +417,84 @@ pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) ->
         "busy",
         "the scratchpad keeps changing; try again",
     ))
+}
+
+/// Delete one of the caller's removed entries for good (D21).
+pub async fn erase_removed(app: &App, m: &Member, channel: &str, id: &str) -> ApiResult<Value> {
+    if !app.has_channel(channel) {
+        return Err(ApiError::not_found("no such channel"));
+    }
+    if !crate::names::is_ulid(id) {
+        return Err(ApiError::not_found("no such removed entry"));
+    }
+    app.allow(
+        &m.handle,
+        "scratchpad",
+        app.cfg.limits.scratchpad_edits_per_minute,
+    )?;
+    let path = format!("{}/{id}.md", removed_dir(channel, &m.handle));
+    let Some(n) = read(app, &path, "body").await? else {
+        return Err(ApiError::not_found("no such removed entry (yours?)"));
+    };
+    if n["properties"]["type"].as_str() != Some(REMOVED) {
+        return Err(ApiError::not_found("no such removed entry"));
+    }
+    let steps = json!([{ "op": "delete_note", "path": path, "permanent": true }]);
+    if !write_batch(app, &[&path], steps).await? {
+        return Err(ApiError::new(
+            409,
+            "changed",
+            "it changed meanwhile; try again",
+        ));
+    }
+    app.files.write().unwrap().remove(&path);
+    crate::removals::drop_if_empty(app, &removed_dir(channel, &m.handle)).await;
+    app.emit(Event::Scratchpad {
+        channel: channel.into(),
+        author: m.handle.clone(),
+    });
+    tracing::info!(
+        "{} deleted a removed scratchpad entry in {channel} for good (sideband-purge: {channel}/{})",
+        m.handle,
+        m.handle
+    );
+    Ok(json!({ "id": id, "deleted": true }))
+}
+
+/// Several of Sideband's own writes in one `batch`, recorded. `Ok(false)`: a file changed
+/// meanwhile (409); nothing was written.
+async fn write_batch(app: &App, paths: &[&str], steps: Value) -> ApiResult<bool> {
+    for p in paths {
+        app.st.write_in_flight(p, &now())?;
+    }
+    match app.db.write("batch", json!({ "steps": steps })).await {
+        Ok(r) => {
+            for f in r["files"].as_array().into_iter().flatten() {
+                if let Some(fp) = f["path"].as_str() {
+                    app.st
+                        .write_done(fp, f["revision"].as_str().unwrap_or("deleted"))?;
+                    if f["revision"].is_string() {
+                        app.files.write().unwrap().insert(fp.to_string());
+                    }
+                }
+            }
+            if let Some(w) = r["warning"].as_str() {
+                tracing::warn!("scratchpad batch: {w}");
+            }
+            Ok(true)
+        }
+        Err(e) => {
+            if e.definitely_not_applied() {
+                for p in paths {
+                    app.st.write_abandoned(p)?;
+                }
+            }
+            if e.kind() == "conflict" {
+                return Ok(false);
+            }
+            Err(e.into())
+        }
+    }
 }
 
 /// One write, recorded as Sideband's own. `Ok(None)` on a revision conflict (re-read and retry).

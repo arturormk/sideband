@@ -1075,6 +1075,37 @@ button.edited {
   margin-left: 0;
   gap: 0.5rem;
 }
+/* Removing an entry: kept among removed entries, or for good (D21). */
+.entry-actions .confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem;
+  padding-left: 0.35rem;
+}
+.entry-actions .confirm strong {
+  font-size: 0.875rem;
+  margin-right: 0.25rem;
+}
+.removed-entries {
+  font-size: 0.875rem;
+}
+.removed-entries summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.removed-entries[open] {
+  display: grid;
+  gap: 0.75rem;
+}
+.removed-entries .entry {
+  padding-left: 0.75rem;
+  border-left: 3px solid var(--rule);
+  color: var(--muted);
+}
+.removed-entries .entry .hint {
+  margin: 0;
+}
 .add-entry {
   justify-self: start;
   margin-left: -0.35rem;

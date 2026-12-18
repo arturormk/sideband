@@ -32,7 +32,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `removals` | Deleting a post's attachment for good, by any participant: the file deleted permanently, its link removed from the post and its earlier versions, `removed_attachments` (who and when) added; one `batch` (D19). |
 | `deletions` | Deleting a post, by its author only: its place kept as a note (`deleted`); its text kept as an earlier version, or deleted for good with its earlier versions and attachments (`erased`); one `batch` (D20). |
 | `moves` | Moving a post, with its replies in its channel, to another channel: one `batch` under both channels' locks; the old places keep notes (D14). |
-| `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
+| `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10); removed entries kept as one note each, or deleted for good (D21). |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
 | `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
@@ -70,9 +70,10 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /files/{path}` | Vault files: `Range`, `rev`, `size` (thumbnails), `download`. |
 | `GET /api/notes/{path}` | Any note, rendered (every member reads the whole vault, D2). |
 | `POST /api/render` `{markdown, channel?}` | The composer's preview. |
-| `GET /api/channels/{ch}/scratchpad` | Every participant's entries, rendered. |
+| `GET /api/channels/{ch}/scratchpad` | Every participant's entries, rendered, and `removed`: the entries they removed and kept (`id`, `heading`, `text`, `html`, `removed`), newest first (D21). An author with only removed entries has `path` and `revision` null. |
 | `PUT /api/channels/{ch}/scratchpad` `{heading, text, expected?}` | Add or change one of your entries. `expected`: the text you last saw (`null`: new). 409 `entry_conflict` with `current`. |
-| `DELETE /api/channels/{ch}/scratchpad` `{heading, expected?}` | Remove one of your entries. |
+| `DELETE /api/channels/{ch}/scratchpad` `{heading, expected?, history?}` | Remove one of your entries, in archived channels too (D21). `history: "keep"`: kept as a removed entry anyone can read; `"erase"` (the default): no copy left in the vault. → `{heading, deleted, kept}`. |
+| `DELETE /api/channels/{ch}/scratchpad/removed/{id}` | Delete one of your removed entries for good (D21). 404 if it isn't yours. Copies in backups: `deploy/sideband-purge CHANNEL/HANDLE`. |
 | `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `edited` (`{channel, seq, id, author}`: fetch the post again), `deleted` (`{channel, seq, id, author}`: fetch it again), `attachment_removed` (`{channel, seq, id, by}`: fetch it again), `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `moved` (`{channel, to, ids}`: posts shown in `channel` became notes; the moved posts come as `post` events of `to`), `external`, `lagged`. Catch up with `?after=`. |
 | `GET /`, `/login`, `/c/…`, `/vault/…`; `/assets/…` | The web client. |
 | `POST /login`, `POST /logout` | After LoginProxy performed them: 303 to `next` (local paths only) or `/login?error=1`; JSON with `Accept: application/json`. |

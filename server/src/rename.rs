@@ -86,7 +86,7 @@ async fn property_plan(
                AND path > :after
              ORDER BY path",
             json!({ "old": old,
-                    "types": ["sideband-post", MOVED, VERSION, "sideband-scratchpad", TYPE] }),
+                    "types": ["sideband-post", MOVED, VERSION, "sideband-scratchpad", crate::scratchpad::REMOVED, TYPE] }),
         )
         .await?;
     let (lo, hi) = range(new);

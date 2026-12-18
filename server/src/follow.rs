@@ -53,6 +53,7 @@ fn policy(path: &str) -> &'static str {
         ["Attachments", ..] => "flag",
         ["Versions", ..] => "flag",
         ["Channels", _, "Scratchpad", _] => "scratchpad",
+        ["Channels", _, "Scratchpad", "Removed", _, _] => "scratchpad",
         ["Channels", _, "_channel.md"] => "channel",
         ["Participants", _] => "profile",
         _ => "ignore",
@@ -182,9 +183,13 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
         }
         "scratchpad" => {
             let parts: Vec<&str> = path.split('/').collect();
-            if let (Some(channel), Some(file)) = (parts.get(1), parts.get(3))
-                && let Some(author) = file.strip_suffix(".md")
-            {
+            // `<ch>/Scratchpad/<handle>.md`, or a removed entry `…/Removed/<handle>/<id>.md`.
+            let author = match parts.as_slice() {
+                [_, _, _, "Removed", h, _] => Some(*h),
+                [_, _, _, file] => file.strip_suffix(".md"),
+                _ => None,
+            };
+            if let (Some(channel), Some(author)) = (parts.get(1), author) {
                 app.emit(Event::Scratchpad {
                     channel: channel.to_string(),
                     author: author.into(),

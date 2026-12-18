@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Remove the copies Sideband can't reach of what was deleted for good: a post's deleted
-# attachments (D19), or a post deleted for good by its author with its earlier versions and
-# attachments (D20). On the computer holding the vault and its backups, as the sideband user:
-#   sideband-purge [--dry-run] PROJECT POST_ID...
+# attachments (D19), a post deleted for good by its author with its earlier versions and
+# attachments (D20), or scratchpad entries removed for good (D21). On the computer holding
+# the vault and its backups, as the sideband user:
+#   sideband-purge [--dry-run] PROJECT TARGET...
+# TARGET: a post's id (POST_ID), or CHANNEL/HANDLE for a participant's scratchpad there.
 # Sideband removes them from the vault for good. Copies may remain:
 #   1. in the vault's .trash/: files taken back from drafts or discarded before D19, a folder
 #      trashed by hand;                    → the post's attachment and version folders there
@@ -12,22 +14,34 @@
 #   3. in each backup's vault.tar.gz (sideband-backup):   → rewritten without the post's
 #      attachment and version files the vault no longer has, without its .trash/ copies, and,
 #      for a post deleted for good, with the post's file (wherever it was then: posts move,
-#      D14) replaced by the vault's note that it was deleted.
+#      D14) replaced by the vault's note that it was deleted. For CHANNEL/HANDLE: the
+#      scratchpad's file replaced by the vault's (so those backups lose the scratchpad's older
+#      state too), and removed entries the vault no longer keeps deleted.
 # Not reached: copies off this host (off-site backups, synced computers), browsers' caches,
 # and the file's name in older backups' posts and Sideband's state. It may run while Sideband
 # serves, but not while sideband-backup runs (around 03:30).
-# POST_ID: the post's id (its `id` property; Sideband's log names it when an attachment or a
-# post is deleted).
+# Sideband's log names the target when it deletes something for good: the post's id (also its
+# `id` property), or `sideband-purge: CHANNEL/HANDLE` for a scratchpad entry. Backups made
+# under a channel's old name (D16) are not reached through its new one.
 set -euo pipefail
 umask 077
 DRY=
 if [[ ${1:-} == --dry-run ]]; then DRY=1; shift; fi
-P=${1:?usage: sideband-purge [--dry-run] PROJECT POST_ID...}
+P=${1:?usage: sideband-purge [--dry-run] PROJECT TARGET...}
 shift
 [[ $P =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "bad project name: $P" >&2; exit 2; }
-(($# > 0)) || { echo "usage: sideband-purge [--dry-run] PROJECT POST_ID..." >&2; exit 2; }
-for id in "$@"; do
-  [[ $id =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]] || { echo "not a post id (a ULID): $id" >&2; exit 2; }
+(($# > 0)) || { echo "usage: sideband-purge [--dry-run] PROJECT TARGET..." >&2; exit 2; }
+post_ids=()
+pads=()   # CHANNEL/HANDLE
+for x in "$@"; do
+  if [[ $x =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]]; then
+    post_ids+=("$x")
+  elif [[ $x =~ ^[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{1,31}$ ]]; then
+    pads+=("$x")
+  else
+    echo "not a post id (a ULID) or CHANNEL/HANDLE: $x" >&2
+    exit 2
+  fi
 done
 VAULT=${VAULT:-/srv/sideband/$P}
 BACKUPS=${BACKUPS:-/var/lib/sideband/$P/backups}
@@ -36,14 +50,24 @@ say() { echo "${DRY:+would }$*"; }
 
 # A post's attachment or version folder, relative to the vault, in or out of .trash/: by month
 # (D18) or under a channel (before D18); VaultDB names a second trashed copy "<id> 1".
-ids=$(IFS='|'; echo "$*")
+# Without post ids, a pattern nothing matches.
+ids=$(IFS='|'; echo "${post_ids[*]}")
 pattern="^(\\.trash/)?(Attachments/[^/]+|Versions/[^/]+|Channels/[^/]+/(Documents|Versions))/($ids)( [0-9]+)?(/|\$)"
+((${#post_ids[@]})) || pattern='^$'
+
+# Scratchpads (D21): the file, and the removed entries kept beside it, in or out of .trash/.
+pad_files=() pad_removed=()
+for x in "${pads[@]}"; do
+  ch=${x%/*} h=${x#*/}
+  pad_files+=("^(\\./)?Channels/$ch/Scratchpad/$h\\.md\$")
+  pad_removed+=("^(\\./)?(\\.trash/)?Channels/$ch/Scratchpad/(Removed/$h( [0-9]+)?(/|\$)|$h( [0-9]+)?\\.md\$)")
+done
 
 # Posts deleted for good (D20): the vault's file is the note left in the post's place. Its name,
 # <stamp>-<seq>-<author>.md, keeps its stamp and author wherever the post was (D14), so older
 # copies in backups are found by that, then checked for the id.
 declare -A erased=()   # backup member pattern → post id
-for id in "$@"; do
+for id in "${post_ids[@]}"; do
   while IFS= read -r -d '' f; do
     grep -q '^erased:' "$f" || continue
     name=${f##*/}
@@ -64,6 +88,19 @@ if [[ -d $VAULT/.trash ]]; then
     say "remove $rel"
     [[ $DRY ]] || rm -rf -- "$d"
   done
+  for x in "${pads[@]}"; do
+    t=$VAULT/.trash/Channels/${x%/*}/Scratchpad
+    [[ -d $t ]] || continue
+    mapfile -d '' found < <(find "$t" -mindepth 1 -maxdepth 2 -print0)
+    for f in "${found[@]}"; do
+      rel=${f#"$VAULT"/}
+      matched=
+      for re in "${pad_removed[@]}"; do [[ $rel =~ $re ]] && matched=1; done
+      [[ $matched && -e $f ]] || continue
+      say "remove $rel"
+      [[ $DRY ]] || rm -rf -- "$f"
+    done
+  done
 fi
 
 # 2. VaultDB's scaled images.
@@ -72,8 +109,8 @@ if [[ -d $VAULT/.vaultdb/thumbs ]]; then
   [[ $DRY ]] || rm -rf -- "$VAULT/.vaultdb/thumbs"
 fi
 
-# 3. The backups: members of the post's folders the vault no longer has, .trash/ copies, and
-#    the files of posts deleted for good.
+# 3. The backups: members of the post's folders the vault no longer has, .trash/ copies, the
+#    files of posts deleted for good, and scratchpads as the vault has them now.
 shopt -s nullglob
 for tgz in "$BACKUPS"/*/vault.tar.gz; do
   [[ $tgz == *.partial/* ]] && continue
@@ -90,6 +127,22 @@ for tgz in "$BACKUPS"/*/vault.tar.gz; do
       fi
       continue
     fi
+    for re in "${pad_files[@]}"; do
+      [[ $m =~ $re ]] || continue
+      if [[ -f $VAULT/$rel ]]; then
+        cmp -s <(tar -xzOf "$tgz" -- "$m") "$VAULT/$rel" && continue 2
+        printf '%s\n' "$m" >>"$put"
+      fi
+      printf '%s\n' "$m" >>"$list"
+      continue 2
+    done
+    for re in "${pad_removed[@]}"; do
+      [[ $m =~ $re ]] || continue
+      if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
+        printf '%s\n' "$m" >>"$list"
+      fi
+      continue 2
+    done
     for re in "${!erased[@]}"; do
       [[ $m =~ $re ]] || continue
       # Already as the vault has it (purged before): nothing to do.
@@ -123,4 +176,4 @@ for tgz in "$BACKUPS"/*/vault.tar.gz; do
   fi
   rm -f "$list" "$put"
 done
-[[ $DRY ]] || echo "purged post(s) $*; copies off this host are not reached (see the header)"
+[[ $DRY ]] || echo "purged $*; copies off this host are not reached (see the header)"

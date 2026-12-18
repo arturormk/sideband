@@ -38,6 +38,10 @@ pub fn router(app: Shared) -> Router {
             "/api/channels/{ch}/scratchpad",
             get(get_scratchpad).put(put_entry).delete(delete_entry),
         )
+        .route(
+            "/api/channels/{ch}/scratchpad/removed/{id}",
+            axum::routing::delete(erase_removed_entry),
+        )
         .route("/api/drafts/{id}", get(get_draft).delete(discard_draft))
         // A file's body is streamed and checked against 4 GiB by the handler.
         .route(
@@ -399,6 +403,14 @@ async fn delete_entry(
     Json(i): Json<scratchpad::DeleteInput>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(scratchpad::delete(&app, &m, &ch, i).await?))
+}
+
+async fn erase_removed_entry(
+    State(app): State<Shared>,
+    m: Member,
+    Path((ch, id)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(scratchpad::erase_removed(&app, &m, &ch, &id).await?))
 }
 
 /// Live events (SSE). The first event, `ready`, gives each channel's last seq; after a
