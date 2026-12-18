@@ -2,7 +2,7 @@
 
 _Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
 revised 2026-12-15 with the owner's answers (§1.2), 2026-12-17 for the first trial (§1.3),
-and 2026-12-18 for channel documents (§2.6).
+and 2026-12-18 for channel documents (§2.6) and channel properties (§2.7).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
@@ -403,6 +403,51 @@ becoming a document editor (§25).
 - **Later, when use asks for it:** related files such as a video's transcript or a PDF's
   Markdown description (`related: [{file, of, kind}]`), which would also make binaries
   searchable by their companion.
+
+### 2.7 Channel properties and maps (D23)
+
+_Decided 2026-12-18; not yet implemented._
+
+Channels often stand for something (a shopping center, a client installation) that has
+facts worth keeping beside it: who owns it, contacts, where it is. They are properties in
+the channel's `_channel.md`, beside Sideband's own (D13), so Obsidian shows and edits them
+and VaultDB can query them (C29).
+
+```yaml
+---
+type: sideband-channel
+topic: Weekly operations
+holding: Grupo Andes
+contact_email: ops@plazanorte.example
+gla_m2: 48000
+geo: [40.4168, -3.7038, 15]   # latitude, longitude, zoom
+---
+```
+
+- **No predefined fields.** The channel properties editor suggests the keys peer channels
+  already use, and for a key their values, and keeps the type peers give a value. Peers are
+  all channels for now; with folders, the channels with the same parent.
+- **Editing.** Any participant, against the revision they saw (`update_properties`, D13's
+  conflict rule), rate-limited as channel changes. Keys: 1–64 letters, digits, spaces, `_`,
+  `-`; Sideband's own keys and `geo` are refused. Values: text, number, true/false, date,
+  or a list of these.
+- **Descriptive only.** No property makes Sideband do anything (C5, C37). Values are shown as
+  text; email addresses, phone numbers and http(s) URLs become links (C39).
+- **Search.** `GET /api/channels?q=&prop=key:value`, through VaultDB SQL with `params`.
+- **No relations.** Links to other channels or notes go in the description.
+- **Map.** `geo: [lat, lon, zoom]` shows a square map (Leaflet, bundled) in the channel's
+  info pane. Pan and zoom freely; **Update location** stores the current view, **Reset**
+  returns to it, **Remove** drops `geo`. A location is set by panning, pasting coordinates or
+  an OpenStreetMap/Google Maps URL, or the browser's geolocation; no geocoder.
+- **Tiles.** A configured URL, default OpenStreetMap's
+  (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`, attribution shown); empty turns maps
+  off. The CSP's `img-src` gains that origin only. Viewers' browsers tell the tile server
+  which places they show; a private vault uses its own tile server or none.
+- **Server work.** Keep a channel's other properties in the registry and return them with
+  the channel (`properties`, `geo`); accept `properties: {set, remove}` and `geo` in a
+  channel change; validate keys, values and `geo`; the `[maps]` configuration and the CSP.
+- **Later, when use asks for it:** maps on other notes (`geo` already means the same
+  there), searching channels by area.
 
 ## 3. Milestones
 
