@@ -629,6 +629,23 @@ impl State {
         Ok([posts, drafts, files, uploads])
     }
 
+    /// A folder of attachments moved (`sideband refile`, D18): `old_prefix` → `new_prefix` at
+    /// the start of draft files' and uploads' paths. One transaction. Returns the rows changed.
+    pub fn refile(&self, old_prefix: &str, new_prefix: &str) -> anyhow::Result<[usize; 2]> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let path = |table: &str| {
+            format!(
+                "UPDATE {table} SET path = ?2 || substr(path, length(?1) + 1)
+                 WHERE substr(path, 1, length(?1)) = ?1"
+            )
+        };
+        let files = tx.execute(&path("draft_files"), params![old_prefix, new_prefix])?;
+        let uploads = tx.execute(&path("uploads"), params![old_prefix, new_prefix])?;
+        tx.commit()?;
+        Ok([files, uploads])
+    }
+
     // --- meta -------------------------------------------------------------
 
     pub fn get_meta(&self, key: &str) -> anyhow::Result<Option<String>> {

@@ -7,7 +7,8 @@
 //! `update_properties` for `channel`, `seq` and `moved_*`), and its old file replaced by a
 //! short note saying where it went (`type: sideband-moved-post`, its own id, the old seq). The
 //! post keeps its id, so replies and links by id follow it; links to the old file reach the
-//! note, which links on. Attachments stay where they are: posts link them by full path.
+//! note, which links on. Attachments and earlier versions are filed outside channels (D18), so
+//! nothing else moves.
 //!
 //! The batch is the commit point. Before it, each old place is marked moving (state) and the
 //! new seqs are allocated pending; nothing written → both undone; outcome unknown → settled

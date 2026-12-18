@@ -2,10 +2,10 @@
 //! rationale, tags and mentions. Attachments, `reply_to` and where it is filed stay.
 //!
 //! Posts are history (C16), so nothing an edit replaces is lost: the post's file as it was is
-//! kept, byte for byte, as `Channels/<ch>/Versions/<id>/v<n>.md` (`type:
-//! sideband-post-version`, `version_of`, `version`, `superseded`), and the post links its
-//! earlier versions in `versions`, by full path (as attachments, they stay where they were
-//! written if the post moves, D14). The post keeps its id, seq and path; `edited` says when.
+//! kept, byte for byte, as `Versions/<YYYY-MM>/<id>/v<n>.md` (`type:
+//! sideband-post-version`, `version_of`, `version`, `superseded`; the month the post was made,
+//! outside any channel so that nothing moves with the post, D18), and the post links its
+//! earlier versions in `versions`, by full path. The post keeps its id, seq and path; `edited` says when.
 //!
 //! One `batch` is the commit point: the copy, and the post rewritten at the revision its author
 //! saw (its frontmatter as on disk, the new body, then the changed properties). A post changed
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::app::{ApiError, ApiResult, App, Event, now};
 use crate::names;
 use crate::participants::Member;
-use crate::posts::{channel_dir, check_tags_and_mentions, check_text, link_path, opt_text};
+use crate::posts::{check_tags_and_mentions, check_text, link_path, opt_text};
 
 /// An earlier version of a post.
 pub const VERSION: &str = "sideband-post-version";
@@ -38,8 +38,10 @@ pub struct EditInput {
     pub mentions: Vec<String>,
 }
 
-pub fn versions_dir(channel: &str, id: &str) -> String {
-    format!("{}/Versions/{id}", channel_dir(channel))
+/// Where a post's earlier versions go, whatever channel it is in (D18):
+/// `Versions/<YYYY-MM>/<id>`, the month the post was made.
+pub fn versions_dir(id: &str) -> String {
+    format!("Versions/{}/{id}", crate::posts::month_of(id))
 }
 
 /// The post's file as it is now, refusing anything that isn't post `id`.
@@ -153,7 +155,7 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
 
     // The earlier version's place: the next number not taken.
     let mut versions: Vec<Value> = p["versions"].as_array().cloned().unwrap_or_default();
-    let dir = versions_dir(&e.channel, id);
+    let dir = versions_dir(id);
     let mut n = versions.len() + 1;
     let version_path = {
         let files = app.files.read().unwrap();

@@ -22,8 +22,19 @@ pub fn channel_dir(channel: &str) -> String {
     format!("Channels/{channel}")
 }
 
-pub fn documents_dir(channel: &str, id: &str) -> String {
-    format!("{}/Documents/{id}", channel_dir(channel))
+/// The month a post or draft id (a ULID) was made in, `YYYY-MM`: the folder its attachments and
+/// earlier versions are filed under (D18). Ids that aren't ULIDs get the current month.
+pub fn month_of(id: &str) -> String {
+    let t = ulid::Ulid::from_string(id)
+        .map(|u| chrono::DateTime::<chrono::Utc>::from(u.datetime()))
+        .unwrap_or_else(|_| chrono::Utc::now());
+    t.format("%Y-%m").to_string()
+}
+
+/// Where a post's attachments go, whatever channel it is or will be in (D18):
+/// `Attachments/<YYYY-MM>/<id>`.
+pub fn attachments_dir(id: &str) -> String {
+    format!("Attachments/{}/{id}", month_of(id))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -223,7 +234,7 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
             ));
         }
         files.push(DraftFile {
-            path: format!("{}/{name}", documents_dir(channel, &id)),
+            path: format!("{}/{name}", attachments_dir(&id)),
             name,
             kind: "markdown".into(),
             revision: None,

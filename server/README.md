@@ -9,6 +9,7 @@ cargo build --release -p sideband
 sideband check --config sideband.toml     # parse the configuration, reach VaultDB
 sideband serve --config sideband.toml
 sideband rename-channel --config sideband.toml OLD NEW [--dry-run]   # server stopped (D16)
+sideband refile --config sideband.toml [--dry-run]   # server stopped: old Documents/Versions folders (D18)
 cargo test -p sideband                    # integration tests need `vaultdb` on PATH (or VAULTDB=)
 ```
 
@@ -26,7 +27,8 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13). |
 | `rename` | Renaming a channel offline (`sideband rename-channel`, D16): VaultDB `move_note` of its folder, the properties naming it in `batch`es, the state in one transaction; repeatable, own writes recorded. |
-| `edits` | Editing a post, by its author only: the text and details, at the revision seen; the earlier file kept as `Channels/<ch>/Versions/<id>/v<n>.md`, linked from the post's `versions` (D17). |
+| `edits` | Editing a post, by its author only: the text and details, at the revision seen; the earlier file kept as `Versions/<YYYY-MM>/<id>/v<n>.md`, linked from the post's `versions` (D17, D18). |
+| `refile` | `sideband refile`, offline: attachment and version folders filed under channels before D18 moved to `Attachments/` and `Versions/`, one VaultDB `move_note` each (links rewritten); repeatable, own writes recorded. |
 | `moves` | Moving a post, with its replies in its channel, to another channel: one `batch` under both channels' locks; the old places keep notes (D14). |
 | `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |

@@ -55,6 +55,19 @@ enum Cmd {
         #[arg(long)]
         allow_unfixed_links: bool,
     },
+    /// Move attachments and earlier versions filed under channels (before D18) to
+    /// `Attachments/` and `Versions/`, rewriting links to them; with the server stopped.
+    /// Run it again to finish one cut short.
+    Refile {
+        #[arg(long, short)]
+        config: PathBuf,
+        /// Report what would change; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Move even if some links to the files can't be rewritten exactly.
+        #[arg(long)]
+        allow_unfixed_links: bool,
+    },
 }
 
 #[tokio::main]
@@ -105,6 +118,24 @@ async fn main() -> anyhow::Result<()> {
                 allow_unfixed_links,
             };
             for line in sideband::rename::rename_channel(&cfg, &old, &new, opts).await? {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        Cmd::Refile {
+            config,
+            dry_run,
+            allow_unfixed_links,
+        } => {
+            let cfg = Config::load(&config)?;
+            let _lock = lock_state(&cfg.server.state).map_err(|e| {
+                e.context("stop the server before refiling (systemctl stop sideband@PROJECT)")
+            })?;
+            let opts = sideband::refile::Options {
+                dry_run,
+                allow_unfixed_links,
+            };
+            for line in sideband::refile::refile(&cfg, opts).await? {
                 println!("{line}");
             }
             Ok(())

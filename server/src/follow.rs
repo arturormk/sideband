@@ -50,6 +50,8 @@ fn policy(path: &str) -> &'static str {
         ["Channels", _, "Posts", ..] => "flag",
         ["Channels", _, "Documents", ..] => "flag",
         ["Channels", _, "Versions", ..] => "flag",
+        ["Attachments", ..] => "flag",
+        ["Versions", ..] => "flag",
         ["Channels", _, "Scratchpad", _] => "scratchpad",
         ["Channels", _, "_channel.md"] => "channel",
         ["Participants", _] => "profile",

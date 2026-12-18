@@ -425,7 +425,7 @@ async fn publish_and_read() {
     let html = full["html"].as_str().unwrap();
     assert!(!html.contains("<script"), "{html}");
     assert!(
-        html.contains("href=\"/vault/Channels/general/Documents/"),
+        html.contains("href=\"/vault/Attachments/"),
         "the wikilink resolves: {html}"
     );
 
@@ -597,7 +597,7 @@ async fn attachments() {
         post["html"]
             .as_str()
             .unwrap()
-            .contains("<img src=\"/files/Channels/general/Documents/")
+            .contains("<img src=\"/files/Attachments/")
     );
     // A post may be only its attachments; a post with nothing at all is refused.
     let d2 = call(
@@ -662,7 +662,7 @@ async fn attachments() {
     assert_eq!(x.status, 409);
 
     // Downloads: Sideband's own protective headers; scripts are inert downloads (D12).
-    let base = format!("/files/Channels/general/Documents/{id}");
+    let base = format!("/files/{}", sideband::posts::attachments_dir(&id));
     let img = send(
         &r,
         Method::GET,
@@ -1864,7 +1864,8 @@ async fn channels_are_renamed_offline() {
         "{p}"
     );
     let att = p["attachments"][0]["path"].as_str().unwrap();
-    assert!(att.starts_with("Channels/mall-b/Documents/"), "{att}");
+    // Attachments are filed outside channels (D18): the rename left them where they were.
+    assert!(att.starts_with("Attachments/"), "{att}");
     let f = call(
         &r,
         Method::GET,
@@ -1915,6 +1916,163 @@ async fn channels_are_renamed_offline() {
     assert_eq!(get(format!("/api/posts/{n}")).await["seq"], 5);
 
     // The rename's own writes are not taken for edits made outside Sideband.
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(Event::External { path, .. }) = ev.recv().await {
+                return path;
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+}
+
+#[tokio::test]
+async fn old_attachment_and_version_folders_are_refiled() {
+    let Some(v) = vault("refile").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    let get = |r: Router, uri: String| async move {
+        call(&r, Method::GET, &uri, Some(ARTURO), None).await.json()
+    };
+
+    // A post with a PDF and a Markdown document, edited once.
+    let d = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let id = d["id"].as_str().unwrap().to_string();
+    let pdf: &[u8] = b"%PDF-1.4\n%%EOF\n";
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{id}/files/scan.pdf"),
+        Some(ARTURO),
+        &[("content-length", &pdf.len().to_string())],
+        Body::from(pdf),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "draft": id, "body": "See ![[scan.pdf]].",
+                     "documents": [{ "name": "plan.md", "content": "# Plan" }] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let rev = get(r.clone(), format!("/api/posts/{id}")).await["revision"].clone();
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "body": "See ![[scan.pdf]], again." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let (adir, vdir) = (
+        sideband::posts::attachments_dir(&id),
+        sideband::edits::versions_dir(&id),
+    );
+    assert!(v.dir.join(format!("vault/{adir}/scan.pdf")).exists());
+    assert!(v.dir.join(format!("vault/{vdir}/v1.md")).exists());
+
+    // Filed as before D18: under the channel (VaultDB rewrites the links to them).
+    let (old_a, old_v) = (
+        format!("Channels/general/Documents/{id}"),
+        format!("Channels/general/Versions/{id}"),
+    );
+    for (from, to) in [(&adir, &old_a), (&vdir, &old_v)] {
+        app.db
+            .write("move_note", json!({ "path": from, "new_path": to }))
+            .await
+            .unwrap();
+    }
+    let post_path = get(r.clone(), format!("/api/posts/{id}")).await["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let on_disk = std::fs::read_to_string(v.dir.join(format!("vault/{post_path}"))).unwrap();
+    assert!(
+        on_disk.contains(&format!("[[{old_a}/scan.pdf]]")),
+        "{on_disk}"
+    );
+    assert!(on_disk.contains(&format!("[[{old_v}/v1.md]]")), "{on_disk}");
+    drop(r);
+    drop(app);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let cfg = config(&v, "state.sqlite");
+    let dry = sideband::refile::Options {
+        dry_run: true,
+        ..Default::default()
+    };
+    let lines = sideband::refile::refile(&cfg, dry).await.unwrap();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(v.dir.join(format!("vault/{old_a}/scan.pdf")).exists());
+    let lines = sideband::refile::refile(&cfg, Default::default())
+        .await
+        .unwrap();
+    assert!(
+        lines.last().unwrap().contains("refiled 2 folder(s)"),
+        "{lines:?}"
+    );
+    assert!(v.dir.join(format!("vault/{adir}/scan.pdf")).exists());
+    assert!(v.dir.join(format!("vault/{adir}/plan.md")).exists());
+    assert!(v.dir.join(format!("vault/{vdir}/v1.md")).exists());
+    assert!(!v.dir.join("vault/Channels/general/Documents").exists());
+    assert!(!v.dir.join("vault/Channels/general/Versions").exists());
+    // Once is enough.
+    let lines = sideband::refile::refile(&cfg, Default::default())
+        .await
+        .unwrap();
+    assert!(lines[0].starts_with("nothing to refile"), "{lines:?}");
+
+    // The server again: the post links its files in their new places, and the refile's own
+    // writes are not taken for edits made outside Sideband.
+    let (app, r) = server(&v, "state.sqlite").await;
+    let mut ev = app.events.subscribe();
+    let p = get(r.clone(), format!("/api/posts/{id}")).await;
+    let paths: Vec<&str> = p["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        paths,
+        [format!("{adir}/scan.pdf"), format!("{adir}/plan.md")],
+        "{p}"
+    );
+    assert!(
+        p["html"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("/files/{adir}/scan.pdf")),
+        "{p}"
+    );
+    let vs = get(r.clone(), format!("/api/posts/{id}/versions")).await;
+    assert_eq!(vs["versions"][0]["path"], json!(format!("{vdir}/v1.md")));
+    assert!(vs["versions"][0]["missing"].is_null(), "{vs}");
+    let f = call(
+        &r,
+        Method::GET,
+        &format!("/files/{adir}/scan.pdf"),
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(f.status, 200);
     let flagged = tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if let Ok(Event::External { path, .. }) = ev.recv().await {
@@ -2031,13 +2189,11 @@ async fn authors_edit_their_posts_and_versions_are_kept() {
     assert_eq!(props["author"], "arturo");
     assert!(props["published"].is_string());
     assert!(props["summary"].is_null());
-    let first = format!("Channels/general/Versions/{id}/v1.md");
+    let vdir = sideband::edits::versions_dir(&id);
+    let first = format!("{vdir}/v1.md");
     assert_eq!(
         props["versions"],
-        json!([
-            format!("[[{first}]]"),
-            format!("[[Channels/general/Versions/{id}/v2.md]]")
-        ])
+        json!([format!("[[{first}]]"), format!("[[{vdir}/v2.md]]")])
     );
     let v1 = app
         .db
@@ -2108,7 +2264,7 @@ async fn authors_edit_their_posts_and_versions_are_kept() {
     assert_eq!(vs.len(), 3);
     assert_eq!(
         vs[2]["path"],
-        json!(format!("Channels/ideas/Versions/{id}/v3.md"))
+        json!(format!("{}/v3.md", sideband::edits::versions_dir(&id)))
     );
     assert!(vs.iter().all(|v| v["missing"].is_null()), "{vs:?}");
 

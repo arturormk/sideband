@@ -1,6 +1,6 @@
 //! Uploading attachments into a draft (D7, D9): Sideband's own tus endpoint relayed to
 //! VaultDB's `/uploads`, or one `PUT`. Sideband chooses every path
-//! (`Channels/<ch>/Documents/<draft>/<name>`), refuses more than 4 GiB before forwarding a
+//! (`Attachments/<YYYY-MM>/<draft>/<name>`, D18), refuses more than 4 GiB before forwarding a
 //! byte, and keeps VaultDB's upload id with its owner, so only the owner can continue,
 //! query or cancel it. Uploads never replace a file.
 
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::app::{ApiError, ApiResult, App, Shared, now};
 use crate::names;
 use crate::participants::Member;
-use crate::posts::{documents_dir, own_draft};
+use crate::posts::{attachments_dir, own_draft};
 use crate::render::encode_path;
 use crate::state::{DraftFile, Upload};
 use crate::vaultdb::MAX_UPLOAD;
@@ -81,10 +81,7 @@ fn new_path(app: &App, draft: &crate::state::Draft, raw_name: &str) -> ApiResult
             format!("the draft already has {name}"),
         ));
     }
-    Ok((
-        format!("{}/{name}", documents_dir(&draft.channel, &draft.id)),
-        name,
-    ))
+    Ok((format!("{}/{name}", attachments_dir(&draft.id)), name))
 }
 
 fn file_json(name: &str, path: &str, revision: &str) -> Value {

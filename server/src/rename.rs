@@ -102,7 +102,8 @@ async fn property_plan(
             set.insert("renamed_from".into(), json!(old));
             set.insert("renamed".into(), json!(now()));
         }
-        if inside && kind != TYPE && s(3) == old {
+        // Earlier versions (D17) are filed outside channels (D18) but name the channel too.
+        if (inside || kind == VERSION) && kind != TYPE && s(3) == old {
             set.insert("channel".into(), json!(new));
         }
         if kind == MOVED && s(5) == old {
