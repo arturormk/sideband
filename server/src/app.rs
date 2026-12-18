@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
+use crate::channels::Registry;
 use crate::config::Config;
 use crate::participants::Directory;
 use crate::render::Vault;
@@ -24,6 +25,8 @@ pub struct App {
     pub events: broadcast::Sender<Event>,
     /// Participants with a handle, from `Participants/*.md` in the vault.
     pub people: RwLock<Directory>,
+    /// Channels, from `Channels/*/_channel.md` in the vault (D13).
+    pub channels: RwLock<Registry>,
     /// The vault's files, for resolving links in Markdown.
     pub files: RwLock<Vault>,
     pub cleaner: ammonia::Builder<'static>,
@@ -52,6 +55,10 @@ pub enum Event {
     Participant {
         handle: String,
     },
+    /// A channel was created, or its topic, description or archived state changed.
+    Channel {
+        name: String,
+    },
     /// A file Sideband manages was changed outside Sideband (PLAN.md §2: flagged).
     External {
         path: String,
@@ -68,6 +75,7 @@ impl App {
             st,
             events: broadcast::channel(1024).0,
             people: RwLock::new(Directory::default()),
+            channels: RwLock::new(Registry::default()),
             files: RwLock::new(Vault::default()),
             cleaner: crate::render::cleaner(),
             post_cache: Mutex::new(HashMap::new()),
@@ -91,8 +99,22 @@ impl App {
             .clone()
     }
 
+    /// A channel the vault describes, archived or not: it can be read.
     pub fn has_channel(&self, channel: &str) -> bool {
-        self.cfg.server.channels.iter().any(|c| c == channel)
+        self.channels.read().unwrap().get(channel).is_some()
+    }
+
+    /// A channel that takes posts and scratchpad edits: it exists and isn't archived.
+    pub fn open_channel(&self, channel: &str) -> Result<(), ApiError> {
+        match self.channels.read().unwrap().get(channel) {
+            None => Err(ApiError::not_found("no such channel")),
+            Some(c) if c.archived => Err(ApiError::new(
+                409,
+                "archived",
+                "this channel is archived; bring it back to write in it",
+            )),
+            Some(_) => Ok(()),
+        }
     }
 
     /// Render Markdown from a note in `note_dir` for the browser (D12).

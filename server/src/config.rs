@@ -41,7 +41,8 @@ pub struct ServerConfig {
     pub state: PathBuf,
     /// The built web client (`index.html`, `assets/`). Without it a placeholder page is served.
     pub web: Option<PathBuf>,
-    /// Channels that must exist; created at startup when missing.
+    /// Channels that must exist; created at startup when missing. Participants create
+    /// others (D13); the vault's `Channels/*/_channel.md` are the list.
     #[serde(default = "default_channels")]
     pub channels: Vec<String>,
 }
@@ -57,6 +58,8 @@ pub struct Limits {
     pub draft_hours: u32,
     /// The largest post body, in bytes.
     pub max_body_bytes: usize,
+    /// Channels created or changed (topic, description, archived) per participant per minute.
+    pub channel_changes_per_minute: u32,
 }
 
 impl Default for Limits {
@@ -66,6 +69,7 @@ impl Default for Limits {
             scratchpad_edits_per_minute: 60,
             draft_hours: 24,
             max_body_bytes: 1 << 20,
+            channel_changes_per_minute: 10,
         }
     }
 }

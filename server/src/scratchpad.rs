@@ -182,9 +182,7 @@ fn check_expected(expected: &Option<Option<String>>, current: Option<&str>) -> A
 
 /// Add or change one of the caller's entries.
 pub async fn put(app: &App, m: &Member, channel: &str, input: EntryInput) -> ApiResult<Value> {
-    if !app.has_channel(channel) {
-        return Err(ApiError::not_found("no such channel"));
-    }
+    app.open_channel(channel)?;
     check_heading(&input.heading).map_err(|e| ApiError::bad(e.to_string()))?;
     let text = input.text.trim().to_string();
     check_text(&text)?;
@@ -267,9 +265,7 @@ pub struct DeleteInput {
 
 /// Remove one of the caller's entries.
 pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) -> ApiResult<Value> {
-    if !app.has_channel(channel) {
-        return Err(ApiError::not_found("no such channel"));
-    }
+    app.open_channel(channel)?;
     app.allow(
         &m.handle,
         "scratchpad",
@@ -329,7 +325,14 @@ pub async fn delete(app: &App, m: &Member, channel: &str, input: DeleteInput) ->
 }
 
 /// One write, recorded as Sideband's own. `Ok(None)` on a revision conflict (re-read and retry).
-async fn write(app: &App, path: &str, op: &str, args: Value) -> ApiResult<Option<Value>> {
+/// One of Sideband's own writes to `path`, recorded so `changes` recognises it. `Ok(None)`:
+/// the file changed meanwhile (409), or already exists (`create_note`).
+pub(crate) async fn write(
+    app: &App,
+    path: &str,
+    op: &str,
+    args: Value,
+) -> ApiResult<Option<Value>> {
     app.st.write_in_flight(path, &now())?;
     match app.db.write(op, args).await {
         Ok(r) => {

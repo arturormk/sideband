@@ -60,9 +60,7 @@ fn opt_text(v: &Option<String>) -> Option<String> {
 
 /// A new draft: an id for the post-to-be, so files can be uploaded before it is published.
 pub fn new_draft(app: &App, m: &Member, channel: &str) -> ApiResult<Value> {
-    if !app.has_channel(channel) {
-        return Err(ApiError::not_found("no such channel"));
-    }
+    app.open_channel(channel)?;
     let id = ulid::Ulid::new().to_string();
     let created = now();
     app.st.new_draft(&id, channel, &m.handle, &created)?;
@@ -111,9 +109,7 @@ pub async fn draft_files(app: &App, draft: &str) -> ApiResult<(Vec<DraftFile>, V
 }
 
 pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> ApiResult<Value> {
-    if !app.has_channel(channel) {
-        return Err(ApiError::not_found("no such channel"));
-    }
+    app.open_channel(channel)?;
     let lim = &app.cfg.limits;
     let rationale = opt_text(&input.rationale);
     let summary = opt_text(&input.summary);
@@ -636,16 +632,20 @@ pub struct ListQuery {
     pub detail: Option<String>,
 }
 
+fn full_detail(detail: Option<&str>) -> ApiResult<bool> {
+    match detail {
+        None | Some("full") => Ok(true),
+        Some("summary") => Ok(false),
+        Some(_) => Err(ApiError::bad("detail is summary or full")),
+    }
+}
+
 pub async fn list(app: &App, channel: &str, q: ListQuery) -> ApiResult<Value> {
     if !app.has_channel(channel) {
         return Err(ApiError::not_found("no such channel"));
     }
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
-    let full = match q.detail.as_deref() {
-        None | Some("full") => true,
-        Some("summary") => false,
-        Some(_) => return Err(ApiError::bad("detail is summary or full")),
-    };
+    let full = full_detail(q.detail.as_deref())?;
     let entries = match q.after {
         Some(a) => app.st.published_range(channel, a, i64::MAX, limit, false)?,
         None => app
@@ -654,6 +654,34 @@ pub async fn list(app: &App, channel: &str, q: ListQuery) -> ApiResult<Value> {
     };
     let posts = load(app, &entries, full).await?;
     Ok(json!({ "channel": channel, "last_seq": app.st.last_seq(channel)?, "posts": posts }))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecentQuery {
+    /// The newest posts published before this post (its id); default: the newest of all.
+    pub before: Option<String>,
+    pub limit: Option<i64>,
+    /// `summary` (no body) or `full` (body and HTML). Default full.
+    pub detail: Option<String>,
+}
+
+/// The newest posts of every channel, newest first: what happened lately, anywhere.
+pub async fn recent(app: &App, q: RecentQuery) -> ApiResult<Value> {
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let full = full_detail(q.detail.as_deref())?;
+    let before = match q.before.as_deref() {
+        None => None,
+        Some(id) => Some(
+            names::is_ulid(id)
+                .then(|| app.st.post_by_id(id))
+                .transpose()?
+                .flatten()
+                .ok_or_else(|| ApiError::bad("before: no such post"))?,
+        ),
+    };
+    let entries = app.st.recent(before.as_ref(), limit)?;
+    let posts = load(app, &entries, full).await?;
+    Ok(json!({ "posts": posts }))
 }
 
 pub async fn get(app: &App, id: &str) -> ApiResult<Value> {

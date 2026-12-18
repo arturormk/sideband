@@ -1,8 +1,9 @@
-// The client's few routes: /login, /c/<channel>, /vault/<path of a note>.
+// The client's few routes: /login, /recent, /c/<channel>, /vault/<path of a note>.
 import { useEffect, useState } from 'react'
 
 export type Route =
   | { page: 'login'; next: string; error: boolean }
+  | { page: 'recent' }
   | { page: 'channel'; channel: string }
   | { page: 'vault'; path: string }
   | { page: 'home' }
@@ -13,6 +14,7 @@ export function parse(loc: Location = window.location): Route {
   if (p === '/login') {
     return { page: 'login', next: localPath(q.get('next')), error: q.get('error') !== null }
   }
+  if (p === '/recent') return { page: 'recent' }
   if (p.startsWith('/c/') && p.length > 3) {
     return { page: 'channel', channel: decodeURIComponent(p.slice(3).split('/')[0]) }
   }

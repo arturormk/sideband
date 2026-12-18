@@ -29,7 +29,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/me/handle", post(choose_handle))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
-        .route("/api/channels", get(list_channels))
+        .route("/api/channels", get(list_channels).post(create_channel))
+        .route("/api/channels/{ch}", get(get_channel).patch(change_channel))
         .route("/api/channels/{ch}/posts", get(list_posts).post(publish))
         .route("/api/channels/{ch}/drafts", post(new_draft))
         .route(
@@ -44,6 +45,7 @@ pub fn router(app: Shared) -> Router {
                 .layer(DefaultBodyLimit::disable())
                 .delete(delete_draft_file),
         )
+        .route("/api/posts", get(recent_posts))
         .route("/api/posts/{id}", get(get_post))
         .route("/api/notes/{*path}", get(get_note))
         .route("/api/render", post(render))
@@ -71,6 +73,7 @@ pub fn router(app: Shared) -> Router {
         .route("/login", get(web::index).post(web::login))
         .route("/logout", post(web::logout))
         .route("/c/{*rest}", get(web::index))
+        .route("/recent", get(web::index))
         .route("/vault/{*rest}", get(web::index))
         .route("/assets/{*name}", get(web::asset))
         .with_state(app)
@@ -91,7 +94,7 @@ async fn status(State(app): State<Shared>, _c: Caller) -> Json<Value> {
     Json(json!({
         "sideband": env!("CARGO_PKG_VERSION"),
         "vaultdb": app.db.version,
-        "channels": app.cfg.server.channels,
+        "channels": app.channels.read().unwrap().names(),
     }))
 }
 
@@ -162,7 +165,40 @@ fn strip_frontmatter(s: &str) -> String {
 }
 
 async fn list_channels(State(app): State<Shared>, _c: Caller) -> ApiResult<Json<Value>> {
-    Ok(Json(channels::list(&app).await?))
+    Ok(Json(channels::list(&app)?))
+}
+
+async fn get_channel(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(ch): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(channels::get(&app, &ch)?))
+}
+
+async fn create_channel(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<channels::NewChannel>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(channels::create(&app, &m, i).await?))
+}
+
+async fn change_channel(
+    State(app): State<Shared>,
+    m: Member,
+    Path(ch): Path<String>,
+    Json(i): Json<channels::ChannelChange>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(channels::change(&app, &m, &ch, i).await?))
+}
+
+async fn recent_posts(
+    State(app): State<Shared>,
+    _c: Caller,
+    Query(q): Query<posts::RecentQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::recent(&app, q).await?))
 }
 
 async fn list_posts(
@@ -310,8 +346,10 @@ async fn events(
 ) -> ApiResult<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>> {
     let rx = app.events.subscribe();
     let mut last = serde_json::Map::new();
-    for c in &app.cfg.server.channels {
-        last.insert(c.clone(), json!(app.st.last_seq(c)?));
+    let names = app.channels.read().unwrap().names();
+    for c in names {
+        let seq = app.st.last_seq(&c)?;
+        last.insert(c, json!(seq));
     }
     let ready = SseEvent::default()
         .event("ready")

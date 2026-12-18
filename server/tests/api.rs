@@ -941,3 +941,284 @@ async fn pages_and_login() {
         "/login?error=1&next=%2Fc%2Fgeneral"
     );
 }
+
+#[tokio::test]
+async fn channels_are_made_by_participants() {
+    let Some(v) = vault("channels").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let post = |ch: &str, body: &str, user: &'static str| {
+        let (r, url, body) = (
+            r.clone(),
+            format!("/api/channels/{ch}/posts"),
+            body.to_string(),
+        );
+        async move {
+            call(
+                &r,
+                Method::POST,
+                &url,
+                Some(user),
+                Some(json!({ "body": body })),
+            )
+            .await
+        }
+    };
+
+    // Only well-formed names; the name is final, so a taken one is refused.
+    for bad in ["Ideas", "#ideas", "a/b", "", "con"] {
+        let x = call(
+            &r,
+            Method::POST,
+            "/api/channels",
+            Some(ARTURO),
+            Some(json!({ "name": bad })),
+        )
+        .await;
+        assert_eq!(x.status, 400, "{bad}: {}", x.json());
+    }
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "general" })),
+    )
+    .await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "channel_exists");
+    // Writing needs a handle; reading doesn't.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some("33333333-3333-4333-8333-333333333333"),
+        Some(json!({ "name": "nope" })),
+    )
+    .await;
+    assert_eq!(x.status, 403, "{}", x.json());
+
+    let x = call(&r, Method::POST, "/api/channels", Some(ARTURO),
+        Some(json!({ "name": "ideas", "topic": "What could be", "description": "Anything **goes**." }))).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let c = x.json();
+    assert_eq!(c["created_by"], "arturo");
+    assert!(
+        c["description_html"]
+            .as_str()
+            .unwrap()
+            .contains("<strong>goes</strong>")
+    );
+    let note = app
+        .db
+        .read_note("Channels/ideas/_channel.md")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(note["properties"]["type"], "sideband-channel");
+    assert_eq!(note["properties"]["topic"], "What could be");
+
+    let list = call(&r, Method::GET, "/api/channels", Some(AGENT), None)
+        .await
+        .json();
+    let names: Vec<&str> = list["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["general", "ideas"],
+        "configured first, then by name"
+    );
+    assert_eq!(post("ideas", "first idea", AGENT).await.json()["seq"], 1);
+
+    // Changing the topic and description, by another participant; a stale revision is a
+    // conflict that shows the channel as it is now.
+    let rev = c["revision"].as_str().unwrap().to_string();
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/ideas",
+        Some(AGENT),
+        Some(
+            json!({ "revision": rev, "topic": "Ideas, half-baked welcome",
+                     "description": "Line one.\n\nLine two." }),
+        ),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let c2 = x.json();
+    assert_eq!(c2["changed"], true);
+    assert_eq!(c2["updated_by"], "builder");
+    assert_eq!(c2["description"], "Line one.\n\nLine two.");
+    let note = app
+        .db
+        .call("read_note", json!({ "path": "Channels/ideas/_channel.md" }))
+        .await
+        .unwrap();
+    let content = note["content"].as_str().unwrap();
+    assert!(content.contains("created_by: arturo"), "{content}");
+    assert!(
+        content.ends_with("---\nLine one.\n\nLine two.\n"),
+        "{content}"
+    );
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/ideas",
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "topic": "Mine" })),
+    )
+    .await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "channel_changed");
+    assert_eq!(
+        x.json()["error"]["current"]["topic"],
+        "Ideas, half-baked welcome"
+    );
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/ideas",
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "topic": "two\nlines" })),
+    )
+    .await;
+    assert_eq!(x.status, 400);
+
+    // Archived: still readable, closed to writing; and back again.
+    let rev = c2["revision"].as_str().unwrap().to_string();
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/ideas",
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "archived": true })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["archived"], true);
+    let x = post("ideas", "too late", ARTURO).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "archived");
+    let x = call(
+        &r,
+        Method::GET,
+        "/api/channels/ideas/posts",
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(x.json()["last_seq"], 1);
+    let rev = call(&r, Method::GET, "/api/channels/ideas", Some(ARTURO), None)
+        .await
+        .json()["revision"]
+        .clone();
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/ideas",
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "archived": false })),
+    )
+    .await;
+    assert_eq!(x.json()["archived"], false);
+    assert_eq!(post("ideas", "second idea", ARTURO).await.status, 200);
+
+    // A channel described in Obsidian (here: straight through VaultDB) appears live.
+    let mut ev = app.events.subscribe();
+    app.db
+        .write(
+            "create_note",
+            json!({ "path": "Channels/from-obsidian/_channel.md",
+        "properties": { "type": "sideband-channel", "topic": "Made elsewhere" }, "body": "Hi.\n" }),
+        )
+        .await
+        .unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Channel { name }) = ev.recv().await {
+                return name;
+            }
+        }
+    })
+    .await
+    .expect("channel event");
+    assert_eq!(got, "from-obsidian");
+    let x = call(
+        &r,
+        Method::GET,
+        "/api/channels/from-obsidian",
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(x.json()["topic"], "Made elsewhere");
+    assert_eq!(
+        post("from-obsidian", "hello there", AGENT).await.status,
+        200
+    );
+
+    // Recent: every channel, newest first, paged by the last post seen.
+    let x = call(&r, Method::GET, "/api/posts?limit=2", Some(ARTURO), None)
+        .await
+        .json();
+    let bodies: Vec<&str> = x["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(bodies, ["hello there\n", "second idea\n"]);
+    assert_eq!(x["posts"][0]["channel"], "from-obsidian");
+    let last = x["posts"][1]["id"].as_str().unwrap();
+    let x = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts?before={last}&detail=summary"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let rest: Vec<&str> = x["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["channel"].as_str().unwrap())
+        .collect();
+    assert_eq!(rest, ["ideas"]);
+    assert!(x["posts"][0].get("body").is_none());
+    let x = call(
+        &r,
+        Method::GET,
+        "/api/posts?before=nope",
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(x.status, 400);
+
+    // A restart with a fresh state finds every channel and every post again.
+    drop(app);
+    let (_app, r2) = server(&v, "fresh.sqlite").await;
+    let list = call(&r2, Method::GET, "/api/channels", Some(ARTURO), None)
+        .await
+        .json();
+    let names: Vec<&str> = list["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["general", "from-obsidian", "ideas"]);
+    let x = call(&r2, Method::GET, "/api/posts", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(x["posts"].as_array().unwrap().len(), 3);
+}

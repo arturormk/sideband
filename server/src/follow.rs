@@ -119,9 +119,11 @@ pub async fn run(app: Shared, mut cursor: String) {
 pub async fn reload(app: &App) -> anyhow::Result<()> {
     let files = load_files(app).await?;
     let people = crate::participants::load(app).await?;
+    // Channels before posts: only posts of a described channel are imported.
+    let channels = crate::channels::load(app).await?;
     let imported = crate::posts::import_from_vault(app).await?;
     tracing::info!(
-        "vault: {files} files, {people} participants, {imported} posts imported into the log"
+        "vault: {files} files, {people} participants, {channels} channels, {imported} posts imported into the log"
     );
     Ok(())
 }
@@ -204,7 +206,28 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
                 app.emit(Event::Participant { handle: p.handle });
             }
         }
-        "channel" => tracing::info!("{path}: channel description {kind}"),
+        "channel" => {
+            // A description made, edited, moved or deleted in Obsidian or another program.
+            let mut names: Vec<&str> = vec![];
+            if let Some(n) = old.and_then(crate::channels::name_of) {
+                names.push(n);
+            }
+            if let Some(n) = crate::channels::name_of(path)
+                && !names.contains(&n)
+            {
+                names.push(n);
+            }
+            for name in names {
+                match crate::channels::reload(app, name).await? {
+                    Some(_) => tracing::info!("{path}: channel {name} {kind} outside Sideband"),
+                    None => tracing::warn!(
+                        "channel {name}: its description is gone ({kind} outside Sideband); \
+                         it is no longer listed, and its posts stay in the vault"
+                    ),
+                }
+                app.emit(Event::Channel { name: name.into() });
+            }
+        }
         _ => {}
     }
     Ok(true)

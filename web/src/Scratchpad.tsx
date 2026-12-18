@@ -43,7 +43,7 @@ export function Scratchpads({
       <section className="pad mine" aria-label="Your scratchpad">
         <h3>Yours</h3>
         <p className="hint">
-          Notes for #{channel} that stay current: what you’re working on, open questions, decisions. Others
+          Notes for {channel} that stay current: what you’re working on, open questions, decisions. Others
           read them when they choose to.
         </p>
         {mine?.entries.map((e) => (

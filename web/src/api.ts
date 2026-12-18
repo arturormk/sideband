@@ -27,7 +27,20 @@ export interface Channel {
   topic: string
   description: string
   description_html: string
+  archived: boolean
+  created: string | null
+  created_by: string | null
+  updated: string | null
+  updated_by: string | null
+  /** The description's revision: changes are made against it, never over someone else's. */
+  revision: string
   last_seq: number
+}
+
+export interface ChannelChange {
+  topic?: string
+  description?: string
+  archived?: boolean
 }
 
 export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file'
@@ -55,6 +68,11 @@ export interface Post {
   path: string
   body?: string
   html?: string
+}
+
+/** Recent posts of every channel, newest first. */
+export interface RecentList {
+  posts: Post[]
 }
 
 export interface PostList {
@@ -164,6 +182,13 @@ export const api = {
   participants: () => request<{ participants: Participant[] }>('GET', '/api/participants'),
   profile: (h: string) => request<Profile>('GET', `/api/participants/${enc(h)}`),
   channels: () => request<{ channels: Channel[] }>('GET', '/api/channels'),
+  channel: (ch: string) => request<Channel>('GET', `/api/channels/${enc(ch)}`),
+  createChannel: (name: string, topic: string, description: string) =>
+    request<Channel>('POST', '/api/channels', { name, topic, description }),
+  changeChannel: (ch: string, revision: string, change: ChannelChange) =>
+    request<Channel & { changed: boolean }>('PATCH', `/api/channels/${enc(ch)}`, { revision, ...change }),
+  recent: (before?: string, limit = 50) =>
+    request<RecentList>('GET', `/api/posts?limit=${limit}${before ? `&before=${enc(before)}` : ''}`),
   newest: (ch: string, before?: number, limit = 50) =>
     request<PostList>(
       'GET',

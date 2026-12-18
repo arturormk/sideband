@@ -998,3 +998,104 @@ label.check input {
     grid-template-columns: 1fr;
   }
 }
+
+/* Recent: posts of every channel, each saying where it is. */
+.post .in-channel {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0 0.35rem;
+  line-height: 1.3rem;
+}
+.post .in-channel:hover {
+  color: var(--ink);
+  border-color: var(--rule-strong);
+}
+.recent .earlier {
+  margin: 1rem 0 0 calc(var(--gutter) + 1.1rem);
+}
+
+/* The rail: Recent first, a new-channel button, archived channels folded away. */
+.rail .recent-link {
+  font-weight: 600;
+}
+.rail-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 1rem;
+}
+.rail-head h2 {
+  margin-top: 0;
+}
+.rail .add {
+  font-size: 1.1rem;
+  line-height: 1;
+  padding: 0.1rem 0.45rem;
+}
+.rail .archived summary {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  cursor: pointer;
+  margin: 0.5rem 0 0.2rem;
+}
+.rail .archived a {
+  color: var(--muted);
+}
+
+.channel-head .badge,
+.notice-inline {
+  font-size: 0.8125rem;
+  color: var(--muted);
+  border: 1px solid var(--rule-strong);
+  border-radius: 3px;
+  padding: 0 0.4rem;
+}
+.notice-inline {
+  justify-self: start;
+  padding: 0.2rem 0.5rem;
+}
+.archived-note button {
+  white-space: nowrap;
+}
+.archived-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.5rem;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+}
+
+/* The channel page and forms, in the side pane. */
+.channel-form,
+.channel-about {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+.channel-about h3,
+.channel-form h3 {
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+.channel-about .topic {
+  font-weight: 600;
+}
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.3rem 1rem;
+  margin: 0;
+  font-size: 0.9375rem;
+}
+.facts dt {
+  color: var(--muted);
+}
+.facts dd {
+  margin: 0;
+}

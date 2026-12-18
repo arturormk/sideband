@@ -11,6 +11,8 @@ export interface PostContext {
   open: Opener & { profile: (h: string) => void; post: (id: string) => void }
   reply: (p: PostT) => void
   postById: (id: string) => PostT | undefined
+  /** Set where posts of several channels are shown together: each says where it is. */
+  openChannel?: (name: string) => void
 }
 
 export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; onOpen: () => void }) {
@@ -36,12 +38,24 @@ export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; high
       id={`post-${p.id}`}
       aria-labelledby={`post-${p.id}-head`}
     >
-      <a className="seq" href={`#post-${p.id}`} title={`Post ${p.seq} in #${p.channel}`}>
+      <a className="seq" href={`#post-${p.id}`} title={`Post ${p.seq} in ${p.channel}`}>
         {p.seq}
       </a>
       <div className="post-main">
         <header id={`post-${p.id}-head`}>
           <Author handle={p.author} kind={ctx.kinds.get(p.author)} onOpen={() => ctx.open.profile(p.author)} />
+          {ctx.openChannel && (
+            <a
+              className="in-channel"
+              href={`/c/${encodeURIComponent(p.channel)}`}
+              onClick={(e) => {
+                e.preventDefault()
+                ctx.openChannel!(p.channel)
+              }}
+            >
+              {p.channel}
+            </a>
+          )}
           <time dateTime={p.published} title={full(p.published)}>
             {when(p.published)}
           </time>

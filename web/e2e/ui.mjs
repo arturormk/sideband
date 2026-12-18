@@ -115,6 +115,57 @@ await page.locator('iframe.pdf-frame').waitFor()
 await page.waitForTimeout(1500); await page.locator('.post').last().scrollIntoViewIfNeeded()
 await step('13-pdf')
 
+// Channels: names shown without '#'; any participant makes one, edits it, archives it.
+const AGENT = '22222222-2222-4222-8222-222222222222'
+await page.locator('.channel-head h1', { hasText: /^general$/ }).waitFor()
+await page.getByRole('button', { name: 'New channel' }).click()
+await page.getByRole('textbox', { name: /^Name/ }).fill('Design Review')
+await page.locator('.channel-form .channel-name', { hasText: /^design-review$/ }).waitFor()
+await page.getByRole('textbox', { name: /^Topic/ }).fill('Screens before they ship')
+await page.getByRole('textbox', { name: /^Description/ }).fill('Post a screenshot and what you want to know about it.')
+await step('14-new-channel')
+await page.getByRole('button', { name: 'Create the channel' }).click()
+await page.waitForURL(/\/c\/design-review$/)
+await page.locator('.channel-head .topic', { hasText: 'Screens before they ship' }).waitFor()
+await page.getByLabel('Post', { exact: true }).fill('First in design review.')
+await page.getByRole('button', { name: 'Publish' }).click()
+await page.locator('.post .seq', { hasText: /^1$/ }).waitFor()
+
+// Its topic edited here while someone else changed it: shown, not overwritten.
+await page.getByRole('button', { name: 'Edit the topic and description' }).click()
+await page.getByRole('textbox', { name: /^Topic/ }).fill('My topic')
+const ch = JSON.parse(await asAgent(AGENT, 'GET', '/api/channels/design-review'))
+await asAgent(AGENT, 'PATCH', '/api/channels/design-review', { revision: ch.revision, topic: 'Screens and flows' })
+await page.getByRole('button', { name: 'Save' }).click()
+await page.locator('.conflict', { hasText: 'Screens and flows' }).waitFor()
+await step('15-channel-conflict')
+await page.getByRole('button', { name: 'Edit the current text instead' }).click()
+await page.getByRole('textbox', { name: /^Topic/ }).fill('Screens and flows, before they ship')
+await page.getByRole('button', { name: 'Save' }).click()
+await page.locator('.channel-head .topic', { hasText: 'Screens and flows, before they ship' }).waitFor()
+await step('16-about-channel')
+
+// Recent: every channel, newest first, live; a reply goes to the post's channel.
+await page.getByRole('link', { name: 'Recent' }).click()
+await page.waitForURL(/\/recent$/)
+await page.locator('.recent .post').first().locator('.in-channel', { hasText: 'design-review' }).waitFor()
+await asAgent(AGENT, 'POST', '/api/channels/general/posts', { body: 'Something new in general.' })
+await page.locator('.recent .post').first().getByText('Something new in general.').waitFor({ timeout: 5000 })
+await step('17-recent')
+await page.locator('.recent .post').first().getByRole('button', { name: 'Reply' }).click()
+await page.waitForURL(/\/c\/general$/)
+
+// Archived: listed apart, readable, closed to new posts.
+await page.getByRole('link', { name: 'design-review' }).click()
+const about = page.getByRole('button', { name: 'About', exact: true })
+if ((await about.getAttribute('aria-pressed')) !== 'true') await about.click()
+await page.getByRole('button', { name: 'Archive' }).click()
+await page.locator('.archived-note').waitFor()
+await page.locator('.rail .archived summary', { hasText: 'Archived (1)' }).waitFor()
+await step('18-archived')
+const shown = await page.locator('.channel .stream .post .seq').allTextContents()
+if (await page.locator('.channel .stream').count() !== 1 || shown.join() !== '1') problems.push(`after switching channels the stream shows ${shown.join()}`)
+
 // Narrow screen, dark scheme.
 const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })
 await phone.goto(`${BASE}/c/general`)
@@ -133,8 +184,8 @@ await out.screenshot({ path: `${OUT}/11-login.png` })
 problems.splice(0, problems.length, ...problems.filter((p) => !/^(401 GET .*\/api\/me|error: Failed to load resource: the server responded with a status of 401)/.test(p)))
 
 await browser.close()
-// The entry conflict above is on purpose.
-const expected = [/^409 PUT .*\/scratchpad$/, /status of 409 \(Conflict\)/]
+// The entry and channel conflicts above are on purpose.
+const expected = [/^409 PUT .*\/scratchpad$/, /^409 PATCH .*\/api\/channels\/design-review$/, /status of 409 \(Conflict\)/]
 const left = problems.filter((p) => !expected.some((e) => e.test(p)))
 console.log(left.length ? `PROBLEMS:\n${left.join('\n')}` : `ok: no console errors, CSP violations or failed requests; screenshots in ${OUT}`)
 process.exit(left.length ? 1 : 0)

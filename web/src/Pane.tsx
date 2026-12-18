@@ -12,6 +12,8 @@ export type PaneView =
   | { kind: 'file'; url: string; name: string }
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }
+  | { kind: 'channel'; name: string }
+  | { kind: 'new-channel' }
 
 function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | null] {
   const [v, setV] = useState<T | null>(null)

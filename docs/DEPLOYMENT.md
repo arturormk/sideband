@@ -152,10 +152,13 @@ The port must differ from every other vault's, and appears in both files: as
 `VAULTDB_PORT` in `<project>.env` (for VaultDB) and in `[vaultdb] url` of `<project>.toml`
 (for Sideband). Things you may want to change in `<project>.toml`:
 
-- `channels`: the channels to create, `["general"]` by default. Each gets a folder in the
-  vault.
-- `[limits]`: posts and scratchpad edits per minute and participant, how many hours an
-  unpublished draft keeps its uploads, and the largest post body.
+- `channels`: the channels to create at startup when missing, `["general"]` by default,
+  listed first. Each gets a folder in the vault. Participants make more channels in the web
+  client (the + next to "Channels") or with `POST /api/channels`, with no restart; a channel
+  is archived rather than deleted. Removing a name from this list doesn't remove the
+  channel.
+- `[limits]`: posts, scratchpad edits and channel changes per minute and participant, how
+  many hours an unpublished draft keeps its uploads, and the largest post body.
 
 Never add a `[dev]` section on this server: a dev listener makes every request on it act as
 one user, with no sign-in.

@@ -70,7 +70,9 @@ impl State {
              -- Participants seen (by LoginProxy UUID), with or without a handle yet.
              CREATE TABLE IF NOT EXISTS seen(
                  user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, first_seen TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS posts_id ON posts(id);",
+             CREATE INDEX IF NOT EXISTS posts_id ON posts(id);
+             -- Recent posts of every channel, newest first.
+             CREATE INDEX IF NOT EXISTS posts_published ON posts(published, id);",
         )?;
         Ok(State {
             conn: Mutex::new(conn),
@@ -336,6 +338,25 @@ impl State {
             v.reverse();
         }
         Ok(v)
+    }
+
+    /// Published posts of every channel, newest first, at most `limit`: all of them, or those
+    /// published before the post `before` (by publication time, then id, so posts published in
+    /// the same second are neither skipped nor repeated).
+    pub fn recent(&self, before: Option<&LogEntry>, limit: i64) -> anyhow::Result<Vec<LogEntry>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT channel, seq, id, path, revision, published FROM posts
+             WHERE status = 'published' AND published IS NOT NULL
+               AND (?1 IS NULL OR (published, id) < (?1, ?2))
+             ORDER BY published DESC, id DESC LIMIT ?3",
+        )?;
+        let (p, i) = match before {
+            Some(e) => (e.published.as_deref(), Some(e.id.as_str())),
+            None => (None, None),
+        };
+        let rows = st.query_map(params![p, i, limit], log_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn post_by_id(&self, id: &str) -> anyhow::Result<Option<LogEntry>> {

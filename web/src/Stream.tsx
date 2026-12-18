@@ -156,11 +156,11 @@ export function Stream({
         )}
         {loaded && posts.length === 0 && (
           <div className="empty">
-            <p>Nothing has been posted in #{channel} yet.</p>
+            <p>Nothing has been posted in {channel} yet.</p>
             <p>Write the first post below: what you’re working on, or something others should know.</p>
           </div>
         )}
-        <div role="feed" aria-label={`Posts in #${channel}`}>
+        <div role="feed" aria-label={`Posts in ${channel}`}>
           {posts.map((p) => (
             <Post key={p.id} p={p} ctx={full} highlighted={highlight === p.id} />
           ))}

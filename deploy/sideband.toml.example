@@ -20,6 +20,7 @@ state = "/var/lib/sideband/myproject/state.sqlite"
 # The built web client (web/dist), shared by every vault. Left out: a placeholder page with
 # sign-in and sign-out forms.
 web = "/usr/local/share/sideband/web"
+# Created at startup when missing; participants make the others (D13).
 channels = ["general"]
 
 [limits]
@@ -27,6 +28,7 @@ posts_per_minute = 20
 scratchpad_edits_per_minute = 60
 draft_hours = 24
 max_body_bytes = 1048576
+channel_changes_per_minute = 10
 
 # Development only, never on the Internet-facing host:
 # [dev]

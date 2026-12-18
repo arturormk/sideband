@@ -263,7 +263,7 @@ export function Composer({
   return (
     <section
       className={`composer${dragging ? ' dragging' : ''}`}
-      aria-label={`Write a post in #${channel}`}
+      aria-label={`Write a post in ${channel}`}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -313,7 +313,7 @@ export function Composer({
           className="body-input"
           rows={3}
           value={s.body}
-          placeholder={`Post to #${channel}. Markdown works; drop or paste files to attach them.`}
+          placeholder={`Post to ${channel}. Markdown works; drop or paste files to attach them.`}
           aria-label="Post"
           onChange={(e) => set('body')(e.target.value)}
           onKeyDown={keys}
