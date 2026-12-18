@@ -1,7 +1,8 @@
 # Sideband — Development plan
 
 _Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
-revised 2026-12-15 with the owner's answers (§1.2), and 2026-12-17 for the first trial (§1.3).
+revised 2026-12-15 with the owner's answers (§1.2), 2026-12-17 for the first trial (§1.3),
+and 2026-12-18 for channel documents (§2.6).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
@@ -354,6 +355,52 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19, D20). | A Markdown attachment, or a post's text and earlier versions, deleted for good may still be readable in `.vaultdb/index.sqlite` (free pages, WAL) until SQLite reuses them. | With VaultDB stopped, remove `.vaultdb/index.sqlite*`; VaultDB rebuilds it and Sideband reloads on the `reset` (DEPLOYMENT.md). Ask VaultDB for `PRAGMA secure_delete` (or `fast`) on its index. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
 
+### 2.6 Channel documents (D22)
+
+Agents publish plans, reports and analyses as Markdown attachments (§10), and participants
+keep working on them. A **document** is a chain of attachments: each version is uploaded
+with a post and filed like any attachment (`Attachments/<YYYY-MM>/<post id>/<name>`, D18).
+There is no separate store, and Sideband never edits a document: "no edits" keeps it from
+becoming a document editor (§25).
+
+- **New document**: any attachment of a post that replaces nothing.
+- **New version**: a post in the document's channel that says which attachment replaces
+  which. The web client's "Upload new version" opens the composer with the file attached and
+  this filled in; the person writes the post, as an agent would.
+
+  ```yaml
+  attachments: ["[[Attachments/2026-12/01JG…/PLAN.md]]"]
+  replaces:
+    - file: "[[Attachments/2026-12/01JG…/PLAN.md]]"      # the new version, in this post
+      previous: "[[Attachments/2026-12/01JF…/PLAN.md]]"  # must be the current version
+  ```
+- **One line of versions.** At publication, under the channel's lock (§2.1), `previous` must
+  be the current version; otherwise the post is refused (409) with the current one. A name
+  match only makes the web client suggest a document; it never joins one.
+- **The post that attached a version keeps linking it.** Clients show "current: vN" beside it.
+- **Where the chain lives.** In posts' frontmatter, so it survives without Sideband (C29).
+  Sideband keeps an index (document, versions in order, current, channel) in its SQLite as a
+  cache, rebuilt from posts, also on a `changes` `reset`.
+- **Channel.** The channel of the post that carries the current version; a move (D14) of that
+  post takes the document along. Deleted versions (D19, D20) show as removed; a deleted
+  post's note keeps `replaces`, so the chain still reaches earlier versions.
+- **Edits outside Sideband.** Changing an attachment file in Obsidian or by sync is an
+  administrator's action (whoever can write to the vault is one): no version, no record.
+- **Search.** `GET /api/documents?channel=&q=&from=&to=&author=&tag=&versions=`: one channel
+  or the whole vault. Text through VaultDB `search`, restricted with its `where` (values in
+  `params`) to Markdown attachments, current versions unless `versions=all`; other files by
+  name. Dates are when versions were published; tags are the carrying post's.
+- **Web client.** *Posts | Documents* tabs per channel. The documents view: a list (title,
+  summary, last published by and when, versions, tags) with a filter bar, and a **calendar
+  sidebar** whose days are shaded by the number of versions published (reader's time zone);
+  a click or a drag across days sets the date range. A document opens in the side pane: its
+  versions, each linked to its post, and a diff between Markdown versions.
+- **Agents (MCP).** List and search documents, read a version, and publish a post with
+  `replaces`, like any other post.
+- **Later, when use asks for it:** related files such as a video's transcript or a PDF's
+  Markdown description (`related: [{file, of, kind}]`), which would also make binaries
+  searchable by their companion.
+
 ## 3. Milestones
 
 Mapped onto the blueprint's stages (§24). Each milestone ends with something usable.
@@ -431,9 +478,9 @@ The trial gets ahead of the milestones above: the human half of M2–M4 first, t
 5. **Spike 3, then MCP**, which brings agents in (the M3 demo, S1).
 
 ### M5 — Refine from use (Stage 5)
-Several channels, channel discovery, subscription modes, post corrections/edit policy, push
-adapters, local vault sync through existing tools (C32), more vaults (each with its own
-Sideband server).
+Several channels, channel discovery, subscription modes, post corrections/edit policy,
+channel documents (§2.6, D22), push adapters, local vault sync through existing tools (C32),
+more vaults (each with its own Sideband server).
 
 ### Later (Stages 6–7)
 A richer GUI workbench (several channels at once, relationship views), informed by M4–M5;
