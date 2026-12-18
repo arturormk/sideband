@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::app::{ApiError, App, Event, Shared, now};
 use crate::identity::{Caller, parse_uuid};
+use crate::layout::{self, Layout};
 use crate::names::check_handle;
 
 pub const FOLDER: &str = "Participants";
@@ -32,6 +33,8 @@ pub struct Person {
     pub theme: Option<String>,
     /// `en` or `es`; None: not chosen (the client follows the browser).
     pub language: Option<String>,
+    /// Their own folders and names for channels (D24).
+    pub channel_layout: Layout,
 }
 
 pub const THEMES: &[&str] = &["system", "light", "dark"];
@@ -115,6 +118,14 @@ pub fn person_from(path: &str, props: &Value) -> Option<Person> {
         // A value edited by hand to something unknown counts as not chosen.
         theme: s("theme").filter(|t| THEMES.contains(&t.as_str())),
         language: s("language").filter(|l| LANGUAGES.contains(&l.as_str())),
+        channel_layout: {
+            // Edited by hand: what is valid counts, the rest is reported.
+            let (l, problems) = layout::parse(&props[layout::PROPERTY]);
+            for p in problems {
+                tracing::warn!("{path}: {}: {p}; left out", layout::PROPERTY);
+            }
+            l
+        },
     })
 }
 
@@ -206,6 +217,7 @@ pub async fn choose_handle(app: &App, caller: &Caller, handle: &str) -> Result<P
         path: path.clone(),
         theme: None,
         language: None,
+        channel_layout: Layout::default(),
     };
     app.people.write().unwrap().add(p.clone());
     app.files.write().unwrap().insert(path);
@@ -292,6 +304,85 @@ pub async fn set_settings(app: &App, m: &Member, i: SettingsInput) -> Result<Val
         handle: m.handle.clone(),
     });
     Ok(p.settings())
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayoutInput {
+    pub layout: Value,
+    /// The layout the client last saw: a change made since (another tab, Obsidian) is
+    /// returned, never overwritten.
+    pub previous: Value,
+}
+
+/// Change the caller's channel layout (D24): one property of their profile.
+pub async fn set_layout(app: &App, m: &Member, i: LayoutInput) -> Result<Value, ApiError> {
+    let (new, problems) = layout::parse(&i.layout);
+    if !problems.is_empty() {
+        return Err(ApiError::bad(problems.join("; ")));
+    }
+    let (previous, _) = layout::parse(&i.previous);
+    app.allow(&m.handle, "layout", 60)?;
+    let path = app
+        .people
+        .read()
+        .unwrap()
+        .by_handle(&m.handle)
+        .map(|p| p.path.clone())
+        .ok_or_else(|| ApiError::new(403, "no_handle", "choose a handle first"))?;
+    let mut done = false;
+    for _ in 0..3 {
+        let n = app
+            .db
+            .read_note(&path)
+            .await?
+            .ok_or_else(|| ApiError::not_found("your profile isn't in the vault"))?;
+        let (current, _) = layout::parse(&n["properties"][layout::PROPERTY]);
+        if current != previous {
+            return Err(ApiError::new(
+                409,
+                "layout_changed",
+                "your channel layout changed elsewhere since you opened it",
+            )
+            .with(json!({ "current": current.to_value() })));
+        }
+        if current == new {
+            done = true;
+            break;
+        }
+        let mut args = json!({ "path": path, "expected_revision": n["revision"] });
+        if new.is_empty() {
+            args["remove"] = json!([layout::PROPERTY]);
+        } else {
+            args["set"] = json!({ layout::PROPERTY: new.to_value() });
+        }
+        // Another property may change meanwhile (Obsidian): read again and compare again.
+        if crate::scratchpad::write(app, &path, "update_properties", args)
+            .await?
+            .is_some()
+        {
+            done = true;
+            break;
+        }
+    }
+    if !done {
+        return Err(ApiError::new(
+            409,
+            "changed",
+            "your profile keeps changing elsewhere; try again",
+        ));
+    }
+    {
+        let mut dir = app.people.write().unwrap();
+        if let Some(mut p) = dir.by_handle(&m.handle).cloned() {
+            p.channel_layout = new.clone();
+            dir.add(p);
+        }
+    }
+    app.emit(Event::Participant {
+        handle: m.handle.clone(),
+    });
+    Ok(new.to_value())
 }
 
 // --- extractors ---------------------------------------------------------------

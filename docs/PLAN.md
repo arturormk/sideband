@@ -428,7 +428,7 @@ geo: [40.4168, -3.7038, 15]   # latitude, longitude, zoom
 
 - **No predefined fields.** The channel properties editor suggests the keys peer channels
   already use, and for a key their values, and keeps the type peers give a value. Peers are
-  all channels for now; with folders, the channels with the same parent.
+  the channels in the same folder of the editing participant's own layout (D24).
 - **Editing.** Any participant, against the revision they saw (`update_properties`, D13's
   conflict rule), rate-limited as channel changes. Keys: 1–64 letters, digits, spaces, `_`,
   `-`; Sideband's own keys and `geo` are refused. Values: text, number, true/false, date,
@@ -462,6 +462,30 @@ geo: [40.4168, -3.7038, 15]   # latitude, longitude, zoom
   channel change; validate keys, values and `geo`; the `[maps]` configuration; the tile proxy and its cache.
 - **Later, when use asks for it:** maps on other notes (`geo` already means the same
   there), searching channels by area.
+
+### 2.8 Folders and names of one's own (D24)
+
+_Implemented in the server (`server/src/layout.rs`, `PUT /api/me/channel-layout`) and the web
+client (`ChannelTree.tsx`, `layout.ts`) (2026-12-18)._
+
+Each participant files channels in folders of their own and may give a channel a name only
+they see; channels, posts, the API and everyone else keep the real name. It is one property
+of their profile, so Obsidian shows it and it survives with Sideband stopped:
+
+```yaml
+channel_layout:
+  folders: [Kanban, Kanban/Doing, Retail, Retail/Mexico]
+  channels:
+    ccportalmarina: {name: "(2024) ccportalmarina", folder: Retail/Mexico}
+```
+
+- Folders nest at most 3 deep and may be empty. Channels without an entry are at the top
+  level. Names are ordered naturally, so a given name can set a channel's place.
+- The web client's rail shows the tree: drag channels and folders into folders, make, rename
+  or remove a folder (what it holds moves up). The channel's pane sets the name and folder by
+  keyboard. Which folders are closed is kept in the browser.
+- Saved whole, against the layout last seen; a change made elsewhere meanwhile is shown,
+  never overwritten. `sideband rename-channel` carries entries over to the new name.
 
 ## 3. Milestones
 

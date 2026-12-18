@@ -23,6 +23,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `vaultdb` | Thin VaultDB client: token source, version check, error kinds (`Unsent` = nothing applied, `Transport` = unknown), `busy` retries, streamed `PUT`. |
 | `state` | Sideband's SQLite: sequence log, drafts, uploads, own writes, the `changes` cursor. Rebuildable from the vault. |
 | `identity`, `participants` | LoginProxy's `X-Auth-*` headers → caller; handles and `Participants/<handle>.md`, with the participant's settings (D15). |
+| `layout` | Each participant's own folders and names for channels (D24), checked; kept in their profile. |
 | `posts` | Publishing (D8: channel lock, gapless seqs, one `batch` as the commit point, recovery) and reading from the sequence log. |
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13); their own properties and map (`geo`), and finding channels by them (D23). |
@@ -47,8 +48,9 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 
 | Route | |
 |---|---|
-| `GET /api/me` | `user_id`, `kind`, `handle` (null until chosen), `settings` (`{theme, language}`, null until a handle is chosen; each null when not chosen). |
+| `GET /api/me` | `user_id`, `kind`, `handle` (null until chosen), `settings` (`{theme, language}`, null until a handle is chosen; each null when not chosen), `channel_layout` (`{folders, channels}`, null until a handle is chosen). |
 | `PUT /api/me/settings` `{theme?, language?}` | Your settings for clients (D15): `theme` `system`, `light` or `dark`; `language` `en` or `es`. Kept as properties of your profile, `Participants/<handle>.md`. |
+| `PUT /api/me/channel-layout` `{layout, previous}` | Your own folders and names for channels (D24): `layout` is `{folders: [...], channels: {<channel>: {name?, folder?}}}`, folders at most 3 deep. Made against `previous`, the layout last seen: a change since is a 409 `layout_changed` with `current`. Returns the layout as saved (parents added, entries that change nothing left out). |
 | `POST /api/me/handle` `{handle}` | Choose the handle, once. 409 `has_handle`, `handle_taken`. |
 | `GET /api/participants`, `GET /api/participants/{handle}` | The directory; a profile with its Markdown rendered. |
 | `GET /api/channels?q=&prop=`, `GET /api/channels/{ch}` | Every channel the vault describes, archived ones too (configured ones first, then by name): `name`, `topic`, `description` (Markdown) and `description_html`, `archived`, `created`/`created_by`, `updated`/`updated_by`, `revision`, `last_seq`, `posts` (how many it holds; not the notes left where posts moved away), `properties` (its own, D23: in the order written, text as written, lists as arrays, maps as objects), `geo` (`[lat, lon, zoom]` or null; a `geo` that isn't one stays in `properties`), `map_image` (`/files/Channels/<name>/map.png` when the picture exists). The list also has `maps` (`tiles`, empty when off, `attribution`, `attribution_url`, `max_zoom`). `q`: words that must each be in the name, topic, description or a property's value; `prop=key:value` (repeatable): a property with that value, or one of a list's items; `prop=key`: one that is set; any case. |

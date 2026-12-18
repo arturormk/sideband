@@ -30,6 +30,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/me", get(me))
         .route("/api/me/handle", post(choose_handle))
         .route("/api/me/settings", put(set_settings))
+        .route("/api/me/channel-layout", put(set_layout))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
         .route("/api/channels", get(list_channels).post(create_channel))
@@ -125,7 +126,8 @@ async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
         "kind": c.kind.as_str(),
         "handle": p.as_ref().map(|p| p.handle.clone()),
         "joined": p.as_ref().map(|p| p.joined.clone()),
-        "settings": p.map(|p| p.settings()),
+        "settings": p.as_ref().map(|p| p.settings()),
+        "channel_layout": p.map(|p| p.channel_layout.to_value()),
     }))
 }
 
@@ -135,6 +137,14 @@ async fn set_settings(
     Json(i): Json<participants::SettingsInput>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(participants::set_settings(&app, &m, i).await?))
+}
+
+async fn set_layout(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<participants::LayoutInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(participants::set_layout(&app, &m, i).await?))
 }
 
 #[derive(Deserialize)]

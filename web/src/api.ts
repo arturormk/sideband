@@ -11,6 +11,20 @@ export interface Me {
   joined: string | null
   /** Null until a handle is chosen: they live in the profile. */
   settings: Settings | null
+  /** Their own folders and names for channels (D24); null until a handle is chosen. */
+  channel_layout: ChannelLayout | null
+}
+
+/** How a participant files and names a channel for themselves (D24). */
+export interface LayoutEntry {
+  name?: string
+  folder?: string
+}
+
+export interface ChannelLayout {
+  /** Every folder, parents included, even empty ones; at most 3 deep. */
+  folders: string[]
+  channels: Record<string, LayoutEntry>
 }
 
 export interface Participant {
@@ -324,6 +338,9 @@ export const encodePath = (p: string) => p.split('/').map(enc).join('/')
 export const api = {
   me: () => request<Me>('GET', '/api/me'),
   saveSettings: (s: Partial<Settings>) => request<Settings>('PUT', '/api/me/settings', s),
+  /** Made against the layout last seen: a change made since is a 409 `layout_changed` with `current`. */
+  saveLayout: (layout: ChannelLayout, previous: ChannelLayout) =>
+    request<ChannelLayout>('PUT', '/api/me/channel-layout', { layout, previous }),
   chooseHandle: (handle: string) => request<{ handle: string }>('POST', '/api/me/handle', { handle }),
   participants: () => request<{ participants: Participant[] }>('GET', '/api/participants'),
   profile: (h: string) => request<Profile>('GET', `/api/participants/${enc(h)}`),

@@ -382,6 +382,41 @@ await page.locator('.rail').getByRole('link', { name: /^design-review/ }).click(
 await page.locator('.channel-about .channel-name', { hasText: /^design-review$/ }).waitFor()
 if ((await about.getAttribute('aria-pressed')) !== 'true') problems.push('About this channel should stay pressed for the new channel')
 
+// Your own folders and names for channels (D24): in your profile, seen by you only.
+await page.getByRole('button', { name: 'New folder (only you see it)' }).click()
+await page.locator('.rail').getByLabel('Folder name').fill('2024')
+await page.locator('.rail').getByLabel('Folder name').press('Enter')
+const folder2024 = page.locator('.rail .folder', { has: page.getByRole('button', { name: '2024', exact: true }) })
+await folder2024.waitFor()
+await page.getByLabel('Name shown to you').fill('(2024) Design')
+await page.locator('.own-name').getByRole('button', { name: 'Save' }).click()
+await page.locator('.channel-head h1', { hasText: '(2024) Design' }).waitFor()
+await page.locator('.channel-head .real-name', { hasText: 'design-review' }).waitFor()
+await page.locator('.own-place').getByLabel('Folder').selectOption('2024')
+await folder2024.getByRole('link', { name: /^\(2024\) Design/ }).waitFor()
+// Dragged into the folder; a subfolder; then the folder removed: what was in it moves up.
+await page.locator('.rail').getByRole('link', { name: /^general/ }).dragTo(folder2024.locator('.folder-row'))
+await folder2024.getByRole('link', { name: /^general/ }).waitFor()
+await folder2024.locator('.folder-row').hover()
+await page.getByRole('button', { name: 'New folder in 2024' }).click()
+await page.locator('.rail').getByLabel('Folder name').fill('Doing')
+await page.locator('.rail').getByLabel('Folder name').press('Enter')
+await folder2024.getByRole('button', { name: 'Doing', exact: true }).waitFor()
+await step('17b-own-folders')
+{
+  const profile = readFileSync(`${WORK}/vault/Participants/arturo.md`, 'utf8')
+  if (!/channel_layout:/.test(profile) || !profile.includes('2024/Doing') || !profile.includes('(2024) Design'))
+    problems.push(`the layout should be in the profile:\n${profile}`)
+}
+page.once('dialog', (d) => d.accept())
+await folder2024.locator('.folder-row').first().hover()
+await page.getByRole('button', { name: 'Remove the folder 2024' }).click()
+await page.locator('.rail .channel-tree > li > a', { hasText: 'general' }).waitFor()
+await page.locator('.rail').getByRole('button', { name: 'Doing', exact: true }).waitFor()
+await page.getByLabel('Name shown to you').fill('')
+await page.locator('.own-name').getByRole('button', { name: 'Save' }).click()
+await page.locator('.channel-head h1', { hasText: /^design-review$/ }).waitFor()
+
 // Archived: listed apart, readable, closed to new posts.
 await page.getByRole('button', { name: 'Archive' }).click()
 await page.locator('.archived-note').waitFor()

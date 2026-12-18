@@ -4,9 +4,21 @@ import { useState, type FormEvent } from 'react'
 import { api, ApiError, type Channel, type MoveResult, type Post as PostT } from './api'
 import { go } from './route'
 import { plural, t } from './i18n'
+import { byName } from './layout'
 
-export function MovePost({ post, channels }: { post: PostT; channels: Channel[] }) {
-  const targets = channels.filter((c) => !c.archived && c.name !== post.channel)
+export function MovePost({
+  post,
+  channels,
+  label = (name) => name,
+}: {
+  post: PostT
+  channels: Channel[]
+  /** The name the participant gives a channel (D24). */
+  label?: (name: string) => string
+}) {
+  const targets = channels
+    .filter((c) => !c.archived && c.name !== post.channel)
+    .sort((a, b) => byName(label(a.name), label(b.name)))
   const [to, setTo] = useState(targets[0]?.name ?? '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,7 +70,8 @@ export function MovePost({ post, channels }: { post: PostT; channels: Channel[] 
         <select value={to} onChange={(e) => setTo(e.target.value)} autoFocus>
           {targets.map((c) => (
             <option key={c.name} value={c.name}>
-              {c.name}
+              {label(c.name)}
+              {label(c.name) !== c.name ? ` [${c.name}]` : ''}
               {c.topic ? ` (${c.topic})` : ''}
             </option>
           ))}

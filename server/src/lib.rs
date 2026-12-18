@@ -14,6 +14,7 @@ pub mod edits;
 pub mod files;
 pub mod follow;
 pub mod identity;
+pub mod layout;
 pub mod moves;
 pub mod names;
 pub mod participants;

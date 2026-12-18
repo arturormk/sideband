@@ -2034,6 +2034,130 @@ async fn settings_live_in_the_profile() {
 }
 
 #[tokio::test]
+async fn channel_layouts_are_each_participants_own() {
+    let Some(v) = vault("layout").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    let put = |user: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::PUT,
+                "/api/me/channel-layout",
+                Some(user),
+                Some(body),
+            )
+            .await
+        }
+    };
+    assert_eq!(
+        put(ARTURO, json!({ "layout": {}, "previous": null }))
+            .await
+            .status,
+        403
+    );
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let me = |user: &'static str| {
+        let r = r.clone();
+        async move {
+            call(&r, Method::GET, "/api/me", Some(user), None)
+                .await
+                .json()
+        }
+    };
+    let empty = json!({ "folders": [], "channels": {} });
+    assert_eq!(me(ARTURO).await["channel_layout"], empty);
+
+    let layout = json!({
+        "folders": ["Kanban/Doing", "Kanban/Done"],
+        "channels": { "general": { "name": "(1) General", "folder": "Kanban/Doing" } }
+    });
+    let x = put(ARTURO, json!({ "layout": layout, "previous": empty })).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let saved = json!({
+        "folders": ["Kanban", "Kanban/Doing", "Kanban/Done"],
+        "channels": { "general": { "name": "(1) General", "folder": "Kanban/Doing" } }
+    });
+    assert_eq!(x.json(), saved);
+    assert_eq!(me(ARTURO).await["channel_layout"], saved);
+    // Nobody else's view changes, and channels keep their names.
+    assert_eq!(me(AGENT).await["channel_layout"], empty);
+    let chans = call(&r, Method::GET, "/api/channels", Some(AGENT), None)
+        .await
+        .json();
+    assert!(
+        chans["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "general")
+    );
+
+    // Refused: too deep, a bad channel name, unknown keys.
+    for bad in [
+        json!({ "folders": ["a/b/c/d"] }),
+        json!({ "channels": { "No Such": { "name": "x" } } }),
+        json!({ "channels": { "general": { "colour": "red" } } }),
+    ] {
+        let x = put(ARTURO, json!({ "layout": bad, "previous": saved })).await;
+        assert_eq!(x.status, 400, "{bad}: {}", x.json());
+    }
+    // Made against a layout that has changed since: the current one comes back.
+    let x = put(ARTURO, json!({ "layout": empty, "previous": empty })).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "layout_changed");
+    assert_eq!(x.json()["error"]["current"], saved);
+
+    // In the vault, readable and editable in Obsidian.
+    let n = app
+        .db
+        .call("read_note", json!({ "path": "Participants/arturo.md" }))
+        .await
+        .unwrap();
+    let content = n["content"].as_str().unwrap();
+    assert!(
+        content.contains("channel_layout:") && content.contains("(1) General"),
+        "{content}"
+    );
+    let mut ev = app.events.subscribe();
+    app.db
+        .write(
+            "update_properties",
+            json!({ "path": "Participants/arturo.md", "expected_revision": n["revision"],
+                    "set": { "channel_layout": { "folders": ["Mine", "a/b/c/d"] } } }),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Participant { handle }) = ev.recv().await
+                && handle == "arturo"
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("participant event");
+    // What is valid counts.
+    let mine = json!({ "folders": ["Mine"], "channels": {} });
+    assert_eq!(me(ARTURO).await["channel_layout"], mine);
+
+    // Emptied: the property goes.
+    let x = put(ARTURO, json!({ "layout": {}, "previous": mine })).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let n = app
+        .db
+        .call("read_note", json!({ "path": "Participants/arturo.md" }))
+        .await
+        .unwrap();
+    assert!(!n["content"].as_str().unwrap().contains("channel_layout"));
+}
+
+#[tokio::test]
 async fn channels_are_renamed_offline() {
     let Some(v) = vault("rename").await else {
         return;
@@ -2119,6 +2243,17 @@ async fn channels_are_renamed_offline() {
         .as_str()
         .unwrap()
         .to_string();
+    // Arturo files the channel in a folder of his own, under a name of his own (D24).
+    let x = call(
+        &r,
+        Method::PUT,
+        "/api/me/channel-layout",
+        Some(ARTURO),
+        Some(json!({ "previous": null,
+            "layout": { "channels": { "mall-a": { "name": "(2024) Mall A", "folder": "Malls" } } } })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
     // A note of someone else's linking to a post of the channel.
     app.db
         .write(
@@ -2186,6 +2321,11 @@ async fn channels_are_renamed_offline() {
     );
     assert_eq!(c["last_seq"], 4);
     assert_eq!(c["posts"], 3);
+    // Arturo's own layout follows the channel (D24).
+    assert_eq!(
+        get("/api/me".into()).await["channel_layout"]["channels"],
+        json!({ "mall-b": { "name": "(2024) Mall A", "folder": "Malls" } })
+    );
 
     let posts = get("/api/channels/mall-b/posts".into()).await;
     let seqs: Vec<(i64, bool)> = posts["posts"]

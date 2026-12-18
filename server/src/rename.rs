@@ -10,7 +10,8 @@
 //! 2. Properties naming the old channel set to the new one, in `batch`es: `name` in
 //!    `_channel.md` (with `renamed_from` and `renamed`), `channel` in its posts, moved-post
 //!    notes, posts' earlier versions (D17) and scratchpads, `moved_to_channel` in notes left in other channels, and
-//!    `moved_from` in posts moved out of it.
+//!    `moved_from` in posts moved out of it; participants' own layouts (D24) carry its entry
+//!    over to the new name.
 //! 3. The sequence log, drafts and uploads in Sideband's state, in one transaction.
 //!
 //! Each write's revision is recorded as Sideband's own, so the server, following `changes`
@@ -25,6 +26,7 @@ use crate::app::now;
 use crate::channels::{TYPE, path_of};
 use crate::config::Config;
 use crate::edits::VERSION;
+use crate::layout;
 use crate::moves::MOVED;
 use crate::names::check_channel;
 use crate::posts::channel_dir;
@@ -114,6 +116,29 @@ async fn property_plan(
         }
         if !set.is_empty() {
             plan.insert(path.to_string(), (s(1).to_string(), set));
+        }
+    }
+    // Participants' own layouts (D24) know the channel by name too.
+    let rows = db
+        .query_all(
+            "SELECT path, revision, properties FROM documents
+             WHERE folder = :folder AND type = 'sideband-participant' AND path > :after
+             ORDER BY path",
+            json!({ "folder": crate::participants::FOLDER }),
+        )
+        .await?;
+    for r in rows {
+        let props: Value = match &r[2] {
+            Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
+            v => v.clone(),
+        };
+        let (l, _) = layout::parse(&props[layout::PROPERTY]);
+        if let (Some(l), Some(path), Some(rev)) =
+            (l.renamed(old, new), r[0].as_str(), r[1].as_str())
+        {
+            let mut set = serde_json::Map::new();
+            set.insert(layout::PROPERTY.into(), l.to_value());
+            plan.insert(path.to_string(), (rev.to_string(), set));
         }
     }
     Ok(plan)

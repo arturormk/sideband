@@ -3,7 +3,7 @@
 // rename it offline, D16). A change made
 // elsewhere since you opened the form is shown, never overwritten. Its own properties and its
 // map (D23) are shown and changed here too.
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent, type ReactNode } from 'react'
 import { api, ApiError, type Channel, type Geo, type Kind, type Maps } from './api'
 import { Properties, PropertiesEditor } from './ChannelProperties'
 import { Html, type Opener } from './Html'
@@ -90,10 +90,14 @@ export function ChannelAbout({
   openProfile,
   onChanged,
   onFind,
+  own,
 }: {
   channel: Channel
-  /** The channels whose properties the editor suggests (D23): all of them, for now. */
+  /** The channels whose properties the editor suggests (D23): those in the same folder of the
+   * participant's own layout (D24); all of them when it has none. */
   peers: Channel[]
+  /** The participant's own name and folder for it (D24). */
+  own?: ReactNode
   maps: Maps | null
   kinds: Map<string, Kind>
   open: Opener
@@ -192,6 +196,7 @@ export function ChannelAbout({
       )}
       {mapError && <p role="alert" className="error">{mapError}</p>}
       <Properties channel={channel} onFind={onFind} />
+      {own}
       <dl className="facts">
         {channel.created && (
           <>

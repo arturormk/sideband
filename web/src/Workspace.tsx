@@ -1,10 +1,12 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
 // of every channel), and a side pane for the scratchpad or whatever was opened.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { api, ApiError, encodePath, type Channel, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react'
+import { api, ApiError, encodePath, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
 import { Documents } from './Documents'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
+import { ChannelTree, OwnPlace, type Naming } from './ChannelTree'
+import { EMPTY, byName, folderOf, shownName } from './layout'
 import { Composer } from './Composer'
 import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
@@ -153,12 +155,49 @@ export function Workspace({
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
+  // Your own folders and names for channels (D24), as last saved; changes show at once and are
+  // saved one after another, each against the one before.
+  const [layout, setLayout] = useState<ChannelLayout>(me.channel_layout ?? EMPTY)
+  const savedLayout = useRef<ChannelLayout>(me.channel_layout ?? EMPTY)
+  const saving = useRef<Promise<boolean>>(Promise.resolve(true))
+  const [naming, setNaming] = useState<Naming | null>(null)
+  useEffect(() => {
+    // Changed in another tab, or in the vault.
+    const l = me.channel_layout ?? EMPTY
+    savedLayout.current = l
+    setLayout(l)
+  }, [me.channel_layout])
+  const saveLayout = useCallback((l: ChannelLayout): Promise<boolean> => {
+    setLayout(l)
+    const run = async () => {
+      try {
+        const saved = await api.saveLayout(l, savedLayout.current)
+        savedLayout.current = saved
+        setLayout(saved)
+        return true
+      } catch (err) {
+        const x = err as ApiError
+        if (x.kind === 'layout_changed' && x.extra.current) {
+          savedLayout.current = x.extra.current as ChannelLayout
+          setProblem(t('Your folders were changed elsewhere (in another tab, or in the vault): here they are as they are now. Make your change again.'))
+        } else setProblem(x.message)
+        setLayout(savedLayout.current)
+        return false
+      }
+    }
+    const next = saving.current.then(run)
+    saving.current = next
+    return next
+  }, [])
+  const label = useCallback((name: string) => shownName(layout, name), [layout])
+
   const listed = found ? channels.filter((c) => found.has(c.name)) : channels
   const active = listed.filter((c) => !c.archived)
   const archived = listed.filter((c) => c.archived)
   const onRecent = route.page === 'recent'
   const onDocuments = route.page === 'channel' && route.documents
   const firstActive = active[0]?.name
+  const byLabel = (a: Channel, b: Channel) => byName(label(a.name), label(b.name))
   const channel =
     route.page === 'channel' ? route.channel : onRecent ? null : (lastChannel ?? firstActive ?? null)
 
@@ -182,7 +221,15 @@ export function Workspace({
     const timer = setTimeout(() => {
       api
         .channels({ q: find.q, props: find.prop ? [find.prop] : [] })
-        .then((r) => !gone && setFound(new Set(r.channels.map((c) => c.name))))
+        .then((r) => {
+          if (gone) return
+          const names = new Set(r.channels.map((c) => c.name))
+          // The names you give channels find them too (D24).
+          const q = find.q.trim().toLowerCase()
+          if (q && !find.prop)
+            for (const [ch, e] of Object.entries(layout.channels)) if (e.name?.toLowerCase().includes(q)) names.add(ch)
+          setFound(names)
+        })
         .catch((e: ApiError) => !gone && setProblem(e.message))
     }, 200)
     return () => {
@@ -190,7 +237,7 @@ export function Workspace({
       clearTimeout(timer)
     }
     // Again when channels change: a new property value may now match.
-  }, [looking, find, channels])
+  }, [looking, find, channels, layout])
 
   useEffect(() => {
     loadChannels()
@@ -358,17 +405,20 @@ export function Workspace({
   const current = channels.find((c) => c.name === channel)
   const shownChannel = pane.kind === 'channel' ? channels.find((c) => c.name === pane.name) : undefined
 
-  const channelLink = (c: Channel) => (
+  const channelLink = (c: Channel, drag?: (e: DragEvent) => void) => (
     <li key={c.name}>
       <a
         href={channelUrl(c.name)}
+        draggable={!!drag}
+        onDragStart={drag}
+        title={label(c.name) !== c.name ? c.name : undefined}
         aria-current={c.name === channel ? 'page' : undefined}
         onClick={(e) => {
           e.preventDefault()
           go(channelUrl(c.name))
         }}
       >
-        <span className="name">{c.name}</span>
+        <span className="name">{label(c.name)}</span>
         {c.posts > 0 && (
           <span className="count" title={t(c.posts === 1 ? '{n} post' : '{n} posts', { n: c.posts })}>
             {c.posts}
@@ -405,6 +455,14 @@ export function Workspace({
             <h2>{t('Channels')}</h2>
             <button
               className="quiet add"
+              aria-label={t('New folder (only you see it)')}
+              title={t('New folder (only you see it)')}
+              onClick={() => setNaming({ kind: 'new', parent: '' })}
+            >
+              <span aria-hidden="true">⊞</span>
+            </button>
+            <button
+              className="quiet add"
               aria-label={t('New channel')}
               title={t('New channel')}
               aria-pressed={paneOpen && pane.kind === 'new-channel'}
@@ -435,11 +493,25 @@ export function Workspace({
             )}
           </div>
           {found && listed.length === 0 && <p className="hint rail-none">{t('No channel matches.')}</p>}
-          <ul>{active.map(channelLink)}</ul>
+          {found ? (
+            <ul>{[...active].sort(byLabel).map((c) => channelLink(c))}</ul>
+          ) : (
+            <ChannelTree
+              layout={layout}
+              channels={active.map((c) => c.name)}
+              naming={naming}
+              setNaming={setNaming}
+              onLayout={(l) => void saveLayout(l)}
+              channelLink={(name, _label, drag) => {
+                const c = channels.find((x) => x.name === name)
+                return c ? channelLink(c, drag) : null
+              }}
+            />
+          )}
           {archived.length > 0 && (
             <details className="archived" open={!!current?.archived || undefined}>
               <summary>{t('Archived ({n})', { n: archived.length })}</summary>
-              <ul>{archived.map(channelLink)}</ul>
+              <ul>{[...archived].sort(byLabel).map((c) => channelLink(c))}</ul>
             </details>
           )}
           <h2>{t('People and agents')}</h2>
@@ -482,7 +554,12 @@ export function Workspace({
             </>
           ) : (
             <>
-              <h1 className="channel-name">{channel ?? ''}</h1>
+              <h1 className="channel-name">{channel ? label(channel) : ''}</h1>
+              {channel && label(channel) !== channel && (
+                <span className="real-name" title={t('Everyone else, and every agent, knows it by this name.')}>
+                  {channel}
+                </span>
+              )}
               {current?.archived && <span className="badge">{t('archived')}</span>}
               {current?.topic && <p className="topic">{current.topic}</p>}
               {channel && (
@@ -659,7 +736,8 @@ export function Workspace({
                 <ChannelAbout
                   key={shownChannel.name}
                   channel={shownChannel}
-                  peers={channels}
+                  peers={channels.filter((c) => folderOf(layout, c.name) === folderOf(layout, shownChannel.name))}
+                  own={<OwnPlace key={`${shownChannel.name}:${layout.channels[shownChannel.name]?.name ?? ''}`} channel={shownChannel.name} layout={layout} onLayout={saveLayout} />}
                   maps={maps}
                   onFind={(key, value) => setFind({ q: '', prop: [key, value] })}
                   kinds={kinds}
@@ -673,7 +751,7 @@ export function Workspace({
             {pane.kind === 'settings' && (
               <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
             )}
-            {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} />}
+            {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} label={label} />}
             {pane.kind === 'remove' && <RemoveAttachments key={pane.post.id} post={pane.post} onRemoved={showEdited} />}
             {pane.kind === 'delete' && <DeletePost key={pane.post.id} post={pane.post} onDeleted={showEdited} />}
             {pane.kind === 'new-channel' && (
