@@ -27,7 +27,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ulid = "1"
+ulid = "3"
 url = "2"
 
 [dev-dependencies]
