@@ -27,11 +27,16 @@ token_file = "$W/vault/.vaultdb/server.token"
 socket = "$W/run/http.sock"
 state = "$W/state/state.sqlite"
 web = "$ROOT/web/dist"
+[maps]
+tiles = "http://127.0.0.1:8833/{z}/{x}/{y}.png"
+contact = "https://sideband.example/e2e"
 [dev]
 listen = "127.0.0.1:8832"
 user_id = "11111111-1111-4111-8111-111111111111"
 TOML
 
+# A stand-in tile server: never OpenStreetMap's from a test. It logs each request it gets.
+python3 "$ROOT/web/e2e/tile_stub.py" 8833 "$W/tiles.log" > /dev/null 2>&1 & echo $! >> "$W/pids"
 vaultdb -C "$W/vault" serve --port 8831 > "$W/vaultdb.log" 2>&1 & echo $! >> "$W/pids"
 for _ in $(seq 50); do [ -f "$W/vault/.vaultdb/server.token" ] && break; sleep 0.1; done
 target/release/sideband serve -c "$W/sideband.toml" > "$W/sideband.log" 2>&1 & echo $! >> "$W/pids"

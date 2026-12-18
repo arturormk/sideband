@@ -6,6 +6,7 @@ const ROOT = resolve(import.meta.dirname, '../..')
 const WORK = `${ROOT}/target/web-e2e`
 const { chromium } = createRequire(`${resolve(ROOT, process.env.PLAYWRIGHT_DIR ?? 'target/spike4/web')}/`)('playwright-core')
 import http from 'node:http'
+import { readFileSync } from 'node:fs'
 
 const BASE = 'http://127.0.0.1:8832'
 const SOCK = `${WORK}/run/http.sock`
@@ -247,13 +248,12 @@ await page.getByRole('button', { name: 'Stop finding by holding' }).click()
 await page.getByRole('searchbox', { name: /Find channels/ }).fill('')
 await page.locator('.rail').getByRole('link', { name: /^general/ }).waitFor()
 
-// Its map: tiles from the configured server (OpenStreetMap's, answered here), which the
-// page's CSP allows and nothing else; a place from coordinates or a map link, then the view.
+// Its map: tiles from Sideband, which fetches them from the tile server (a stand-in here,
+// run.sh) and caches them; the page's CSP allows images from itself only.
 const csp = (await (await fetch(`${BASE}/`)).headers.get('content-security-policy')) ?? ''
-if (!/img-src 'self' data: blob: https:\/\/tile\.openstreetmap\.org;/.test(csp)) problems.push(`CSP: ${csp}`)
-const TILE = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+if (!/img-src 'self' data: blob:;/.test(csp)) problems.push(`CSP: ${csp}`)
 let tiles = 0
-await page.route('https://tile.openstreetmap.org/**', (r) => { tiles++; r.fulfill({ status: 200, contentType: 'image/png', body: TILE }) })
+page.on('request', (r) => { if (/\/tiles\/\d+\/\d+\/\d+\.png$/.test(r.url()) && r.url().startsWith(BASE)) tiles++ })
 await page.getByRole('button', { name: 'Add a map' }).click()
 await page.locator('.map-view.leaflet-container').waitFor()
 await page.getByRole('textbox', { name: 'Go to a place' }).fill('40.4168, -3.7038')
@@ -263,6 +263,12 @@ await page.getByRole('button', { name: 'Save this location' }).click()
 await page.getByRole('button', { name: 'Update location' }).waitFor()
 const geoOf = async () => JSON.parse(await asAgent(AGENT, 'GET', '/api/channels/design-review')).geo
 if (JSON.stringify(await geoOf()) !== '[40.4168,-3.7038,15]') problems.push(`geo: ${JSON.stringify(await geoOf())}`)
+// …and as a picture in the vault, for Obsidian and offline.
+const { existsSync } = await import('node:fs')
+const picture = `${WORK}/vault/Channels/design-review/map.png`
+for (let i = 0; i < 50 && !existsSync(picture); i++) await page.waitForTimeout(100)
+if (!existsSync(picture)) problems.push('no map.png in the vault')
+else if (!readFileSync(picture).subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) problems.push('map.png is no PNG')
 await page.locator('.leaflet-marker-pane, .leaflet-overlay-pane path.map-marker').first().waitFor()
 await page.getByRole('textbox', { name: 'Go to a place' }).fill('https://www.openstreetmap.org/#map=12/41.3874/2.1686')
 await page.getByRole('button', { name: 'Go', exact: true }).click()
@@ -284,10 +290,17 @@ await page.mouse.up()
 await page.waitForFunction(() => [...document.querySelectorAll('.channel-map button')].some((b) => b.textContent === 'Update location' && !b.disabled), null, { timeout: 5000 })
   .catch(() => problems.push('a panned map should be storable'))
 await step('16c-channel-map')
-if (tiles === 0) problems.push('no map tiles were requested')
+if (tiles === 0) problems.push('no map tiles were requested from Sideband')
+const upstream = readFileSync(`${WORK}/tiles.log`, 'utf8').trim().split('\n').filter(Boolean)
+if (!upstream.length || upstream.some((l) => !l.includes('Sideband/'))) problems.push(`tile server saw: ${upstream.slice(0, 3)}`)
+if (new Set(upstream.map((l) => l.split(' ')[0])).size !== upstream.length) problems.push('a tile was fetched from the tile server twice')
+const box = await page.locator('.map-view').boundingBox()
+if (box.width > 400 || box.height > 400) problems.push(`the map is ${box.width}×${box.height}, more than 400×400`)
 await page.getByRole('button', { name: 'Remove the map' }).click()
 await page.getByRole('button', { name: 'Add a map' }).waitFor()
 if ((await geoOf()) !== null) problems.push('the map should be removed')
+for (let i = 0; i < 50 && existsSync(picture); i++) await page.waitForTimeout(100)
+if (existsSync(picture)) problems.push('map.png should go with the map')
 
 // Recent: every channel, newest first, live; a reply goes to the post's channel.
 await page.getByRole('link', { name: 'Recent' }).click()
@@ -327,7 +340,6 @@ const shown = await page.locator('.channel .stream .post .seq').allTextContents(
 if (await page.locator('.channel .stream').count() !== 1 || shown.join() !== '1,2,3') problems.push(`after switching channels the stream shows ${shown.join()}`)
 
 // Settings: dark and Spanish, kept in the profile in the vault, back after a reload.
-const { readFileSync } = await import('node:fs')
 await page.getByRole('button', { name: 'Settings', exact: true }).click()
 await page.getByRole('radio', { name: 'Dark' }).check()
 await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')

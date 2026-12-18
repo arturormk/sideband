@@ -20,7 +20,9 @@ use tokio_stream::wrappers::BroadcastStream;
 use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
-use crate::{channels, documents, files, names, participants, posts, scratchpad, uploads, web};
+use crate::{
+    channels, documents, files, names, participants, posts, scratchpad, tiles, uploads, web,
+};
 
 pub fn router(app: Shared) -> Router {
     let api = Router::new()
@@ -71,6 +73,7 @@ pub fn router(app: Shared) -> Router {
     Router::new()
         .merge(api)
         .route("/files/{*path}", get(files::get_file).head(files::get_file))
+        .route("/tiles/{z}/{x}/{y}", get(tiles::get_tile))
         .route(
             "/uploads",
             post(uploads::tus_create)

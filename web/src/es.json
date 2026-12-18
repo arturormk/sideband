@@ -338,5 +338,6 @@
   "{key} is Sideband’s own: choose another name.": "{key} es propia de Sideband: elige otro nombre.",
   "{key} is there twice.": "{key} está dos veces.",
   "{key}: not a number": "{key}: no es un número",
-  "{key}: one line": "{key}: una sola línea"
+  "{key}: one line": "{key}: una sola línea",
+  "Map of {place}": "Mapa de {place}"
 }

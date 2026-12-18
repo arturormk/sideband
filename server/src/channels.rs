@@ -280,6 +280,7 @@ fn to_json(app: &App, c: &Channel) -> ApiResult<Value> {
         "revision": c.revision,
         "properties": c.properties,
         "geo": c.geo.map(Geo::to_json),
+        "map_image": crate::snapshot::url_of(app, &c.name),
         "last_seq": app.st.last_seq(&c.name)?,
         "posts": app.st.post_count(&c.name)?,
     }))
@@ -360,10 +361,16 @@ fn texts_of(v: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// How the web client draws channel maps (D23); `tiles` is empty when maps are off.
+/// How the web client draws channel maps (D23): tiles come from Sideband (`tiles`); `tiles` is
+/// empty when maps are off.
 fn maps(app: &App) -> Value {
     let m = &app.cfg.maps;
-    json!({ "tiles": m.tiles, "attribution": m.attribution,
+    let tiles = if app.tiles.is_some() {
+        "/tiles/{z}/{x}/{y}.png"
+    } else {
+        ""
+    };
+    json!({ "tiles": tiles, "attribution": m.attribution,
             "attribution_url": m.attribution_url, "max_zoom": m.max_zoom })
 }
 
@@ -759,6 +766,9 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
     .flatten()
     .collect();
     tracing::info!("{} changed channel {name}: {}", m.handle, what.join(", "));
+    if what_geo.is_some() {
+        app.redraw_map(name);
+    }
     app.emit(Event::Channel { name: name.into() });
     let mut v = to_json(app, &c)?;
     v["changed"] = json!(true);

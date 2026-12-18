@@ -162,11 +162,16 @@ The port must differ from every other vault's, and appears in both files: as
   channel.
 - `[limits]`: posts, scratchpad edits and channel changes per minute and participant, how
   many hours an unpublished draft keeps its uploads, and the largest post body.
-- `[maps]`: where channel maps get their tiles (D23), OpenStreetMap's by default. Each
-  viewer's browser fetches them directly, so the tile server sees their address and the places
-  they look at, and OpenStreetMap's tile policy asks for light use (a Sideband vault is). For a
-  private vault, set `tiles` to your own tile server (one host, `{z}`, `{x}`, `{y}`; the
-  page's CSP allows images from it) or to `""` to turn maps off.
+- `[maps]`: where channel maps get their tiles (D23), OpenStreetMap's by default. Sideband
+  fetches them and caches them (`cache`, by default `tiles/` beside the state file, at most
+  `cache_mb`); browsers only ask Sideband, so the tile server never sees viewers. **Set
+  `contact`** to a URL or email address where the tile server's operators can reach you:
+  OpenStreetMap's tile usage policy asks for an identifiable client, and blocks ones it can't
+  identify; by default it is Sideband's home page. Set `tiles` to another tile server (one host, `{z}`, `{x}`, `{y}`) or to `""` to
+  turn maps off. The cache may be deleted at any time (with the server stopped, or not):
+  tiles are fetched again. Each channel's map is also kept in the vault as a picture,
+  `Channels/<name>/map.png` (400 × 400, with the attribution), drawn again when its view
+  changes, so maps can be seen in Obsidian and offline.
 
 Never add a `[dev]` section on this server: a dev listener makes every request on it act as
 one user, with no sign-in.

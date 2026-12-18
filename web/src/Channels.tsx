@@ -180,6 +180,7 @@ export function ChannelAbout({
             key={channel.name}
             geo={channel.geo}
             maps={maps}
+            image={channel.map_image}
             canEdit
             busy={mapBusy}
             onSave={saveGeo}

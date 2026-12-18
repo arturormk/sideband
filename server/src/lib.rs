@@ -23,7 +23,9 @@ pub mod removals;
 pub mod rename;
 pub mod render;
 pub mod scratchpad;
+pub mod snapshot;
 pub mod state;
+pub mod tiles;
 pub mod uploads;
 pub mod vaultdb;
 pub mod web;
@@ -88,4 +90,7 @@ async fn connect(cfg: &Config) -> anyhow::Result<vaultdb::VaultDb> {
 pub fn spawn_background(app: &Shared, cursor: String) {
     tokio::spawn(follow::run(app.clone(), cursor));
     tokio::spawn(uploads::expire_drafts(app.clone()));
+    tokio::spawn(tiles::trim_cache(app.clone()));
+    tokio::spawn(snapshot::run(app.clone()));
+    snapshot::update_all(app);
 }

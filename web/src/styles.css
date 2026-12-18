@@ -1448,10 +1448,12 @@ button.chip,
 .channel-map {
   display: grid;
   gap: 0.5rem;
+  max-width: 400px;
 }
 .map-view {
   aspect-ratio: 1;
   width: 100%;
+  max-width: 400px;
   border: 1px solid var(--rule);
   border-radius: 6px;
   background: var(--wash);

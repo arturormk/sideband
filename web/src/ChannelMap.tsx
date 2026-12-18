@@ -3,9 +3,10 @@
 // stored one with "Reset", or removes the map. A place is found by panning, by pasting
 // coordinates or a map link, or with the browser's location: no geocoding service.
 //
-// Tiles come from the server's configured URL (OpenStreetMap's by default); the page's CSP
-// allows images from it and nothing else. With no URL, maps are off: the coordinates and a link
-// are shown instead.
+// Tiles come from Sideband (`/tiles/…`), which fetches them from the configured tile server
+// (OpenStreetMap's by default) and caches them: browsers never ask the tile server. With maps
+// off, the coordinates and a link are shown instead. The map is at most 400 × 400 px, and
+// loads tiles only when it stops moving, so a view costs a few tiles.
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -21,6 +22,7 @@ const escape = (s: string) =>
 export default function ChannelMap({
   geo,
   maps,
+  image,
   canEdit,
   busy,
   onSave,
@@ -29,6 +31,8 @@ export default function ChannelMap({
   /** The stored view; null while a map is being added. */
   geo: Geo | null
   maps: Maps
+  /** The map's picture in the vault, shown when maps are off. */
+  image: string | null
   canEdit: boolean
   busy: boolean
   onSave: (g: Geo | null) => void
@@ -51,7 +55,13 @@ export default function ChannelMap({
     const credit = maps.attribution_url
       ? `<a href="${escape(maps.attribution_url)}" target="_blank" rel="noopener noreferrer">${escape(maps.attribution)}</a>`
       : escape(maps.attribution)
-    L.tileLayer(maps.tiles, { maxZoom: maps.max_zoom, attribution: credit }).addTo(m)
+    L.tileLayer(maps.tiles, {
+      maxZoom: maps.max_zoom,
+      attribution: credit,
+      updateWhenIdle: true,
+      updateWhenZooming: false,
+      keepBuffer: 1,
+    }).addTo(m)
     m.attributionControl.setPrefix(false)
     const now = () => {
       const c = m.getCenter().wrap()
@@ -121,6 +131,8 @@ export default function ChannelMap({
     <section className="channel-map" aria-label={t('Map')}>
       {tiles ? (
         <div ref={el} className="map-view" data-testid="map" />
+      ) : image && geo ? (
+        <img className="map-view" src={image} alt={t('Map of {place}', { place: formatGeo(geo) })} />
       ) : (
         <p className="hint">{t('Maps are turned off on this server.')}</p>
       )}

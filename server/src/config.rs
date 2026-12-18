@@ -20,13 +20,12 @@ pub struct Config {
     pub dev: Option<DevConfig>,
 }
 
-/// Where channel maps (`geo`, D23) get their tiles. Viewers' browsers fetch them directly, so
-/// the tile server learns which places they look at.
+/// Where channel maps (`geo`, D23) get their tiles. Sideband fetches and caches them
+/// (`tiles`); browsers only ever ask Sideband.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct MapsConfig {
-    /// A tile URL with `{z}`, `{x}` and `{y}`; empty turns maps off. The page's CSP allows
-    /// images from its origin.
+    /// The tile server's URL, with `{z}`, `{x}` and `{y}`; empty turns maps off.
     pub tiles: String,
     /// Shown on every map, as the tile server's terms ask.
     pub attribution: String,
@@ -34,6 +33,19 @@ pub struct MapsConfig {
     pub attribution_url: String,
     /// The tile server's highest zoom level (at most 19).
     pub max_zoom: u8,
+    /// Where tiles are cached; by default `tiles/` beside the state file.
+    pub cache: Option<PathBuf>,
+    /// The cache's size, in MiB: the oldest tiles go past it.
+    pub cache_mb: u64,
+    /// The least time a tile is kept before it is asked for again, in days (longer when the
+    /// tile server says so).
+    pub min_days: u32,
+    /// Where the tile server's operators can reach whoever runs this server (a URL or an email
+    /// address), sent in the User-Agent. OpenStreetMap's tile policy asks for one. By default
+    /// Sideband's home page.
+    pub contact: String,
+    /// Tiles fetched from the tile server per minute, for the whole server.
+    pub upstream_per_minute: u32,
 }
 
 impl Default for MapsConfig {
@@ -43,23 +55,26 @@ impl Default for MapsConfig {
             attribution: "© OpenStreetMap contributors".into(),
             attribution_url: "https://www.openstreetmap.org/copyright".into(),
             max_zoom: 19,
+            cache: None,
+            cache_mb: 512,
+            min_days: 7,
+            contact: "https://github.com/arturormk/sideband".into(),
+            upstream_per_minute: 120,
         }
     }
 }
 
 impl MapsConfig {
-    /// The tiles' origin (`https://tile.openstreetmap.org`), None when maps are off.
-    pub fn origin(&self) -> Option<String> {
-        if self.tiles.is_empty() {
-            return None;
-        }
-        let u = url::Url::parse(&self.tiles).ok()?;
-        Some(u.origin().ascii_serialization())
-    }
-
     fn check(&self) -> anyhow::Result<()> {
         if self.max_zoom > 19 {
             bail!("[maps] max_zoom: at most 19");
+        }
+        let printable = |s: &str| s.bytes().all(|b| (0x20..0x7f).contains(&b));
+        if self.contact.len() > 200
+            || !printable(&self.contact)
+            || self.contact.contains(['(', ')'])
+        {
+            bail!("[maps] contact: a URL or an email address (plain ASCII, no parentheses)");
         }
         if self.tiles.is_empty() {
             return Ok(());
@@ -73,9 +88,13 @@ impl MapsConfig {
                 bail!("[maps] tiles: needs {p}");
             }
         }
-        let bad = |c: char| c.is_control() || c.is_whitespace() || "'\";\"".contains(c);
-        if self.tiles.chars().any(bad) || self.tiles.contains("{s}") {
-            bail!("[maps] tiles: one host (no {{s}}), no spaces or quotes");
+        if self
+            .tiles
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+            || self.tiles.contains("{s}")
+        {
+            bail!("[maps] tiles: one host (no {{s}}), no spaces");
         }
         if !self.attribution_url.is_empty() {
             let a = url::Url::parse(&self.attribution_url).context("[maps] attribution_url")?;
@@ -130,6 +149,8 @@ pub struct Limits {
     pub max_body_bytes: usize,
     /// Channels created or changed (topic, description, archived) per participant per minute.
     pub channel_changes_per_minute: u32,
+    /// Map tiles per participant per minute, cached or not (D23).
+    pub tiles_per_minute: u32,
 }
 
 impl Default for Limits {
@@ -140,6 +161,7 @@ impl Default for Limits {
             draft_hours: 24,
             max_body_bytes: 1 << 20,
             channel_changes_per_minute: 10,
+            tiles_per_minute: 600,
         }
     }
 }
@@ -228,8 +250,8 @@ mod tests {
         assert_eq!(cfg.socket_mode().unwrap(), 0o660);
         assert!(cfg.dev.is_none());
         assert_eq!(
-            cfg.maps.origin().as_deref(),
-            Some("https://tile.openstreetmap.org")
+            cfg.maps.tiles,
+            "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         );
     }
 
@@ -242,18 +264,25 @@ mod tests {
             );
             toml::from_str::<Config>(&text).unwrap()
         };
-        let off = t("tiles = \"\"");
-        assert!(off.check().is_ok());
-        assert_eq!(off.maps.origin(), None);
-        let own = t("tiles = \"http://127.0.0.1:8080/tiles/{z}/{x}/{y}.png\"");
-        assert!(own.check().is_ok());
-        assert_eq!(own.maps.origin().as_deref(), Some("http://127.0.0.1:8080"));
+        assert!(t("tiles = \"\"").check().is_ok());
+        assert!(
+            t("tiles = \"http://127.0.0.1:8080/tiles/{z}/{x}/{y}.png\"")
+                .check()
+                .is_ok()
+        );
+        assert!(
+            t("contact = \"https://maps.example/contact\"")
+                .check()
+                .is_ok()
+        );
         for bad in [
             "tiles = \"https://tile.example/{z}/{x}.png\"",
             "tiles = \"https://{s}.tile.example/{z}/{x}/{y}.png\"",
             "tiles = \"ftp://tile.example/{z}/{x}/{y}.png\"",
-            "tiles = \"https://tile.example/{z}/{x}/{y}.png; img-src *\"",
+            "tiles = \"https://tile.example/{z}/{x}/{y}.png img-src\"",
             "max_zoom = 22",
+            "contact = \"me (at) example\"",
+            "contact = \"señora@example.com\"",
         ] {
             assert!(t(bad).check().is_err(), "{bad}");
         }

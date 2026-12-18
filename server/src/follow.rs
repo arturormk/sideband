@@ -238,6 +238,7 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
                          it is no longer listed, and its posts stay in the vault"
                     ),
                 }
+                app.redraw_map(name);
                 app.emit(Event::Channel { name: name.into() });
             }
         }

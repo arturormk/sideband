@@ -1431,10 +1431,7 @@ async fn channels_have_properties_and_maps() {
             )
             .await
             .json();
-            assert_eq!(
-                l["maps"]["tiles"],
-                "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            );
+            assert_eq!(l["maps"]["tiles"], "/tiles/{z}/{x}/{y}.png");
             l["channels"]
                 .as_array()
                 .unwrap()
@@ -3328,4 +3325,227 @@ async fn documents_are_chains_of_attachments() {
     assert_eq!(doc["count"], 3, "{doc}");
     assert_eq!(doc["name"], "Plan-v3.md");
     drop(app2);
+}
+
+/// A stand-in tile server: counts requests, remembers the last User-Agent, answers a 1×1 PNG
+/// with an ETag, and `304` to a matching `If-None-Match`.
+async fn tile_server() -> (
+    String,
+    Arc<std::sync::Mutex<(usize, String)>>,
+    tokio::task::JoinHandle<()>,
+) {
+    use axum::http::HeaderMap;
+    const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let seen = Arc::new(std::sync::Mutex::new((0usize, String::new())));
+    let s = seen.clone();
+    let app = Router::new().route(
+        "/{z}/{x}/{y}",
+        axum::routing::get(move |h: HeaderMap| {
+            let s = s.clone();
+            async move {
+                let mut g = s.lock().unwrap();
+                g.0 += 1;
+                g.1 = h["user-agent"].to_str().unwrap().to_string();
+                if h.get("if-none-match").is_some_and(|v| v == "\"t1\"") {
+                    return (StatusCode::NOT_MODIFIED, HeaderMap::new(), Vec::new());
+                }
+                let mut out = HeaderMap::new();
+                out.insert("etag", "\"t1\"".parse().unwrap());
+                out.insert("cache-control", "max-age=0".parse().unwrap());
+                let png = base64::engine::general_purpose::STANDARD
+                    .decode(PNG)
+                    .unwrap();
+                (StatusCode::OK, out, png)
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/{{z}}/{{x}}/{{y}}.png", l.local_addr().unwrap());
+    let h = tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, seen, h)
+}
+
+#[tokio::test]
+async fn map_tiles_are_fetched_once_and_cached() {
+    let Some(v) = vault("tiles").await else {
+        return;
+    };
+    let (upstream, seen, stub) = tile_server().await;
+    let mut cfg = config(&v, "state.sqlite");
+    cfg.maps.tiles = upstream;
+    cfg.maps.contact = "https://maps.example/contact".into();
+    let (app, cursor) = sideband::start(cfg.clone()).await.unwrap();
+    sideband::spawn_background(&app, cursor);
+    let r = sideband::api::router(app.clone());
+    onboard(&r, ARTURO, "arturo").await;
+    let tile = |uri: &'static str, user: Option<&'static str>| {
+        let r = r.clone();
+        async move { send(&r, Method::GET, uri, user, &[], Body::empty()).await }
+    };
+    let list = call(&r, Method::GET, "/api/channels", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(
+        list["maps"]["tiles"], "/tiles/{z}/{x}/{y}.png",
+        "browsers ask Sideband"
+    );
+
+    // Signed in only; tiles that exist only.
+    assert_eq!(tile("/tiles/3/1/2.png", None).await.status, 401);
+    for bad in [
+        "/tiles/3/8/0.png",
+        "/tiles/20/0/0.png",
+        "/tiles/3/1/2",
+        "/tiles/3/x/2.png",
+    ] {
+        assert_eq!(tile(bad, Some(ARTURO)).await.status, 404, "{bad}");
+    }
+    assert_eq!(seen.lock().unwrap().0, 0);
+
+    // Fetched once, identified, cached on disk; browsers may keep it a day.
+    let x = tile("/tiles/3/1/2.png", Some(ARTURO)).await;
+    assert_eq!(x.status, 200);
+    assert_eq!(x.header("content-type"), "image/png");
+    assert_eq!(x.header("cache-control"), "private, max-age=86400");
+    assert!(x.body.starts_with(b"\x89PNG"));
+    {
+        let s = seen.lock().unwrap();
+        assert_eq!(s.0, 1);
+        assert!(s.1.starts_with("Sideband/"), "{}", s.1);
+        assert!(s.1.contains("+https://maps.example/contact"), "{}", s.1);
+    }
+    assert!(v.dir.join("tiles/3/1/2.png").exists());
+    let x = tile("/tiles/3/1/2.png", Some(AGENT)).await;
+    assert_eq!(x.status, 200);
+    assert_eq!(
+        seen.lock().unwrap().0,
+        1,
+        "fresh for min_days, though max-age=0"
+    );
+
+    // A channel's map as a picture in the vault: drawn when the map is set, drawn again when
+    // it moves, removed with it.
+    let png_at = |app: Arc<App>| async move {
+        for _ in 0..100 {
+            if let Some(n) = app.db.read_note("Channels/general/map.png").await.unwrap() {
+                return Some(n["revision"].as_str().unwrap().to_string());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        None
+    };
+    let rev = |r: &Router| {
+        let r = r.clone();
+        async move {
+            call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+                .await
+                .json()["revision"]
+                .clone()
+        }
+    };
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev(&r).await, "geo": [40.4168, -3.7038, 15] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let first = png_at(app.clone()).await.expect("map.png drawn");
+    let c = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(c["map_image"], "/files/Channels/general/map.png");
+    let x = send(
+        &r,
+        Method::GET,
+        "/files/Channels/general/map.png",
+        Some(ARTURO),
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert!(x.body.starts_with(b"\x89PNG"));
+    assert_eq!(&x.body[16..24], &[0, 0, 1, 144, 0, 0, 1, 144], "400 × 400");
+    call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev(&r).await, "geo": [41.3874, 2.1686, 12] })),
+    )
+    .await;
+    let mut redrawn = false;
+    for _ in 0..100 {
+        if png_at(app.clone()).await.is_some_and(|r| r != first) {
+            redrawn = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(redrawn, "map.png drawn again");
+    call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev(&r).await, "geo": null })),
+    )
+    .await;
+    let mut gone = false;
+    for _ in 0..100 {
+        if app
+            .db
+            .read_note("Channels/general/map.png")
+            .await
+            .unwrap()
+            .is_none()
+        {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(gone, "map.png removed with the map");
+    // Sideband's own writes: never flagged as external edits.
+    let mut ev = app.events.subscribe();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while let Ok(e) = ev.try_recv() {
+        assert!(!matches!(e, Event::External { .. }), "{e:?}");
+    }
+
+    // Once stale: revalidated (304, nothing sent again); when the tile server is gone,
+    // the cached tile is still served.
+    let meta = v.dir.join("tiles/3/1/2.json");
+    let stale = |p: &PathBuf| {
+        let mut m: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+        m["fetched"] = json!(0);
+        std::fs::write(p, serde_json::to_vec(&m).unwrap()).unwrap();
+    };
+    stale(&meta);
+    let before = seen.lock().unwrap().0;
+    let x = tile("/tiles/3/1/2.png", Some(ARTURO)).await;
+    assert_eq!(x.status, 200);
+    assert!(x.body.starts_with(b"\x89PNG"));
+    assert_eq!(seen.lock().unwrap().0, before + 1);
+    let m: Value = serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+    assert!(
+        m["fetched"].as_u64().unwrap() > 0,
+        "revalidated: fresh again"
+    );
+    assert_eq!(m["etag"], "\"t1\"");
+    stub.abort();
+    let _ = stub.await;
+    stale(&meta);
+    let x = tile("/tiles/3/1/2.png", Some(ARTURO)).await;
+    assert_eq!(x.status, 200, "stale beats nothing");
+    let x = tile("/tiles/3/2/2.png", Some(ARTURO)).await;
+    assert_eq!(x.status, 502, "never fetched, and the tile server is gone");
+
+    // The cache stays under its size: the oldest tiles go.
+    let t = app.tiles.as_ref().unwrap();
+    let (removed, left) = t.trim(1).unwrap();
+    assert!(removed > 1 && left == 0, "{removed} {left}");
+    assert!(!v.dir.join("tiles/3/1/2.png").exists());
 }

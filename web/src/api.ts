@@ -45,6 +45,8 @@ export interface Channel {
   properties: Record<string, PropertyValue>
   /** Its map: latitude, longitude, zoom. */
   geo: Geo | null
+  /** The map as a picture in the vault (`Channels/<name>/map.png`), when there is one. */
+  map_image: string | null
 }
 
 export type PropertyValue = string | PropertyValue[] | { [k: string]: PropertyValue } | null

@@ -29,15 +29,26 @@ scratchpad_edits_per_minute = 60
 draft_hours = 24
 max_body_bytes = 1048576
 channel_changes_per_minute = 10
+tiles_per_minute = 600
 
-# Channel maps (D23): viewers' browsers fetch tiles from here, so the tile server learns which
-# places they look at. The page's CSP allows images from this origin only. tiles = "" turns
-# maps off; a private vault may point at its own tile server.
+# Channel maps (D23): Sideband fetches tiles from this tile server and caches them; browsers
+# only ask Sideband. tiles = "" turns maps off.
 [maps]
 tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 attribution = "© OpenStreetMap contributors"
 attribution_url = "https://www.openstreetmap.org/copyright"
 max_zoom = 19
+# Where the tile server's operators can reach you (a URL or an email address), sent in the
+# User-Agent. OpenStreetMap's tile usage policy asks for an identifiable client. By default
+# Sideband's home page; your own is better.
+contact = "https://github.com/arturormk/sideband"
+# The cache: by default tiles/ beside the state file. A cache, never in the vault.
+# cache = "/var/lib/sideband/myproject/tiles"
+cache_mb = 512
+# A tile is kept at least this long before it is asked for again (longer if the server says).
+min_days = 7
+# Tiles fetched from the tile server per minute, for this whole server.
+upstream_per_minute = 120
 
 # Development only, never on the Internet-facing host:
 # [dev]

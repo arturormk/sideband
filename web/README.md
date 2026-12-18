@@ -4,8 +4,7 @@ The human interface to Sideband (PLAN.md §1.3, M3): Vite + React + TypeScript, 
 Sideband server (`[server] web` points at `dist/`). Markdown arrives rendered and sanitised
 by the server (D12); the page runs under a nonce CSP with `'strict-dynamic'` and
 `style-src 'self'`, so the client has no inline scripts or styles, no `modulepreload` links,
-and its fonts are bundled. Images also come from the map tile server, when one is configured
-(D23).
+and its fonts are bundled. Map tiles come from the server too (`/tiles/…`, D23).
 
 What it does: sign in and out (forms LoginProxy handles), choose a handle, read a channel's
 stream live (rationale and summary first, the post on request), publish with a summary,

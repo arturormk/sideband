@@ -38,6 +38,14 @@ pub struct App {
     /// Held while a handle is chosen, so two can't take the same one.
     pub handle_lock: AsyncMutex<()>,
     limits: Mutex<HashMap<(String, &'static str), Bucket>>,
+    /// Map tiles, fetched and cached (D23); None when maps are off.
+    pub tiles: Option<crate::tiles::Tiles>,
+    /// Channels whose map picture is to be drawn again (`snapshot::run` takes the receiver).
+    #[allow(clippy::type_complexity)]
+    pub snapshots: (
+        tokio::sync::mpsc::UnboundedSender<String>,
+        Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
+    ),
 }
 
 /// Something that happened, for live clients (SSE). Clients fetch the details.
@@ -99,7 +107,12 @@ pub enum Event {
 
 impl App {
     pub fn new(cfg: Config, db: VaultDb, st: State) -> App {
+        let tiles = crate::tiles::Tiles::new(&cfg.maps, &cfg.server.state)
+            .unwrap_or_else(|e| panic!("the map tile client: {e}"));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         App {
+            tiles,
+            snapshots: (tx, Mutex::new(Some(rx))),
             cfg,
             db,
             st,
@@ -119,6 +132,13 @@ impl App {
     pub fn emit(&self, e: Event) {
         // No receivers is fine: nobody is connected.
         let _ = self.events.send(e);
+    }
+
+    /// Draw `channel`'s map picture again, soon (D23): its view changed.
+    pub fn redraw_map(&self, channel: &str) {
+        if self.tiles.is_some() {
+            let _ = self.snapshots.0.send(channel.to_string());
+        }
     }
 
     pub fn channel_lock(&self, channel: &str) -> Arc<AsyncMutex<()>> {
