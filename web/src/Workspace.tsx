@@ -1,5 +1,5 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
-// of every channel), and a side pane in tabs: the scratchpad, about the channel, and whatever
+// of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, and whatever
 // was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { api, ApiError, encodePath, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
@@ -22,7 +22,8 @@ import { FileView, NoteView, PostView, ProfileView, VersionsView, type ItemView,
 import { PaneStrip, PaneTabs, panelId, tabId, type Tab, type TabKey } from './PaneTabs'
 import { PostEditor } from './PostEditor'
 import { Recent, type RecentHandle } from './Recent'
-import { channelUrl, go, type Route } from './route'
+import { channelUrl, go, searchUrl, type Route } from './route'
+import { Search, type SearchActions } from './Search'
 import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
 
@@ -199,11 +200,12 @@ export function Workspace({
   const active = listed.filter((c) => !c.archived)
   const archived = listed.filter((c) => c.archived)
   const onRecent = route.page === 'recent'
+  const onSearch = route.page === 'search'
   const onDocuments = route.page === 'channel' && route.documents
   const firstActive = active[0]?.name
   const byLabel = (a: Channel, b: Channel) => byName(label(a.name), label(b.name))
   const channel =
-    route.page === 'channel' ? route.channel : onRecent ? null : (lastChannel ?? firstActive ?? null)
+    route.page === 'channel' ? route.channel : onRecent || onSearch ? null : (lastChannel ?? firstActive ?? null)
 
   const loadChannels = useCallback(() => {
     api
@@ -394,6 +396,21 @@ export function Workspace({
     versions: (p: PostT) => show({ kind: 'versions', post: p }),
   }
   const recentCtx = { ...ctx, openChannel: (name: string) => go(channelUrl(name)) }
+  // A search result opens where it lives: a post or document in the pane, an entry or a
+  // channel's description in its channel.
+  const searchActions: SearchActions = {
+    openPost: (id) => show({ kind: 'post', id }),
+    openDocument: (id) => show({ kind: 'document', path: id }),
+    openScratchpad: (ch) => {
+      go(channelUrl(ch))
+      show({ kind: 'scratchpad' })
+    },
+    openChannel: (ch) => {
+      go(channelUrl(ch))
+      show({ kind: 'channel' })
+    },
+    openProfile: (handle) => show({ kind: 'profile', handle }),
+  }
   const isOpen = (name: string) => !!channels.find((c) => c.name === name && !c.archived)
   // "Upload new version": the composer of the document's channel carries it (D22).
   const replace = (d: Doc) => {
@@ -487,6 +504,19 @@ export function Workspace({
                 }}
               >
                 {t('Recent')}
+              </a>
+            </li>
+            <li>
+              <a
+                href="/search"
+                className="recent-link"
+                aria-current={onSearch ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault()
+                  go(searchUrl(onSearch ? route.q : ''))
+                }}
+              >
+                {t('Search')}
               </a>
             </li>
           </ul>
@@ -584,9 +614,17 @@ export function Workspace({
         />
       </nav>
 
-      <main className="channel" aria-label={onRecent ? t('Recent posts') : (channel ?? t('Channel'))}>
+      <main
+        className="channel"
+        aria-label={onRecent ? t('Recent posts') : onSearch ? t('Search') : (channel ?? t('Channel'))}
+      >
         <header className="channel-head">
-          {onRecent ? (
+          {onSearch ? (
+            <>
+              <h1>{t('Search')}</h1>
+              <p className="topic">{t('Posts, scratchpads, channels and documents of every channel.')}</p>
+            </>
+          ) : onRecent ? (
             <>
               <h1>{t('Recent')}</h1>
               <p className="topic">{t('The newest posts of every channel, newest first.')}</p>
@@ -643,6 +681,16 @@ export function Workspace({
           </div>
         )}
         {onRecent && <Recent ctx={recentCtx} ref={recent} onError={reportError} />}
+        {route.page === 'search' && (
+          <Search
+            q={route.q}
+            channel={route.channel}
+            channels={[...channels].sort(byLabel).map((c) => c.name)}
+            label={label}
+            kinds={kinds}
+            actions={searchActions}
+          />
+        )}
         {channel && (
           <>
             {onDocuments ? (

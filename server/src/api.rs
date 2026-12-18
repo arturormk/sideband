@@ -21,7 +21,7 @@ use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
 use crate::{
-    channels, documents, files, names, participants, posts, scratchpad, tiles, uploads, web,
+    channels, documents, files, names, participants, posts, scratchpad, search, tiles, uploads, web,
 };
 
 pub fn router(app: Shared) -> Router {
@@ -68,6 +68,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/documents", get(list_documents))
         .route("/api/documents/{*path}", get(get_document))
         .route("/api/notes/{*path}", get(get_note))
+        .route("/api/search", get(search))
         .route("/api/render", post(render))
         .route("/api/events", get(events))
         .layer(DefaultBodyLimit::max(48 << 20))
@@ -95,6 +96,7 @@ pub fn router(app: Shared) -> Router {
         .route("/logout", post(web::logout))
         .route("/c/{*rest}", get(web::index))
         .route("/recent", get(web::index))
+        .route("/search", get(web::index))
         .route("/vault/{*rest}", get(web::index))
         .route("/assets/{*name}", get(web::asset))
         .with_state(app)
@@ -391,6 +393,14 @@ async fn list_documents(
     Query(q): Query<documents::ListQuery>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(documents::list(&app, q).await?))
+}
+
+async fn search(
+    State(app): State<Shared>,
+    _c: Caller,
+    Query(q): Query<search::SearchQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(search::search(&app, q).await?))
 }
 
 async fn get_document(

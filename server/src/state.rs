@@ -71,6 +71,8 @@ impl State {
              CREATE TABLE IF NOT EXISTS seen(
                  user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, first_seen TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS posts_id ON posts(id);
+             -- Search finds posts by the file VaultDB matched.
+             CREATE INDEX IF NOT EXISTS posts_path ON posts(path);
              -- Recent posts of every channel, newest first.
              CREATE INDEX IF NOT EXISTS posts_published ON posts(published, id);",
         )?;
@@ -385,6 +387,19 @@ impl State {
         };
         let rows = st.query_map(params![p, i, limit], log_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The published post whose file is at `path` (where it is now, not a place it left).
+    pub fn post_by_path(&self, path: &str) -> anyhow::Result<Option<LogEntry>> {
+        Ok(self
+            .c()
+            .query_row(
+                "SELECT channel, seq, id, path, revision, published FROM posts
+                 WHERE path = ?1 AND status = 'published' AND moved_to IS NULL",
+                [path],
+                log_row,
+            )
+            .optional()?)
     }
 
     pub fn post_by_id(&self, id: &str) -> anyhow::Result<Option<LogEntry>> {

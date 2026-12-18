@@ -1871,6 +1871,82 @@ label select {
 .doc-filters label.check {
   font-size: 0.875rem;
 }
+/* Search: one box for the vault; results listed as documents are. */
+.search-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.search-main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 1rem 1.5rem 2rem;
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+}
+.search-form {
+  display: flex;
+  gap: 0.5rem;
+  max-width: var(--measure);
+}
+.search-form input[type='search'] {
+  flex: 1;
+  min-width: 0;
+}
+.search-form select {
+  width: auto;
+  max-width: 40%;
+}
+.search-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.search-kinds button {
+  font-size: 0.875rem;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  padding: 0.1rem 0.5rem;
+}
+.search-kinds button[aria-pressed='true'] {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+  font-weight: 600;
+}
+.search-kinds .count {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* A post's, an entry's or a channel's title: a link to it, as a file's name is. */
+.search-results button.result-name {
+  background: none;
+  color: var(--ink);
+  padding: 0;
+  border-radius: 0;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 0.15em;
+  overflow-wrap: anywhere;
+}
+.search-results button.result-name:hover {
+  text-decoration-color: currentColor;
+}
+.search-results .in-channel,
+.doc-item .in-channel {
+  font-size: 0.875rem;
+}
+.search-view button.link {
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
 .doc-range {
   display: flex;
   align-items: baseline;

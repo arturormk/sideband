@@ -681,7 +681,7 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
 }
 
 /// Posts for log entries, from the cache or the vault, in order.
-async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResult<Vec<Value>> {
+pub(crate) async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResult<Vec<Value>> {
     let key = |e: &LogEntry| format!("{}@{}", e.path, e.revision.as_deref().unwrap_or(""));
     let missing: Vec<String> = {
         let c = app.post_cache.lock().unwrap();

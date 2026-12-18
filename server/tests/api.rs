@@ -3824,3 +3824,177 @@ async fn map_tiles_are_fetched_once_and_cached() {
     assert!(removed > 1 && left == 0, "{removed} {left}");
     assert!(!v.dir.join("tiles/3/1/2.png").exists());
 }
+
+#[tokio::test]
+async fn one_search_finds_posts_entries_documents_and_file_names() {
+    let Some(v) = vault("search").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    let get = |uri: String| {
+        let r = r.clone();
+        async move {
+            let x = call(&r, Method::GET, &uri, Some(ARTURO), None).await;
+            assert_eq!(x.status, 200, "{uri}: {}", x.json());
+            x.json()
+        }
+    };
+    let kinds = |v: &Value| -> Vec<String> {
+        v["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["kind"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "plaza", "description": "The quokka enclosure, north side." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    // A post with a Markdown document, and one with a binary file.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "Feeding times for the quokka.", "summary": "Feeding",
+                     "documents": [{ "name": "Notes.md", "content": "# Notes\n\nThe quokka sleeps." }] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let fed = x.json()["id"].as_str().unwrap().to_string();
+    let d = call(
+        &r,
+        Method::POST,
+        "/api/channels/plaza/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let draft = d["id"].as_str().unwrap().to_string();
+    let x = send(
+        &r,
+        Method::PUT,
+        &format!("/api/drafts/{draft}/files/quokka-map.pdf"),
+        Some(ARTURO),
+        &[("content-length", "16")],
+        Body::from(&b"%PDF-1.4 numbers"[..]),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/plaza/posts",
+        Some(ARTURO),
+        Some(json!({ "draft": draft, "body": "The map." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = call(
+        &r,
+        Method::PUT,
+        "/api/channels/general/scratchpad",
+        Some(ARTURO),
+        Some(json!({ "heading": "Animals", "text": "Ask about the quokka." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+
+    let s = get("/api/search?q=quokka".into()).await;
+    let mut k = kinds(&s);
+    k.sort();
+    assert_eq!(
+        k,
+        ["channel", "document", "document", "post", "scratchpad"],
+        "{s}"
+    );
+    let results = s["results"].as_array().unwrap();
+    let post = results.iter().find(|r| r["kind"] == "post").unwrap();
+    assert_eq!(post["post"]["id"], fed.as_str());
+    assert!(post["post"].get("body").is_none(), "no bodies: {post}");
+    assert!(
+        post["match"]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("[quokka]")
+    );
+    let pad = results.iter().find(|r| r["kind"] == "scratchpad").unwrap();
+    assert_eq!(
+        (pad["channel"].as_str(), pad["author"].as_str()),
+        (Some("general"), Some("arturo"))
+    );
+    assert_eq!(pad["match"]["heading"], "Animals");
+    // The PDF only by its name, after every text match.
+    assert_eq!(
+        results.last().unwrap()["document"]["name"],
+        "quokka-map.pdf",
+        "{s}"
+    );
+    assert_eq!(results.last().unwrap()["document"]["match"]["name"], true);
+    // A Markdown document by its text, with the version that matched.
+    let doc = results
+        .iter()
+        .find(|r| r["document"]["name"] == "Notes.md")
+        .unwrap();
+    assert_eq!(doc["document"]["match"]["version"], 1);
+    assert!(
+        doc["document"]["match"]["snippet"]
+            .as_str()
+            .unwrap()
+            .contains("[quokka]")
+    );
+
+    // One channel; words in any form; nothing for an empty query.
+    let s = get("/api/search?q=quokka&channel=plaza".into()).await;
+    let mut k = kinds(&s);
+    k.sort();
+    assert_eq!(k, ["channel", "document"], "{s}");
+    assert_eq!(
+        kinds(&get("/api/search?q=sleeping".into()).await),
+        ["document"]
+    );
+    assert_eq!(get("/api/search?q=+".into()).await["total"], 0);
+    let s = get("/api/search?q=map+quokka&channel=plaza".into()).await;
+    assert!(
+        s["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["document"]["name"] == "quokka-map.pdf"),
+        "every word, in any order: {s}"
+    );
+    assert_eq!(
+        call(
+            &r,
+            Method::GET,
+            "/api/search?q=x&channel=nope",
+            Some(ARTURO),
+            None
+        )
+        .await
+        .status,
+        404
+    );
+
+    // A post deleted for good is no longer found.
+    let x = call(
+        &r,
+        Method::DELETE,
+        &format!("/api/posts/{fed}"),
+        Some(ARTURO),
+        Some(json!({ "history": "erase" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let s = get("/api/search?q=feeding".into()).await;
+    assert_eq!(s["total"], 0, "{s}");
+}

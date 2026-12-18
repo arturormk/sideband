@@ -24,6 +24,7 @@ pub mod removals;
 pub mod rename;
 pub mod render;
 pub mod scratchpad;
+pub mod search;
 pub mod snapshot;
 pub mod state;
 pub mod tiles;

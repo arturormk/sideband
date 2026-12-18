@@ -452,6 +452,69 @@ pub fn attachment_document(app: &App, path: &str) -> Option<Value> {
     }))
 }
 
+/// For search: the document a version at `path` belongs to, as listed, with the number of that
+/// version as its match; None unless it is a version still present, in `channel` if one is given.
+pub fn of_version(app: &App, path: &str, channel: Option<&str>) -> Option<(String, Value)> {
+    let idx = app.docs.read().unwrap();
+    if !idx.version(path)?.present {
+        return None;
+    }
+    let chain = idx.chain(path);
+    let ch = channel_of(app, &idx, &chain)?;
+    if channel.is_some_and(|c| c != ch) {
+        return None;
+    }
+    let n = chain.iter().position(|p| p == path)? + 1;
+    let mut j = doc_json(app, &idx, &chain, &ch, false);
+    j["match"] = json!({ "path": path, "version": n });
+    Some((chain[0].clone(), j))
+}
+
+/// For search: the present Markdown versions of `channel`'s documents.
+pub fn markdown_in(app: &App, channel: &str) -> Vec<String> {
+    let idx = app.docs.read().unwrap();
+    let mut out = vec![];
+    for chain in idx.documents() {
+        if channel_of(app, &idx, &chain).as_deref() != Some(channel) {
+            continue;
+        }
+        out.extend(
+            chain.into_iter().filter(|p| {
+                file_kind(p) == "markdown" && idx.version(p).is_some_and(|v| v.present)
+            }),
+        );
+    }
+    out
+}
+
+/// For search: documents with a present version whose file name contains every word (lower
+/// case), each with the newest such version as its match, newest first.
+pub fn by_name(app: &App, words: &[String], channel: Option<&str>) -> Vec<(String, Value)> {
+    let idx = app.docs.read().unwrap();
+    let mut out = vec![];
+    for chain in idx.documents() {
+        let Some(p) = chain.iter().rev().find(|p| {
+            let name = name_of(p).to_lowercase();
+            idx.version(p).is_some_and(|v| v.present)
+                && words.iter().all(|w| name.contains(w.as_str()))
+        }) else {
+            continue;
+        };
+        let Some(ch) = channel_of(app, &idx, &chain) else {
+            continue;
+        };
+        if channel.is_some_and(|c| c != ch) {
+            continue;
+        }
+        let n = chain.iter().position(|x| x == p).unwrap() + 1;
+        let mut j = doc_json(app, &idx, &chain, &ch, false);
+        j["match"] = json!({ "path": p, "version": n, "name": true });
+        out.push((chain[0].clone(), j));
+    }
+    out.sort_by(|a, b| b.1["updated"].as_str().cmp(&a.1["updated"].as_str()));
+    out
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub struct ListQuery {
     pub channel: Option<String>,

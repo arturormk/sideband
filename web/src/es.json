@@ -367,5 +367,20 @@
   "All channels": "Todos los canales",
   "Scratchpads of": "Blocs de notas de",
   "Scratchpads of {channel}": "Blocs de notas de {channel}",
-  "Nobody has written in a scratchpad yet.": "Nadie ha escrito todavía en un bloc de notas."
+  "Nobody has written in a scratchpad yet.": "Nadie ha escrito todavía en un bloc de notas.",
+  "A post in {channel}": "Una publicación en {channel}",
+  "All": "Todo",
+  "Nothing matches.": "Nada coincide.",
+  "Posts, scratchpads, channels and documents of every channel.": "Publicaciones, blocs de notas, canales y documentos de todos los canales.",
+  "Scratchpad of {author}": "Bloc de notas de {author}",
+  "Scratchpads": "Blocs de notas",
+  "Search": "Buscar",
+  "Search posts, scratchpads, documents and file names": "Buscar en publicaciones, blocs de notas, documentos y nombres de archivo",
+  "Search the vault": "Buscar en la bóveda",
+  "The best {n} of {total} results": "Los {n} mejores de {total} resultados",
+  "Try:": "Prueba:",
+  "Where to search": "Dónde buscar",
+  "Words find their other forms too. Use \"quotes\" for a phrase, OR between alternatives, -word to leave a word out, and word* for words that start with it. Files of any kind are found by their names.": "Las palabras encuentran también sus otras formas. Usa \"comillas\" para una frase, OR entre alternativas, -palabra para dejar fuera una palabra y palabra* para las palabras que empiezan así. Los archivos de cualquier tipo se encuentran por su nombre.",
+  "{n} result": "{n} resultado",
+  "{n} results": "{n} resultados"
 }

@@ -27,7 +27,7 @@ interface Range {
 }
 
 /** `[bracketed]` words of a search snippet, marked. */
-function Snippet({ text }: { text: string }) {
+export function Snippet({ text }: { text: string }) {
   const parts: ReactNode[] = text
     .trim()
     .split(/\[([^\]]*)\]/)
@@ -163,16 +163,19 @@ export function Documents({
   )
 }
 
-function DocItem({
+export function DocItem({
   d,
   showChannel,
   open,
   openChannel,
+  label = (name) => name,
 }: {
   d: Doc
   showChannel: boolean
   open: () => void
   openChannel: (name: string) => void
+  /** The name a channel is shown by (D24). */
+  label?: (name: string) => string
 }) {
   return (
     <li className="doc-item">
@@ -184,7 +187,7 @@ function DocItem({
         {d.current.removed && <span className="badge">{t('deleted')}</span>}
         {showChannel && (
           <button className="quiet in-channel" onClick={() => openChannel(d.channel)}>
-            {d.channel}
+            {label(d.channel)}
           </button>
         )}
         <span className="spacer" />

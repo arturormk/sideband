@@ -135,7 +135,7 @@ export interface Doc {
   current: DocVersion
   versions?: DocVersion[]
   /** With a text search: where it matched (`snippet` has the matched words in [brackets]). */
-  match?: { path: string; heading: string; snippet: string; version?: number }
+  match?: { path: string; heading: string; snippet: string; version?: number; name?: boolean }
 }
 
 export interface DocQuery {
@@ -153,6 +153,26 @@ export interface DocList {
   total: number
   /** When each version of the channel's documents was published, for the calendar. */
   activity: string[]
+}
+
+/** Where a search matched: `snippet` has the matched words in [brackets]. */
+export interface Match {
+  heading: string
+  snippet: string
+}
+
+/** One result of a search of the vault, best first. */
+export type SearchResult =
+  | { kind: 'post'; post: Post; match: Match }
+  | { kind: 'document'; document: Doc }
+  | { kind: 'scratchpad'; channel: string; author: string; match: Match }
+  | { kind: 'channel'; channel: string; match: Match }
+
+export interface SearchList {
+  results: SearchResult[]
+  total: number
+  /** When nothing has every word: spellings that would match. */
+  suggestions: string[]
 }
 
 export interface Post {
@@ -394,6 +414,11 @@ export const api = {
     return request<DocList>('GET', `/api/documents?${params}`)
   },
   document: (path: string) => request<Doc>('GET', `/api/documents/${encodePath(path)}`),
+  search: (q: string, channel?: string) => {
+    const params = new URLSearchParams({ q })
+    if (channel) params.set('channel', channel)
+    return request<SearchList>('GET', `/api/search?${params}`)
+  },
   note: (path: string) => request<Note>('GET', `/api/notes/${encodePath(path)}`),
   render: (markdown: string, channel: string) =>
     request<{ html: string }>('POST', '/api/render', { markdown, channel }),
