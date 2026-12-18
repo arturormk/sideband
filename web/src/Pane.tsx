@@ -1,5 +1,5 @@
-// The side pane: the scratchpad, or something opened from the stream (a note or document,
-// a file, a profile, a post that isn't loaded).
+// The side pane, in tabs: the channel's scratchpad, about the channel, and whatever was opened
+// last (a note or document, a file, a profile, a post that isn't loaded, a form).
 import { useEffect, useState } from 'react'
 import { api, ApiError, encodePath, type Note, type Post as PostT, type PostVersion, type Profile } from './api'
 import { Html, type Opener } from './Html'
@@ -14,13 +14,16 @@ export type PaneView =
   | { kind: 'file'; url: string; name: string }
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }
-  | { kind: 'channel'; name: string }
+  | { kind: 'channel' }
   | { kind: 'move'; post: PostT }
   | { kind: 'remove'; post: PostT }
   | { kind: 'delete'; post: PostT }
   | { kind: 'versions'; post: PostT }
   | { kind: 'new-channel' }
   | { kind: 'settings' }
+
+/** What the third tab holds: anything opened, as opposed to the channel's own two tabs. */
+export type ItemView = Exclude<PaneView, { kind: 'scratchpad' } | { kind: 'channel' }>
 
 function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | null] {
   const [v, setV] = useState<T | null>(null)

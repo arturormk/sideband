@@ -149,14 +149,6 @@ button.icon-button[aria-pressed='true'] {
   display: block;
   flex: none;
 }
-.head-actions {
-  display: flex;
-  gap: 0.25rem;
-  align-self: center;
-}
-.pane-head .icon-button {
-  align-self: center;
-}
 button.quiet.danger {
   color: var(--error);
 }
@@ -273,6 +265,9 @@ label.check input {
   height: 100%;
   display: grid;
   grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr);
+}
+.workspace.with-strip {
+  grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr) auto;
 }
 .workspace.with-pane {
   grid-template-columns:
@@ -1020,16 +1015,84 @@ button.edited {
   height: 100%;
 }
 .pane-head {
+  position: relative;
   display: flex;
-  align-items: baseline;
-  gap: 0.5rem;
-  padding: 1rem 1rem 0.75rem 1.25rem;
+  align-items: flex-end;
+  gap: 0.25rem;
+  padding: 0.6rem 0.6rem 0 0.75rem;
   border-bottom: 1px solid var(--rule);
+  overflow: hidden;
 }
-.pane-head h2 {
-  font-size: 1rem;
-  font-weight: 800;
+/* The tabs with their words, laid out unseen, to tell whether they fit. */
+.pane-head.measure {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: max-content;
+  visibility: hidden;
+  pointer-events: none;
+  border: 0;
+}
+.pane-tabs {
+  display: flex;
+  gap: 0.125rem;
   margin-right: auto;
+  min-width: 0;
+}
+.pane-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: 6px 6px 0 0;
+  box-shadow: inset 0 -2px transparent;
+}
+.pane-tab > button[role='tab'],
+.pane-head.measure .pane-tab > button:not(.icon-button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  padding: 0.45rem 0.65rem 0.55rem;
+  cursor: pointer;
+}
+.pane-tab:hover {
+  background: var(--wash);
+}
+.pane-tab:hover > button[role='tab'] {
+  color: var(--ink);
+}
+.pane-tab.active {
+  background: var(--wash);
+  box-shadow: inset 0 -2px var(--person);
+}
+.pane-tab.active > button[role='tab'] {
+  color: var(--ink);
+}
+.pane-tab .tab-close {
+  margin: 0 0.25rem 0.1rem -0.35rem;
+  padding: 0.2rem;
+}
+.pane-tab .tab-close .icon {
+  width: 0.95em;
+  height: 0.95em;
+}
+.pane-head > .close {
+  align-self: center;
+  margin-bottom: 0.3rem;
+}
+/* The pane closed: its tabs, as icons, down the right edge. */
+.pane-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem 0.35rem;
+  border-left: 1px solid var(--rule);
+  background: var(--surface);
 }
 .pane-body {
   overflow-y: auto;
@@ -1198,9 +1261,21 @@ button.edited {
     --gutter: 2.5rem;
   }
   .workspace,
-  .workspace.with-pane {
+  .workspace.with-pane,
+  .workspace.with-strip {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
+  }
+  .pane-strip {
+    position: fixed;
+    right: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 9;
+    border: 1px solid var(--rule);
+    border-right: 0;
+    border-radius: 8px 0 0 8px;
+    box-shadow: -0.25rem 0 1rem rgb(0 0 0 / 0.08);
   }
   .rail,
   .rail-scroll {

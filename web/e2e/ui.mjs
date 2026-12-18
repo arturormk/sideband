@@ -82,7 +82,7 @@ await page.locator('.pane-resize').dblclick()
 await page.locator('.rail-resize').dblclick()
 if ((await widthOf('.pane')) !== pane0 || (await widthOf('.rail')) !== rail0) problems.push('a double click should reset the widths')
 
-await page.getByRole('button', { name: 'Scratchpad', exact: true }).click()
+await page.getByRole('tab', { name: 'Scratchpad', exact: true }).click()
 await page.getByRole('button', { name: 'Add an entry' }).click()
 await page.getByLabel('Heading').fill('Current focus')
 await page.getByLabel('Text').fill('Trying the **web client** before the first trial.')
@@ -146,8 +146,23 @@ await page.locator('.post .thumb').first().click()
 await page.locator('.full-image').waitFor()
 await step('09-image')
 
+// The image stays in its own tab while the scratchpad is shown; narrowed, the tabs are icons.
+await page.getByRole('tab', { name: 'Scratchpad', exact: true }).click()
+if (await page.getByRole('tab', { name: 'Attachment', exact: true }).count() !== 1) problems.push('the attachment should keep its tab')
+await page.locator('.pane-resize').focus()
+await page.keyboard.press('End')
+await page.locator('.pane-resize').press('Home')
+await page.locator('.pane-head.compact').waitFor()
+if (await page.locator('[role=tablist] .tab-label').count() !== 0) problems.push('a narrow pane should show its tabs as icons')
+await step('09b-tabs-narrow')
+await page.locator('.pane-resize').dblclick()
+await page.locator('.pane-head:not(.compact):not(.measure)').waitFor()
+// Closed, the pane leaves its tabs as icons at the right edge, to open it again.
+await page.getByRole('button', { name: 'Close the side pane' }).click()
+await page.locator('.pane-strip').getByRole('button', { name: 'Scratchpad', exact: true }).click()
+await page.getByRole('tab', { name: 'Scratchpad', selected: true }).waitFor()
+
 // A scratchpad entry changed elsewhere while being edited: shown, not overwritten.
-await page.getByRole('button', { name: 'Back to the scratchpad' }).click()
 await page.locator('.pad.mine .entry').first().getByRole('button', { name: 'Edit' }).click()
 await page.locator('.pad.mine textarea').fill('My edit.')
 await fetch(`${BASE}/api/channels/general/scratchpad`, { method: 'PUT', headers: { 'content-type': 'application/json' },
@@ -372,15 +387,15 @@ await page.locator('.channel .post .moved-from').nth(1).waitFor()
 await page.locator('.channel .post .thumb img').waitFor()
 await step('21-moved-here')
 
-// About the channel follows the channel selected.
-const about = page.locator('.channel-head').getByRole('button', { name: 'About this channel', exact: true })
+// The channel tab follows the channel selected.
+const about = page.getByRole('tab', { name: 'Channel', exact: true })
 await page.locator('.rail').getByRole('link', { name: /^general/ }).click()
 await page.waitForURL(/\/c\/general$/)
-if ((await about.getAttribute('aria-pressed')) !== 'true') await about.click()
+await about.click()
 await page.locator('.channel-about .channel-name', { hasText: /^general$/ }).waitFor()
 await page.locator('.rail').getByRole('link', { name: /^design-review/ }).click()
 await page.locator('.channel-about .channel-name', { hasText: /^design-review$/ }).waitFor()
-if ((await about.getAttribute('aria-pressed')) !== 'true') problems.push('About this channel should stay pressed for the new channel')
+if ((await about.getAttribute('aria-selected')) !== 'true') problems.push('the channel tab should stay selected for the new channel')
 
 // Your own folders and names for channels (D24): in your profile, seen by you only.
 await page.getByRole('button', { name: 'New folder (only you see it)' }).click()

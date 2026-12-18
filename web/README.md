@@ -13,7 +13,7 @@ preview, open documents, images, PDFs and profiles in the side pane, keep your o
 scratchpad entries (conflicts shown, never overwritten), and browse a channel's documents
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
 see and compare their versions, and upload a new version, which the composer publishes as a
-post. A channel's own properties and its map (D23) are shown and edited in its "About" pane,
+post. A channel's own properties and its map (D23) are shown and edited in its "Channel" tab,
 and the rail finds channels by their words and properties.
 
 ```sh
@@ -57,6 +57,7 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `route.ts` | `/login`, `/c/<channel>`, `/c/<channel>/documents`, `/vault/<note path>`. |
 | `Gate.tsx` | Sign in, sign out, choosing a handle. |
 | `Workspace.tsx` | Channels and people, the stream and composer, the side pane. |
+| `PaneTabs.tsx` | The side pane's tabs: scratchpad, channel, and whatever was opened last; icons only when the words don't fit; closed, an icon strip at the right edge. |
 | `Stream.tsx`, `Post.tsx` | The numbered stream; a post's levels of detail and attachments. |
 | `Composer.tsx` | Writing and publishing; unsent text is kept per channel in localStorage. Expands over the work area. |
 | `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |

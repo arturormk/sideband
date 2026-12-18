@@ -1,6 +1,7 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
-// of every channel), and a side pane for the scratchpad or whatever was opened.
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent } from 'react'
+// of every channel), and a side pane in tabs: the scratchpad, about the channel, and whatever
+// was opened last.
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
 import { api, ApiError, encodePath, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
 import { Documents } from './Documents'
 import { DocumentView } from './DocumentView'
@@ -15,9 +16,10 @@ import { t, type Settings } from './i18n'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
-import { IconButton } from './Icons'
+import { IconButton, type IconName } from './Icons'
 import { Author } from './Post'
-import { FileView, NoteView, PostView, ProfileView, VersionsView, type PaneView } from './Pane'
+import { FileView, NoteView, PostView, ProfileView, VersionsView, type ItemView, type PaneView } from './Pane'
+import { PaneStrip, PaneTabs, panelId, tabId, type Tab, type TabKey } from './PaneTabs'
 import { PostEditor } from './PostEditor'
 import { Recent, type RecentHandle } from './Recent'
 import { go, type Route } from './route'
@@ -140,7 +142,9 @@ export function Workspace({
   const [found, setFound] = useState<Set<string> | null>(null)
   const [people, setPeople] = useState<Participant[]>([])
   const [problem, setProblem] = useState<string | null>(null)
-  const [pane, setPane] = useState<PaneView>({ kind: 'scratchpad' })
+  // The tab chosen, and what the third tab holds (whatever was opened last).
+  const [tab, setTab] = useState<TabKey>('scratchpad')
+  const [item, setItem] = useState<ItemView | null>(null)
   const [paneOpen, setPaneOpen] = useState(() => matchMedia('(min-width: 1100px)').matches)
   const [padVersion, setPadVersion] = useState(0)
   const [replyTo, setReplyTo] = useState<PostT | null>(null)
@@ -247,7 +251,8 @@ export function Workspace({
   useEffect(() => {
     if (route.page === 'channel') setLastChannel(route.channel)
     if (route.page === 'vault') {
-      setPane({ kind: 'note', path: route.path })
+      setItem({ kind: 'note', path: route.path })
+      setTab('item')
       setPaneOpen(true)
     }
     if (route.page === 'home' && firstActive) go(channelUrl(firstActive), true)
@@ -256,15 +261,15 @@ export function Workspace({
   // A reply started in Recent carries over to its channel; anything else starts afresh.
   useEffect(() => setReplyTo((r) => (r && r.channel === channel ? r : null)), [channel])
   useEffect(() => setReplacing((d) => (d && d.channel === channel ? d : null)), [channel])
-  // About a channel: the one selected, as it changes.
-  useEffect(() => {
-    if (channel) setPane((v) => (v.kind === 'channel' && v.name !== channel ? { kind: 'channel', name: channel } : v))
-  }, [channel])
 
   const kinds = useMemo(() => new Map<string, Kind>(people.map((p) => [p.handle, p.kind])), [people])
 
   const show = useCallback((v: PaneView) => {
-    setPane(v)
+    if (v.kind === 'scratchpad' || v.kind === 'channel') setTab(v.kind)
+    else {
+      setItem(v)
+      setTab('item')
+    }
     setPaneOpen(true)
   }, [])
   const open = useMemo(
@@ -348,7 +353,8 @@ export function Workspace({
     stream.current?.update(p)
     recent.current?.update(p)
     setEdits((n) => n + 1)
-    setPane((v) => {
+    setItem((v) => {
+      if (!v) return v
       if ((v.kind === 'versions' || v.kind === 'remove' || v.kind === 'delete') && v.post.id === p.id) return { ...v, post: p }
       // A deleted attachment (D19), or an earlier version deleted for good with its post (D20),
       // that is open here: show its post instead.
@@ -403,7 +409,38 @@ export function Workspace({
       .catch((e: ApiError) => setProblem(e.message))
   }
   const current = channels.find((c) => c.name === channel)
-  const shownChannel = pane.kind === 'channel' ? channels.find((c) => c.name === pane.name) : undefined
+
+  // The pane's tabs: the channel's two when there is a channel, and the third when something
+  // was opened. The tab shown is the one chosen, when it is there.
+  const tabs: Tab[] = [
+    ...(channel
+      ? [
+          { key: 'scratchpad' as const, label: t('Scratchpad'), icon: 'scratchpad' as const },
+          { key: 'channel' as const, label: t('Channel'), icon: 'info' as const },
+        ]
+      : []),
+    ...(item ? [{ key: 'item' as const, label: paneTitle(item), icon: paneIcon(item) }] : []),
+  ]
+  const shownTab: TabKey | null = tabs.some((x) => x.key === tab) ? tab : (tabs[0]?.key ?? null)
+  const itemShown = (kind: ItemView['kind']) => paneOpen && shownTab === 'item' && item?.kind === kind
+  // Panels stay as they are (an entry being edited, a scroll position) while another tab is
+  // shown: each is kept once it has been shown, until the pane closes.
+  const [kept, setKept] = useState<Set<TabKey>>(new Set())
+  useEffect(() => {
+    if (!paneOpen) {
+      if (kept.size) setKept(new Set())
+    }
+    else if (shownTab && !kept.has(shownTab)) setKept(new Set(kept).add(shownTab))
+  }, [paneOpen, shownTab, kept])
+  const keep = (k: TabKey) => k === shownTab || kept.has(k)
+  const leaveVault = () => {
+    if (route.page === 'vault') go(channel ? channelUrl(channel) : '/recent')
+  }
+  const closeItem = () => {
+    setItem(null)
+    if (tab === 'item') setTab('scratchpad')
+    leaveVault()
+  }
 
   const channelLink = (c: Channel, drag?: (e: DragEvent) => void) => (
     <li key={c.name}>
@@ -430,7 +467,7 @@ export function Workspace({
 
   return (
     <div
-      className={`workspace${paneOpen ? ' with-pane' : ''}`}
+      className={`workspace${paneOpen && shownTab ? ' with-pane' : shownTab ? ' with-strip' : ''}`}
       style={{ '--rail-width': `${railWidth}px`, '--pane-width': `${paneWidth}px` } as CSSProperties}
     >
       <nav className="rail" aria-label={t('Channels and people')}>
@@ -465,7 +502,7 @@ export function Workspace({
               className="quiet add"
               aria-label={t('New channel')}
               title={t('New channel')}
-              aria-pressed={paneOpen && pane.kind === 'new-channel'}
+              aria-pressed={itemShown('new-channel')}
               onClick={() => show({ kind: 'new-channel' })}
             >
               +
@@ -529,8 +566,8 @@ export function Workspace({
             <IconButton
               icon="settings"
               label={t('Settings')}
-              aria-pressed={paneOpen && pane.kind === 'settings'}
-              onClick={() => (paneOpen && pane.kind === 'settings' ? setPaneOpen(false) : show({ kind: 'settings' }))}
+              aria-pressed={itemShown('settings')}
+              onClick={() => (itemShown('settings') ? setPaneOpen(false) : show({ kind: 'settings' }))}
             />
             <SignOut icon />
           </span>
@@ -588,29 +625,6 @@ export function Workspace({
               )}
             </>
           )}
-          <span className="spacer" />
-          {channel && (
-            <span className="head-actions">
-              <IconButton
-                icon="info"
-                label={t('About this channel')}
-                aria-pressed={paneOpen && pane.kind === 'channel' && pane.name === channel}
-                onClick={() => {
-                  if (paneOpen && pane.kind === 'channel' && pane.name === channel) setPaneOpen(false)
-                  else show({ kind: 'channel', name: channel })
-                }}
-              />
-              <IconButton
-                icon="scratchpad"
-                label={t('Scratchpad')}
-                aria-pressed={paneOpen && pane.kind === 'scratchpad'}
-                onClick={() => {
-                  if (paneOpen && pane.kind === 'scratchpad') setPaneOpen(false)
-                  else show({ kind: 'scratchpad' })
-                }}
-              />
-            </span>
-          )}
         </header>
         {(problem || external) && (
           <div className="notice" role="status">
@@ -644,7 +658,7 @@ export function Workspace({
             {current?.archived ? (
               <div className="archived-note" role="status">
                 <p>{t('This channel is archived: its posts stay readable, and nothing new can be written in it.')}</p>
-                <button className="quiet" onClick={() => show({ kind: 'channel', name: current.name })}>
+                <button className="quiet" onClick={() => show({ kind: 'channel' })}>
                   {t('About this channel')}
                 </button>
               </div>
@@ -679,8 +693,8 @@ export function Workspace({
         )}
       </main>
 
-      {paneOpen && (pane.kind !== 'scratchpad' || channel) && (
-        <aside className="pane" aria-label={paneTitle(pane)}>
+      {paneOpen && shownTab && (
+        <aside className="pane" aria-label={t('Side pane')}>
           <Resize
             bounds={PANE}
             side="right"
@@ -690,23 +704,18 @@ export function Workspace({
             className="pane-resize"
             label={t('Width of the side pane')}
           />
-          <header className="pane-head">
-            <h2>{paneTitle(pane)}</h2>
-            {pane.kind !== 'scratchpad' && channel && (
-              <IconButton icon="back" label={t('Back to the scratchpad')} onClick={() => setPane({ kind: 'scratchpad' })} />
-            )}
-            <IconButton
-              icon="close"
-              label={t('Close the side pane')}
-              className="close"
-              onClick={() => {
-                setPaneOpen(false)
-                if (route.page === 'vault') go(lastChannel ? channelUrl(lastChannel) : '/recent')
-              }}
-            />
-          </header>
-          <div className="pane-body">
-            {pane.kind === 'scratchpad' && channel && (
+          <PaneTabs
+            tabs={tabs}
+            active={shownTab}
+            onSelect={setTab}
+            closeItem={item ? { label: t('Close this tab'), onClick: closeItem } : null}
+            onClose={() => {
+              setPaneOpen(false)
+              leaveVault()
+            }}
+          />
+          {channel && keep('scratchpad') && (
+            <Panel tab="scratchpad" shown={shownTab}>
               <Scratchpads
                 channel={channel}
                 me={me.handle}
@@ -715,29 +724,16 @@ export function Workspace({
                 open={open}
                 openProfile={(h) => show({ kind: 'profile', handle: h })}
               />
-            )}
-            {pane.kind === 'note' && <NoteView path={pane.path} open={open} />}
-            {pane.kind === 'document' && (
-              <DocumentView
-                path={pane.path}
-                version={docsVersion}
-                open={open}
-                openPost={open.post}
-                canReplace={(d) => isOpen(d.channel)}
-                onReplace={replace}
-              />
-            )}
-            {pane.kind === 'file' && <FileView url={pane.url} name={pane.name} />}
-            {pane.kind === 'profile' && <ProfileView handle={pane.handle} open={open} />}
-            {pane.kind === 'post' && <PostView key={`${pane.id}-${edits}`} id={pane.id} ctx={ctx} />}
-            {pane.kind === 'versions' && <VersionsView post={pane.post} open={open} />}
-            {pane.kind === 'channel' &&
-              (shownChannel ? (
+            </Panel>
+          )}
+          {channel && keep('channel') && (
+            <Panel tab="channel" shown={shownTab}>
+              {current ? (
                 <ChannelAbout
-                  key={shownChannel.name}
-                  channel={shownChannel}
-                  peers={channels.filter((c) => folderOf(layout, c.name) === folderOf(layout, shownChannel.name))}
-                  own={<OwnPlace key={`${shownChannel.name}:${layout.channels[shownChannel.name]?.name ?? ''}`} channel={shownChannel.name} layout={layout} onLayout={saveLayout} />}
+                  key={current.name}
+                  channel={current}
+                  peers={channels.filter((c) => folderOf(layout, c.name) === folderOf(layout, current.name))}
+                  own={<OwnPlace key={`${current.name}:${layout.channels[current.name]?.name ?? ''}`} channel={current.name} layout={layout} onLayout={saveLayout} />}
                   maps={maps}
                   onFind={(key, value) => setFind({ q: '', prop: [key, value] })}
                   kinds={kinds}
@@ -747,34 +743,96 @@ export function Workspace({
                 />
               ) : (
                 <p className="hint">{t('This channel isn’t in the vault (any more).')}</p>
-              ))}
-            {pane.kind === 'settings' && (
-              <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
-            )}
-            {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} label={label} />}
-            {pane.kind === 'remove' && <RemoveAttachments key={pane.post.id} post={pane.post} onRemoved={showEdited} />}
-            {pane.kind === 'delete' && <DeletePost key={pane.post.id} post={pane.post} onDeleted={showEdited} />}
-            {pane.kind === 'new-channel' && (
-              <NewChannel
-                taken={channels.map((c) => c.name)}
-                onCreated={(c) => {
-                  updateChannel(c)
-                  show({ kind: 'channel', name: c.name })
-                  go(channelUrl(c.name))
-                }}
-              />
-            )}
-          </div>
+              )}
+            </Panel>
+          )}
+          {item && keep('item') && (
+            <Panel tab="item" shown={shownTab}>
+              {item.kind === 'note' && <NoteView path={item.path} open={open} />}
+              {item.kind === 'document' && (
+                <DocumentView
+                  path={item.path}
+                  version={docsVersion}
+                  open={open}
+                  openPost={open.post}
+                  canReplace={(d) => isOpen(d.channel)}
+                  onReplace={replace}
+                />
+              )}
+              {item.kind === 'file' && <FileView url={item.url} name={item.name} />}
+              {item.kind === 'profile' && <ProfileView handle={item.handle} open={open} />}
+              {item.kind === 'post' && <PostView key={`${item.id}-${edits}`} id={item.id} ctx={ctx} />}
+              {item.kind === 'versions' && <VersionsView post={item.post} open={open} />}
+              {item.kind === 'settings' && (
+                <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
+              )}
+              {item.kind === 'move' && <MovePost key={item.post.id} post={item.post} channels={channels} label={label} />}
+              {item.kind === 'remove' && <RemoveAttachments key={item.post.id} post={item.post} onRemoved={showEdited} />}
+              {item.kind === 'delete' && <DeletePost key={item.post.id} post={item.post} onDeleted={showEdited} />}
+              {item.kind === 'new-channel' && (
+                <NewChannel
+                  taken={channels.map((c) => c.name)}
+                  onCreated={(c) => {
+                    updateChannel(c)
+                    setItem(null)
+                    show({ kind: 'channel' })
+                    go(channelUrl(c.name))
+                  }}
+                />
+              )}
+            </Panel>
+          )}
         </aside>
+      )}
+      {!paneOpen && shownTab && (
+        <PaneStrip
+          tabs={tabs}
+          onOpen={(k) => {
+            setTab(k)
+            setPaneOpen(true)
+          }}
+        />
       )}
     </div>
   )
 }
 
-function paneTitle(v: PaneView): string {
+/** One tab's panel; the others are kept, hidden. */
+function Panel({ tab, shown, children }: { tab: TabKey; shown: TabKey; children: ReactNode }) {
+  return (
+    <div className="pane-body" role="tabpanel" id={panelId(tab)} aria-labelledby={tabId(tab)} hidden={tab !== shown}>
+      {children}
+    </div>
+  )
+}
+
+function paneIcon(v: ItemView): IconName {
   switch (v.kind) {
-    case 'scratchpad':
-      return t('Scratchpad')
+    case 'note':
+    case 'document':
+      return 'document'
+    case 'file':
+      return 'attachment'
+    case 'profile':
+      return 'person'
+    case 'post':
+      return 'post'
+    case 'versions':
+      return 'history'
+    case 'move':
+      return 'move'
+    case 'remove':
+    case 'delete':
+      return 'trash'
+    case 'new-channel':
+      return 'plus'
+    case 'settings':
+      return 'settings'
+  }
+}
+
+function paneTitle(v: ItemView): string {
+  switch (v.kind) {
     case 'note':
     case 'document':
       return t('Document')
@@ -784,8 +842,6 @@ function paneTitle(v: PaneView): string {
       return t('Profile')
     case 'post':
       return t('Post')
-    case 'channel':
-      return t('About the channel')
     case 'new-channel':
       return t('New channel')
     case 'move':
