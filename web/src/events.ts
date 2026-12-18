@@ -10,6 +10,7 @@ export type LiveEvent =
   | { type: 'scratchpad'; channel: string; author: string }
   | { type: 'participant'; handle: string }
   | { type: 'channel'; name: string }
+  | { type: 'moved'; channel: string; to: string; ids: string[] }
   | { type: 'external'; path: string; kind: string; action: string }
   | { type: 'lagged' }
 
@@ -22,7 +23,7 @@ export function useLiveEvents(on: (e: LiveEvent) => void) {
     handler.current = on
   })
   useEffect(() => {
-    const types = ['ready', 'post', 'scratchpad', 'participant', 'channel', 'external', 'lagged'] as const
+    const types = ['ready', 'post', 'scratchpad', 'participant', 'channel', 'moved', 'external', 'lagged'] as const
     const listeners = types.map((t) => {
       const f = (m: MessageEvent) => {
         let data: object = {}

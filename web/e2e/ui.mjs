@@ -155,6 +155,22 @@ await step('17-recent')
 await page.locator('.recent .post').first().getByRole('button', { name: 'Reply' }).click()
 await page.waitForURL(/\/c\/general$/)
 
+// Moving: post 3 (with its image) and the reply to it go to design-review; notes stay behind.
+const three = page.locator('.channel .post', { has: page.locator('.seq', { hasText: /^3$/ }) })
+await three.hover()
+await three.getByRole('button', { name: 'Move', exact: true }).click()
+await page.getByLabel('Move it to').selectOption('design-review')
+await step('19-move')
+await page.getByRole('button', { name: 'Move the post' }).click()
+await page.getByText('The post and 1 reply were moved').waitFor()
+await page.locator('.channel .post.moved-note').nth(1).waitFor({ timeout: 5000 })
+await step('20-moved-notes')
+await page.getByRole('button', { name: 'Go to design-review' }).click()
+await page.waitForURL(/\/c\/design-review$/)
+await page.locator('.channel .post .moved-from').nth(1).waitFor()
+await page.locator('.channel .post .thumb img').waitFor()
+await step('21-moved-here')
+
 // Archived: listed apart, readable, closed to new posts.
 await page.getByRole('link', { name: 'design-review' }).click()
 const about = page.getByRole('button', { name: 'About', exact: true })
@@ -164,7 +180,7 @@ await page.locator('.archived-note').waitFor()
 await page.locator('.rail .archived summary', { hasText: 'Archived (1)' }).waitFor()
 await step('18-archived')
 const shown = await page.locator('.channel .stream .post .seq').allTextContents()
-if (await page.locator('.channel .stream').count() !== 1 || shown.join() !== '1') problems.push(`after switching channels the stream shows ${shown.join()}`)
+if (await page.locator('.channel .stream').count() !== 1 || shown.join() !== '1,2,3') problems.push(`after switching channels the stream shows ${shown.join()}`)
 
 // Narrow screen, dark scheme.
 const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })

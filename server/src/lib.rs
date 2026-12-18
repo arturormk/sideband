@@ -11,6 +11,7 @@ pub mod config;
 pub mod files;
 pub mod follow;
 pub mod identity;
+pub mod moves;
 pub mod names;
 pub mod participants;
 pub mod posts;

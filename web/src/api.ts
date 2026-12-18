@@ -68,6 +68,15 @@ export interface Post {
   path: string
   body?: string
   html?: string
+  /** Set on the note left where a post was: where it went (`channel`, `seq`: where it is now). */
+  moved?: { id: string; channel: string; seq?: number; by: string; at: string } | null
+  /** Set on a post that was moved here. */
+  moved_from?: { channel: string; seq: number | string; by: string; at: string } | null
+}
+
+export interface MoveResult {
+  channel: string
+  moved: { id: string; from_seq: number; seq: number; path: string }[]
 }
 
 /** Recent posts of every channel, newest first. */
@@ -197,6 +206,7 @@ export const api = {
   after: (ch: string, after: number) =>
     request<PostList>('GET', `/api/channels/${enc(ch)}/posts?after=${after}&limit=200`),
   post: (id: string) => request<Post>('GET', `/api/posts/${enc(id)}`),
+  movePost: (id: string, to: string) => request<MoveResult>('POST', `/api/posts/${enc(id)}/move`, { to }),
   publish: (ch: string, p: Record<string, unknown>) =>
     request<{ id: string; seq: number }>('POST', `/api/channels/${enc(ch)}/posts`, p),
   newDraft: (ch: string) => request<{ id: string }>('POST', `/api/channels/${enc(ch)}/drafts`),

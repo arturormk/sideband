@@ -13,6 +13,7 @@ export type PaneView =
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }
   | { kind: 'channel'; name: string }
+  | { kind: 'move'; post: PostT }
   | { kind: 'new-channel' }
 
 function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | null] {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, ApiError, encodePath, type Channel, type Me, type Kind, type Participant, type Post as PostT } from './api'
 import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
+import { MovePost } from './MovePost'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
 import { Author } from './Post'
@@ -105,6 +106,11 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
       case 'channel':
         loadChannels()
         break
+      case 'moved':
+        // The old places now hold notes; the new ones come as post events.
+        if (e.channel === channel || e.to === channel) stream.current?.reload()
+        recent.current?.refresh()
+        break
       case 'lagged':
         if (channel) stream.current?.catchUp(Number.MAX_SAFE_INTEGER)
         recent.current?.refresh()
@@ -125,6 +131,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
       setReplyTo(p)
       if (p.channel !== channel) go(channelUrl(p.channel))
     },
+    move: (p: PostT) => show({ kind: 'move', post: p }),
   }
   const recentCtx = { ...ctx, openChannel: (name: string) => go(channelUrl(name)) }
   const current = channels.find((c) => c.name === channel)
@@ -325,6 +332,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
               ) : (
                 <p className="hint">This channel isn’t in the vault (any more).</p>
               ))}
+            {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} />}
             {pane.kind === 'new-channel' && (
               <NewChannel
                 taken={channels.map((c) => c.name)}
@@ -358,5 +366,7 @@ function paneTitle(v: PaneView): string {
       return 'About the channel'
     case 'new-channel':
       return 'New channel'
+    case 'move':
+      return 'Move a post'
   }
 }

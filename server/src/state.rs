@@ -74,6 +74,15 @@ impl State {
              -- Recent posts of every channel, newest first.
              CREATE INDEX IF NOT EXISTS posts_published ON posts(published, id);",
         )?;
+        // Added after the first trial's state was made: a post's old place, once it moved.
+        let has_moved_to: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('posts') WHERE name = 'moved_to'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_moved_to {
+            conn.execute_batch("ALTER TABLE posts ADD COLUMN moved_to TEXT;")?;
+        }
         Ok(State {
             conn: Mutex::new(conn),
         })
@@ -347,7 +356,7 @@ impl State {
         let c = self.c();
         let mut st = c.prepare(
             "SELECT channel, seq, id, path, revision, published FROM posts
-             WHERE status = 'published' AND published IS NOT NULL
+             WHERE status = 'published' AND published IS NOT NULL AND moved_to IS NULL
                AND (?1 IS NULL OR (published, id) < (?1, ?2))
              ORDER BY published DESC, id DESC LIMIT ?3",
         )?;
@@ -378,6 +387,64 @@ impl State {
             [channel],
             |r| r.get(0),
         )?)
+    }
+
+    /// A post is moving out of its place: the place becomes the note that says where it went
+    /// (`stub`, with its own id), its revision unknown (NULL) until the move is settled.
+    pub fn begin_move(
+        &self,
+        channel: &str,
+        seq: i64,
+        post: &str,
+        stub: &str,
+    ) -> anyhow::Result<()> {
+        let n = self.c().execute(
+            "UPDATE posts SET id = ?4, moved_to = ?3, revision = NULL
+             WHERE channel = ?1 AND seq = ?2 AND id = ?3 AND status = 'published'",
+            params![channel, seq, post, stub],
+        )?;
+        if n != 1 {
+            anyhow::bail!("{channel} seq {seq} is not post {post}");
+        }
+        Ok(())
+    }
+
+    /// The move of `post` was written: its old place now holds the note at `revision`.
+    pub fn finish_move(&self, channel: &str, seq: i64, revision: &str) -> anyhow::Result<()> {
+        self.c().execute(
+            "UPDATE posts SET revision = ?3 WHERE channel = ?1 AND seq = ?2",
+            params![channel, seq, revision],
+        )?;
+        Ok(())
+    }
+
+    /// Moves of `post` begun but not settled: (channel, seq, path) of its old places.
+    pub fn unsettled_moves(&self, post: &str) -> anyhow::Result<Vec<(String, i64, String)>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT channel, seq, path FROM posts WHERE moved_to = ?1 AND revision IS NULL",
+        )?;
+        let rows = st.query_map([post], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The move of `post` didn't happen: its old place is the post again.
+    pub fn undo_move(&self, channel: &str, seq: i64, post: &str) -> anyhow::Result<()> {
+        self.c().execute(
+            "UPDATE posts SET id = moved_to, moved_to = NULL
+             WHERE channel = ?1 AND seq = ?2 AND moved_to = ?3 AND revision IS NULL",
+            params![channel, seq, post],
+        )?;
+        Ok(())
+    }
+
+    /// Record the note left where a post was, found in the vault (state rebuilt).
+    pub fn import_moved(&self, e: &LogEntry, post: &str) -> anyhow::Result<bool> {
+        Ok(self.c().execute(
+            "INSERT OR IGNORE INTO posts(channel, seq, id, path, status, revision, published, moved_to)
+             VALUES (?1, ?2, ?3, ?4, 'published', ?5, ?6, ?7)",
+            params![e.channel, e.seq, e.id, e.path, e.revision, e.published, post],
+        )? == 1)
     }
 
     /// Record a post found in the vault but not in the log (state rebuilt from the vault).

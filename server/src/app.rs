@@ -55,6 +55,13 @@ pub enum Event {
     Participant {
         handle: String,
     },
+    /// Posts (`ids`) moved from `channel` to `to`; each left a note in its old place. The new
+    /// places come as `post` events of `to`.
+    Moved {
+        channel: String,
+        to: String,
+        ids: Vec<String>,
+    },
     /// A channel was created, or its topic, description or archived state changed.
     Channel {
         name: String,

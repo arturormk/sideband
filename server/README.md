@@ -24,6 +24,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `posts` | Publishing (D8: channel lock, gapless seqs, one `batch` as the commit point, recovery) and reading from the sequence log. |
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13). |
+| `moves` | Moving a post, with its replies in its channel, to another channel: one `batch` under both channels' locks; the old places keep notes (D14). |
 | `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
@@ -42,6 +43,7 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /api/channels`, `GET /api/channels/{ch}` | Every channel the vault describes, archived ones too (configured ones first, then by name): `name`, `topic`, `description` (Markdown) and `description_html`, `archived`, `created`/`created_by`, `updated`/`updated_by`, `revision`, `last_seq`. |
 | `POST /api/channels` `{name, topic?, description?}` | A new channel, by any participant (D13). The name is final: 1–64 of `a-z 0-9 - _`. 409 `channel_exists` (archived ones count). |
 | `PATCH /api/channels/{ch}` `{revision, topic?, description?, archived?}` | Change the topic or description, archive the channel or bring it back. `revision`: the channel's as last seen; 409 `channel_changed` with `current` if it changed since. An archived channel stays readable; posts, drafts and scratchpad edits get 409 `archived`. |
+| `POST /api/posts/{id}/move` `{to}` | Move a post to another open channel, by any participant (D14). Its replies in its channel, and replies to those, go along, in order, at the next seqs of `to`; each keeps its id. Each old place becomes a note (`moved: {id, channel, seq, by, at}` when listed; a moved post has `moved_from`). → `{channel, moved: [{id, from_seq, seq, path}]}`. 409 `changed` if a post of the thread changed meanwhile (nothing moved), `archived`. |
 | `GET /api/posts?before=ID&limit=50&detail=` | Recent posts of every channel, newest first (by publication time); `before`: the id of the last post seen, for the next page. |
 | `GET /api/channels/{ch}/posts?after=N` | Posts after seq N, oldest first ("since N"). |
 | `GET /api/channels/{ch}/posts?before=N&limit=50` | The newest posts before N (default: the newest). |
@@ -59,6 +61,6 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /api/channels/{ch}/scratchpad` | Every participant's entries, rendered. |
 | `PUT /api/channels/{ch}/scratchpad` `{heading, text, expected?}` | Add or change one of your entries. `expected`: the text you last saw (`null`: new). 409 `entry_conflict` with `current`. |
 | `DELETE /api/channels/{ch}/scratchpad` `{heading, expected?}` | Remove one of your entries. |
-| `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `external`, `lagged`. Catch up with `?after=`. |
+| `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `moved` (`{channel, to, ids}`: posts shown in `channel` became notes; the moved posts come as `post` events of `to`), `external`, `lagged`. Catch up with `?after=`. |
 | `GET /`, `/login`, `/c/…`, `/vault/…`; `/assets/…` | The web client. |
 | `POST /login`, `POST /logout` | After LoginProxy performed them: 303 to `next` (local paths only) or `/login?error=1`; JSON with `Accept: application/json`. |

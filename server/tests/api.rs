@@ -1222,3 +1222,363 @@ async fn channels_are_made_by_participants() {
         .json();
     assert_eq!(x["posts"].as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn posts_move_with_their_replies() {
+    let Some(v) = vault("move").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "ideas" })),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let publish = |ch: &'static str, user: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                &format!("/api/channels/{ch}/posts"),
+                Some(user),
+                Some(body),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()["id"].as_str().unwrap().to_string()
+        }
+    };
+    let get = |uri: String| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(ARTURO), None).await.json() }
+    };
+
+    // general: 1 before, 2 the post (with a document), 3 a reply, 4 unrelated, 5 a reply to
+    // the reply; ideas: 1, a reply from another channel (stays where it is).
+    publish("general", ARTURO, json!({ "body": "before" })).await;
+    let root = publish(
+        "general",
+        ARTURO,
+        json!({ "body": "An idea, really.", "tags": ["idea"],
+        "documents": [{ "name": "sketch.md", "content": "# Sketch" }] }),
+    )
+    .await;
+    let reply = publish(
+        "general",
+        AGENT,
+        json!({ "body": "Agreed.", "reply_to": root }),
+    )
+    .await;
+    publish("general", ARTURO, json!({ "body": "unrelated" })).await;
+    let reply2 = publish(
+        "general",
+        ARTURO,
+        json!({ "body": "Thanks.", "reply_to": reply }),
+    )
+    .await;
+    publish(
+        "ideas",
+        AGENT,
+        json!({ "body": "From elsewhere.", "reply_to": root }),
+    )
+    .await;
+    let old_path = get(format!("/api/posts/{root}")).await["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let before = app
+        .db
+        .call("read_note", json!({ "path": old_path }))
+        .await
+        .unwrap();
+
+    // Refused: same channel, unknown channel, no handle.
+    let mv = |id: String, to: &'static str, user: &'static str| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::POST,
+                &format!("/api/posts/{id}/move"),
+                Some(user),
+                Some(json!({ "to": to })),
+            )
+            .await
+        }
+    };
+    assert_eq!(mv(root.clone(), "general", ARTURO).await.status, 400);
+    assert_eq!(mv(root.clone(), "nowhere", ARTURO).await.status, 404);
+    assert_eq!(
+        mv(
+            root.clone(),
+            "ideas",
+            "33333333-3333-4333-8333-333333333333"
+        )
+        .await
+        .status,
+        403
+    );
+
+    // Anyone may move it, and the replies in its channel go along, in order.
+    let mut ev = app.events.subscribe();
+    let x = mv(root.clone(), "ideas", AGENT).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let moved: Vec<(String, i64, i64)> = x.json()["moved"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| {
+            (
+                m["id"].as_str().unwrap().to_string(),
+                m["from_seq"].as_i64().unwrap(),
+                m["seq"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        moved,
+        [
+            (root.clone(), 2, 2),
+            (reply.clone(), 3, 3),
+            (reply2.clone(), 5, 4)
+        ]
+    );
+    let got = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(Event::Moved { channel, to, ids }) = ev.recv().await {
+                return (channel, to, ids.len());
+            }
+        }
+    })
+    .await
+    .expect("moved event");
+    assert_eq!(got, ("general".to_string(), "ideas".to_string(), 3));
+
+    // The post: same id, the new channel and seq, its file otherwise byte for byte.
+    let p = get(format!("/api/posts/{root}")).await;
+    assert_eq!(
+        (p["channel"].as_str(), p["seq"].as_i64()),
+        (Some("ideas"), Some(2))
+    );
+    assert_eq!(p["body"], "An idea, really.\n");
+    assert_eq!(p["moved_from"]["channel"], "general");
+    assert_eq!(p["moved_from"]["by"], "builder");
+    assert_eq!(p["attachments"][0]["name"], "sketch.md");
+    let new_path = p["path"].as_str().unwrap();
+    assert!(new_path.starts_with("Channels/ideas/Posts/"), "{new_path}");
+    assert!(new_path.ends_with("-000002-arturo.md"), "{new_path}");
+    let after = app
+        .db
+        .call("read_note", json!({ "path": new_path }))
+        .await
+        .unwrap();
+    let (b, a) = (
+        before["content"].as_str().unwrap(),
+        after["content"].as_str().unwrap(),
+    );
+    assert!(
+        a.ends_with(b.split_once("\n---\n").unwrap().1),
+        "body kept:\n{a}"
+    );
+    assert!(a.contains("tags:") && a.contains("attachments:"), "{a}");
+    let f = call(
+        &r,
+        Method::GET,
+        &format!("/files/{}", p["attachments"][0]["path"].as_str().unwrap()),
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(f.status, 200);
+
+    // The old places say where the posts went; the channel stays gapless.
+    let g = get("/api/channels/general/posts".into()).await;
+    assert_eq!(g["last_seq"], 5);
+    let seqs: Vec<(i64, bool)> = g["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            (
+                p["seq"].as_i64().unwrap(),
+                p.get("moved").is_some_and(|m| !m.is_null()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        seqs,
+        [(1, false), (2, true), (3, true), (4, false), (5, true)]
+    );
+    let stub = &g["posts"][1];
+    assert_eq!(stub["moved"]["id"], root.as_str());
+    assert_eq!(stub["moved"]["channel"], "ideas");
+    assert_eq!(stub["moved"]["by"], "builder");
+    assert_ne!(stub["id"], root.as_str());
+    let note = app
+        .db
+        .call("read_note", json!({ "path": old_path }))
+        .await
+        .unwrap();
+    assert!(
+        note["content"]
+            .as_str()
+            .unwrap()
+            .contains("Moved to [[Channels/ideas/Posts/"),
+        "{note}"
+    );
+
+    // ideas: its own post, then the thread; replies still resolve by id.
+    let i = get("/api/channels/ideas/posts".into()).await;
+    let bodies: Vec<&str> = i["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["body"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            "From elsewhere.\n",
+            "An idea, really.\n",
+            "Agreed.\n",
+            "Thanks.\n"
+        ]
+    );
+    assert_eq!(i["posts"][3]["reply_to"], reply.as_str());
+    // Recent shows each post once, where it is now.
+    let rc = get("/api/posts".into()).await;
+    let ids: Vec<&str> = rc["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 6);
+    assert!(
+        rc["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["moved"].is_null())
+    );
+
+    // Moved again, back: the first note follows it.
+    let x = mv(reply2.clone(), "general", ARTURO).await;
+    assert_eq!(x.json()["moved"][0]["seq"], 6, "{}", x.json());
+    let g = get("/api/channels/general/posts".into()).await;
+    assert_eq!(g["posts"][4]["moved"]["channel"], "general");
+    assert_eq!(g["posts"][4]["moved"]["seq"], 6);
+    // An archived channel takes nothing in.
+    let rev = get("/api/channels/general".into()).await["revision"].clone();
+    call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev, "archived": true })),
+    )
+    .await;
+    let x = mv(root.clone(), "general", ARTURO).await;
+    assert_eq!(x.json()["error"]["kind"], "archived");
+
+    // Rebuilt from the vault: the same log, notes and all.
+    drop(app);
+    let (_app, r2) = server(&v, "fresh.sqlite").await;
+    let g2 = call(
+        &r2,
+        Method::GET,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(g2["posts"].as_array().unwrap().len(), 6);
+    assert_eq!(g2["posts"][1]["moved"]["channel"], "ideas");
+    let p2 = call(
+        &r2,
+        Method::GET,
+        &format!("/api/posts/{root}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(
+        (p2["channel"].as_str(), p2["seq"].as_i64()),
+        (Some("ideas"), Some(2))
+    );
+    let rc2 = call(&r2, Method::GET, "/api/posts", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(rc2["posts"].as_array().unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn a_move_cut_short_is_undone_at_startup() {
+    let Some(v) = vault("move-crash").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "ideas" })),
+    )
+    .await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "stay" })),
+    )
+    .await;
+    let id = x.json()["id"].as_str().unwrap().to_string();
+    // Sideband stopped after recording the move, before VaultDB wrote anything.
+    app.st
+        .begin_move("general", 1, &id, &ulid::Ulid::new().to_string())
+        .unwrap();
+    app.st
+        .alloc_seq("ideas", &id, |s| {
+            format!("Channels/ideas/Posts/2026-12/x-{s:06}-arturo.md")
+        })
+        .unwrap();
+    drop((app, r));
+    let (_app, r) = server(&v, "state.sqlite").await;
+    let p = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(
+        (p["channel"].as_str(), p["seq"].as_i64()),
+        (Some("general"), Some(1)),
+        "{p}"
+    );
+    assert!(p["moved"].is_null());
+    let i = call(
+        &r,
+        Method::GET,
+        "/api/channels/ideas/posts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(i["last_seq"], 0);
+}

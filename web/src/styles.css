@@ -1099,3 +1099,38 @@ label.check input {
 .facts dd {
   margin: 0;
 }
+
+/* Moved posts: the note where one was, and where one came from. */
+.post.moved-note .post-main {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  padding-block: 0.15rem;
+}
+.post.moved-note .post-main p {
+  display: inline;
+}
+.post.moved-note .author {
+  font-weight: 600;
+}
+.post .moved-from {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  padding: 0.4rem 0.5rem;
+}
+label select {
+  font-weight: 400;
+  font-size: 1rem;
+}
+.quoted {
+  margin: 0;
+  padding: 0.3rem 0.8rem;
+  border-left: 3px solid var(--rule-strong);
+  color: var(--muted);
+}

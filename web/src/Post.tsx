@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Kind, Post as PostT } from './api'
 import { Html, type Opener } from './Html'
+import { go } from './route'
 import { full, when } from './time'
 
 export interface PostContext {
@@ -13,6 +14,8 @@ export interface PostContext {
   postById: (id: string) => PostT | undefined
   /** Set where posts of several channels are shown together: each says where it is. */
   openChannel?: (name: string) => void
+  /** Offer to move the post to another channel. */
+  move?: (p: PostT) => void
 }
 
 export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; onOpen: () => void }) {
@@ -28,6 +31,50 @@ export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; 
 }
 
 export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlighted?: boolean }) {
+  if (p.moved) return <MovedNote p={p} ctx={ctx} />
+  return <FullPost p={p} ctx={ctx} highlighted={highlighted} />
+}
+
+/** Where a post was: who moved it where. */
+function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
+  const m = p.moved!
+  const url = `/c/${encodeURIComponent(m.channel)}`
+  return (
+    <article className="post moved-note" id={`post-${p.id}`} aria-label={`Post ${p.seq}, moved to ${m.channel}`}>
+      <span className="seq">{p.seq}</span>
+      <div className="post-main">
+        <p>
+          A post by <Author handle={String(p.author ?? '')} kind={ctx.kinds.get(String(p.author ?? ''))} onOpen={() => ctx.open.profile(String(p.author))} />{' '}
+          was moved to{' '}
+          <a
+            href={url}
+            onClick={(e) => {
+              e.preventDefault()
+              go(url)
+            }}
+          >
+            {m.channel}
+          </a>{' '}
+          by {m.by}
+          {m.at && (
+            <>
+              ,{' '}
+              <time dateTime={m.at} title={full(m.at)}>
+                {when(m.at)}
+              </time>
+            </>
+          )}
+          .{' '}
+          <button className="quiet" onClick={() => ctx.open.post(m.id)}>
+            Show it
+          </button>
+        </p>
+      </div>
+    </article>
+  )
+}
+
+function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlighted?: boolean }) {
   const hasSummary = !!p.summary
   const [open, setOpen] = useState(!hasSummary)
   const parent = p.reply_to ? ctx.postById(p.reply_to) : undefined
@@ -65,6 +112,11 @@ export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; high
             </button>
           )}
           {mentionsMe && <span className="mention-note">mentions you</span>}
+          {p.moved_from && (
+            <span className="moved-from" title={p.moved_from.at ? full(p.moved_from.at) : undefined}>
+              moved from {p.moved_from.channel} by {p.moved_from.by}
+            </span>
+          )}
         </header>
         {p.rationale && <p className="rationale">{p.rationale}</p>}
         {p.summary && <p className="summary">{p.summary}</p>}
@@ -93,6 +145,11 @@ export function Post({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; high
           <button className="quiet" onClick={() => ctx.reply(p)}>
             Reply
           </button>
+          {ctx.move && (
+            <button className="quiet" onClick={() => ctx.move!(p)}>
+              Move
+            </button>
+          )}
         </footer>
       </div>
     </article>

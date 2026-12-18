@@ -6,6 +6,8 @@ import { Post, type PostContext } from './Post'
 export interface StreamHandle {
   /** Something was published in this channel up to `seq`: fetch what's missing. */
   catchUp: (seq: number) => void
+  /** Posts shown changed in place (moved away): fetch them again. */
+  reload: () => void
   reveal: (id: string) => boolean
 }
 
@@ -87,9 +89,30 @@ export function Stream({
     [channel, onError],
   )
   const catchUpRef = useRef(catchUp)
+  const postsRef = useRef(posts)
   useEffect(() => {
     catchUpRef.current = catchUp
+    postsRef.current = posts
   })
+
+  const reload = useCallback(async () => {
+    const shown = postsRef.current
+    if (!ready.current || !shown.length) return
+    try {
+      const out: PostT[] = []
+      let after = shown[0].seq - 1
+      while (after < last.current) {
+        const l = await api.after(channel, after)
+        if (l.posts.length === 0) break
+        out.push(...l.posts)
+        after = l.posts[l.posts.length - 1].seq
+      }
+      last.current = Math.max(last.current, after)
+      setPosts(out)
+    } catch (e) {
+      onError((e as ApiError).message)
+    }
+  }, [channel, onError])
 
   const reveal = useCallback(
     (id: string) => {
@@ -103,7 +126,7 @@ export function Stream({
     [],
   )
 
-  useImperativeHandle(ref, () => ({ catchUp, reveal }), [catchUp, reveal])
+  useImperativeHandle(ref, () => ({ catchUp, reload, reveal }), [catchUp, reload, reveal])
 
   // Keep the newest post in view while following; keep the reading position after loading
   // earlier posts.

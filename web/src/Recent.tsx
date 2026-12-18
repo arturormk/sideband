@@ -18,10 +18,12 @@ function newestFirst(a: PostT, b: PostT): number {
   return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
 }
 
+/** Fresh copies replace what was shown (a post may have moved); new ones are added. */
 function merge(have: PostT[], got: PostT[]): PostT[] {
+  const byId = new Map(got.map((p) => [p.id, p]))
+  const kept = have.map((p) => byId.get(p.id) ?? p)
   const ids = new Set(have.map((p) => p.id))
-  const fresh = got.filter((p) => !ids.has(p.id))
-  return fresh.length ? [...have, ...fresh].sort(newestFirst) : have
+  return [...kept, ...got.filter((p) => !ids.has(p.id))].sort(newestFirst)
 }
 
 export function Recent({

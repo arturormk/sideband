@@ -244,21 +244,7 @@ async fn commit(
 ) -> ApiResult<Value> {
     let lock = app.channel_lock(channel);
     let _guard = lock.lock().await;
-
-    // An earlier publish in this channel had an unknown outcome: settle it first, or refuse
-    // (VaultDB unreachable) without allocating, so seqs stay gapless.
-    for p in app
-        .st
-        .pending()?
-        .into_iter()
-        .filter(|p| p.channel == channel)
-        .rev()
-    {
-        let r = settle(app, &p)
-            .await
-            .context("an earlier post in this channel is unsettled")?;
-        tracing::info!("settled before publishing: {r}");
-    }
+    settle_channel(app, channel).await?;
 
     let ts = chrono::Utc::now();
     let stamp = ts.format("%Y%m%dT%H%M%SZ").to_string();
@@ -380,6 +366,25 @@ async fn commit(
     Ok(json!({ "id": id, "channel": channel, "seq": seq, "path": path, "published": published }))
 }
 
+/// An earlier publish or move into this channel had an unknown outcome: settle it first, or
+/// refuse (VaultDB unreachable) without allocating, so seqs stay gapless. Call with the
+/// channel's lock held.
+pub(crate) async fn settle_channel(app: &App, channel: &str) -> anyhow::Result<()> {
+    for p in app
+        .st
+        .pending()?
+        .into_iter()
+        .filter(|p| p.channel == channel)
+        .rev()
+    {
+        let r = settle(app, &p)
+            .await
+            .context("an earlier post in this channel is unsettled")?;
+        tracing::info!("settled before writing: {r}");
+    }
+    Ok(())
+}
+
 /// Settle one pending seq from what is on disk. A pending seq is always the last of its
 /// channel when this runs (startup, or under the channel lock before allocating), so
 /// releasing it leaves no gap.
@@ -401,6 +406,17 @@ async fn settle(app: &App, p: &Pending) -> anyhow::Result<String> {
                 .to_string();
             app.st
                 .mark_published(&p.channel, p.seq, &rev, &at, Some(&p.id))?;
+            // A move (one batch: all or nothing): its old places now hold their notes.
+            for (ch, seq, path) in app.st.unsettled_moves(&p.id)? {
+                let n = app.db.read_note(&path).await?;
+                let rev = n
+                    .as_ref()
+                    .filter(|n| n["properties"]["type"].as_str() == Some(crate::moves::MOVED))
+                    .and_then(|n| n["revision"].as_str())
+                    .with_context(|| format!("{path}: the moved post's note isn't there"))?;
+                app.st.write_done(&path, rev)?;
+                app.st.finish_move(&ch, seq, rev)?;
+            }
             Ok(format!(
                 "{} seq {}: post on disk → published",
                 p.channel, p.seq
@@ -409,6 +425,11 @@ async fn settle(app: &App, p: &Pending) -> anyhow::Result<String> {
         None => {
             app.st.write_abandoned(&p.path)?;
             app.st.release_seq(&p.channel, p.seq)?;
+            // A move that didn't happen: the post is still in its old place.
+            for (ch, seq, path) in app.st.unsettled_moves(&p.id)? {
+                app.st.write_abandoned(&path)?;
+                app.st.undo_move(&ch, seq, &p.id)?;
+            }
             Ok(format!(
                 "{} seq {}: no post on disk → released (no gap)",
                 p.channel, p.seq
@@ -452,9 +473,9 @@ pub async fn import_from_vault(app: &App) -> anyhow::Result<usize> {
     let rows = app
         .db
         .query_all(
-            "SELECT path, channel, seq, id, published, revision FROM documents
-             WHERE type = 'sideband-post' AND path > :after ORDER BY path",
-            json!({}),
+            "SELECT path, channel, seq, id, published, revision, type, moved_post FROM documents
+             WHERE type IN ('sideband-post', :moved) AND path > :after ORDER BY path",
+            json!({ "moved": crate::moves::MOVED }),
         )
         .await?;
     let mut n = 0;
@@ -484,7 +505,17 @@ pub async fn import_from_vault(app: &App) -> anyhow::Result<usize> {
             revision: s(5),
             published: s(4),
         };
-        if app.st.import_post(&e)? {
+        let stub_of = (s(6).as_deref() == Some(crate::moves::MOVED))
+            .then(|| s(7))
+            .flatten();
+        if s(6).as_deref() == Some(crate::moves::MOVED) && stub_of.is_none() {
+            continue;
+        }
+        let imported = match &stub_of {
+            Some(post) => app.st.import_moved(&e, post)?,
+            None => app.st.import_post(&e)?,
+        };
+        if imported {
             n += 1;
         } else if app.st.post_by_id(&e.id)?.is_none() {
             tracing::warn!(
@@ -525,6 +556,16 @@ fn file_kind(path: &str) -> &'static str {
 /// A post as clients get it, with its body and rendered HTML.
 fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
     let p = &note["properties"];
+    if p["type"].as_str() == Some(crate::moves::MOVED) {
+        // Where a post was: its new channel is filled in when listed (it may move again).
+        return json!({
+            "id": e.id, "channel": e.channel, "seq": e.seq, "author": p["author"],
+            "published": p["published"], "rationale": null, "summary": null, "reply_to": null,
+            "mentions": [], "tags": [], "attachments": [], "path": e.path,
+            "moved": { "id": p["moved_post"], "channel": p["moved_to_channel"],
+                       "by": p["moved_by"], "at": p["moved"] },
+        });
+    }
     let body = note["body"].as_str().unwrap_or("");
     let dir = e.path.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let attachments: Vec<Value> = p["attachments"]
@@ -560,6 +601,8 @@ fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         "tags": list("tags"),
         "attachments": attachments,
         "path": e.path,
+        "moved_from": p["moved_from"].as_str().map(|c| json!({
+            "channel": c, "seq": p["moved_from_seq"], "by": p["moved_by"], "at": p["moved"] })),
         "body": body,
         "html": app.render(body, dir),
     })
@@ -607,6 +650,14 @@ async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResult<Vec<Valu
             match found {
                 Some(v) => {
                     let mut v = (**v).clone();
+                    // A note where a post was: where the post is now.
+                    if let Some(now) = v["moved"]["id"]
+                        .as_str()
+                        .and_then(|id| app.st.post_by_id(id).ok().flatten())
+                    {
+                        v["moved"]["channel"] = json!(now.channel);
+                        v["moved"]["seq"] = json!(now.seq);
+                    }
                     if !full {
                         let o = v.as_object_mut().unwrap();
                         o.remove("body");

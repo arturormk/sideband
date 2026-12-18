@@ -47,6 +47,7 @@ pub fn router(app: Shared) -> Router {
         )
         .route("/api/posts", get(recent_posts))
         .route("/api/posts/{id}", get(get_post))
+        .route("/api/posts/{id}/move", post(move_post))
         .route("/api/notes/{*path}", get(get_note))
         .route("/api/render", post(render))
         .route("/api/events", get(events))
@@ -191,6 +192,15 @@ async fn change_channel(
     Json(i): Json<channels::ChannelChange>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(channels::change(&app, &m, &ch, i).await?))
+}
+
+async fn move_post(
+    State(app): State<Shared>,
+    m: Member,
+    Path(id): Path<String>,
+    Json(i): Json<crate::moves::MoveInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(crate::moves::move_post(&app, &m, &id, i).await?))
 }
 
 async fn recent_posts(
