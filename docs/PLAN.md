@@ -354,6 +354,7 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | ~~A conflict copy can appear without any write reporting it (spike 2).~~ Done: VaultDB D36 (V7). | — | Sideband reads `preserved_external_copy`/`preserved_external_copies` on success and `error.conflict_copies` on failure, and tells the file's owner. Copies made during VaultDB's crash recovery appear only in its log (V4). |
 | Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19, D20). | A Markdown attachment, or a post's text and earlier versions, deleted for good may still be readable in `.vaultdb/index.sqlite` (free pages, WAL) until SQLite reuses them. | With VaultDB stopped, remove `.vaultdb/index.sqlite*`; VaultDB rebuilds it and Sideband reloads on the `reset` (DEPLOYMENT.md). Ask VaultDB for `PRAGMA secure_delete` (or `fast`) on its index. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
+| `[[Name]]` resolves by name across the whole vault; a name found in several folders is `ambiguous` (VaultDB README, "How links are resolved"). Obsidian resolves it in the linking note's own folder first (owner checked, 2026-12-19: in `Wiki1/{Home,Other}` and `Wiki2/{Home,Other}`, `[[Home]]` from each `Other` opens its own `Home`). Ask: **same folder first, as Obsidian does**, in resolution, backlinks and `unresolved_links`; and `move_note` should write the shortest link that reaches the note *from the linking note* (`[[New]]` from a page in the same folder, not `[[Channels/…/New]]`). | Every channel's wiki has a `Home`, and pages with the same name in several channels are likely (D26). To VaultDB, the wiki's own links are ambiguous: `move_note` won't rewrite them when a page is retitled, the backlink query misses them before a delete, and VaultDB's view of the vault differs from Obsidian's (C29). | Retitle is not offered until this is fixed: moves can't go in a `batch`, so Sideband rewriting the links itself can't share the move's transaction. For the delete warning, Sideband reads the wiki's own pages for `[[Name]]` links and queries `links` for path links. |
 
 ### 2.6 Channel documents (D22)
 
@@ -486,6 +487,48 @@ channel_layout:
   keyboard. Which folders are closed is kept in the browser.
 - Saved whole, against the layout last seen; a change made elsewhere meanwhile is shown,
   never overwritten. `sideband rename-channel` carries entries over to the new name.
+
+### 2.9 Channel wiki (D26)
+
+_Not built yet. Retitle waits for VaultDB's same-folder link resolution (§2.5)._
+
+Posts and documents carry information as it arrives; the channel page keeps a few curated
+facts (description, properties, map). A channel's **wiki** holds hand-curated documents of
+many pages: the channel's maintained reference. It is the one place Sideband edits shared
+Markdown in place (§25, D22).
+
+```
+Channels/<ch>/Wiki/Home.md                    the entry page, made on its first save
+Channels/<ch>/Wiki/Opening hours.md           flat: no subfolders, Markdown only
+Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
+```
+
+- **Pages and names.** The file name is the title. Names are checked like handles (no
+  `[ ] # ^ | \ / :`, no leading dot, a length limit) and are unique ignoring case. No images
+  or other uploads; a page may link to a channel's documents by path.
+- **Links.** `[[Page]]` within the wiki, resolved in the same folder first as Obsidian does;
+  links from elsewhere carry the path (`[[Channels/<ch>/Wiki/Page]]`). The server's renderer
+  (D12) marks links to missing pages; the web client offers to create the page when one is
+  followed. Links to missing pages are fine.
+- **Saving.** Anyone (D2), rate-limited; the whole page at the revision last seen, 409
+  `page_changed` with the current text otherwise. Before each save the earlier file is copied
+  byte for byte to `Wiki Versions/<Page>/v<n>.md` (who saved it and when, kept beside it).
+- **Retitle.** One `move_note` at the page's revision rewrites every link to it in one
+  transaction, path links in posts included (where something is filed, as D16); then the
+  page's versions folder moves. Not for `Home` or a name already taken. Sideband records the
+  revisions returned as its own writes.
+- **Delete.** Warn with what links to it; `keep` (default) leaves the versions, last text
+  included, so the page can be made again; `erase` deletes page and versions for good.
+- **Notifying and finding.** SSE `wiki` `{channel, page, action, to?}`; no automatic post.
+  D25 search gains kind `wiki`.
+- **API sketch.** `GET /api/channels/{ch}/wiki` (pages: name, modified, by) ·
+  `GET …/wiki/{page}` (text, html, revision) · `PUT …/wiki/{page}` `{text, revision}`
+  (`revision: null` creates) · `POST …/wiki/{page}/retitle` `{to, revision}` ·
+  `DELETE …/wiki/{page}` `{revision, history: keep | erase}` · `GET …/wiki/{page}/versions`.
+- **Web client.** A *Wiki* tab in the channel's side pane: Home button, list of pages,
+  rendered page, Markdown editor, versions with a diff, retitle, delete.
+- **Not yet (§6.9).** Subfolders, images and uploads, a backlinks panel, templates, live
+  co-editing, moving pages between channels.
 
 ## 3. Milestones
 
