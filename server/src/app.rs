@@ -55,6 +55,13 @@ pub enum Event {
         id: String,
         author: String,
     },
+    /// An attachment of post `id` was deleted for good, by `by` (D19): fetch it again.
+    AttachmentRemoved {
+        channel: String,
+        seq: i64,
+        id: String,
+        by: String,
+    },
     Scratchpad {
         channel: String,
         author: String,

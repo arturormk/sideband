@@ -54,7 +54,7 @@ pub struct Limits {
     pub posts_per_minute: u32,
     /// Scratchpad edits per participant per minute.
     pub scratchpad_edits_per_minute: u32,
-    /// Hours a draft stays open before its uploaded files are trashed.
+    /// Hours a draft stays open before its uploaded files are deleted.
     pub draft_hours: u32,
     /// The largest post body, in bytes.
     pub max_body_bytes: usize,

@@ -15,6 +15,7 @@ export type PaneView =
   | { kind: 'post'; id: string }
   | { kind: 'channel'; name: string }
   | { kind: 'move'; post: PostT }
+  | { kind: 'remove'; post: PostT }
   | { kind: 'versions'; post: PostT }
   | { kind: 'new-channel' }
   | { kind: 'settings' }

@@ -5,6 +5,7 @@ import { api, ApiError, encodePath, type Channel, type Me, type Kind, type Parti
 import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
 import { MovePost } from './MovePost'
+import { RemoveAttachments } from './RemoveAttachments'
 import { t, type Settings } from './i18n'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
@@ -215,6 +216,7 @@ export function Workspace({
         )
         break
       case 'edited':
+      case 'attachment_removed':
         api
           .post(e.id)
           .then(showEdited)
@@ -255,7 +257,14 @@ export function Workspace({
     stream.current?.update(p)
     recent.current?.update(p)
     setEdits((n) => n + 1)
-    setPane((v) => (v.kind === 'versions' && v.post.id === p.id ? { ...v, post: p } : v))
+    setPane((v) => {
+      if ((v.kind === 'versions' || v.kind === 'remove') && v.post.id === p.id) return { ...v, post: p }
+      // A deleted attachment that is open here (D19): show its post instead.
+      const gone =
+        (v.kind === 'file' && v.url.includes(`/${p.id}/`) && !p.attachments.some((a) => a.url === v.url)) ||
+        (v.kind === 'note' && v.path.includes(`/${p.id}/`) && !p.attachments.some((a) => a.path === v.path))
+      return gone ? { kind: 'post', id: p.id } : v
+    })
   }
 
   const ctx = {
@@ -267,6 +276,7 @@ export function Workspace({
       if (p.channel !== channel) go(channelUrl(p.channel))
     },
     move: (p: PostT) => show({ kind: 'move', post: p }),
+    removeAttachments: (p: PostT) => show({ kind: 'remove', post: p }),
     // The newest copy, with the revision the edit is made against.
     edit: (p: PostT) => {
       if (channels.find((c) => c.name === p.channel)?.archived)
@@ -525,6 +535,7 @@ export function Workspace({
               <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
             )}
             {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} />}
+            {pane.kind === 'remove' && <RemoveAttachments key={pane.post.id} post={pane.post} onRemoved={showEdited} />}
             {pane.kind === 'new-channel' && (
               <NewChannel
                 taken={channels.map((c) => c.name)}
@@ -560,6 +571,8 @@ function paneTitle(v: PaneView): string {
       return t('New channel')
     case 'move':
       return t('Move a post')
+    case 'remove':
+      return t('Delete attachments')
     case 'versions':
       return t('Earlier versions')
     case 'settings':

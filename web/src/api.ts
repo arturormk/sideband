@@ -83,6 +83,8 @@ export interface Post {
   edited?: string | null
   /** How many earlier versions the vault keeps. */
   versions?: number
+  /** Attachments deleted for good (D19): who and when, never which. */
+  removed_attachments?: { by: string; at: string }[]
 }
 
 export interface PostEdit {
@@ -243,6 +245,8 @@ export const api = {
   post: (id: string) => request<Post>('GET', `/api/posts/${enc(id)}`),
   editPost: (id: string, e: PostEdit) => request<Post>('PATCH', `/api/posts/${enc(id)}`, e),
   versions: (id: string) => request<{ id: string; versions: PostVersion[] }>('GET', `/api/posts/${enc(id)}/versions`),
+  removeAttachment: (id: string, path: string) =>
+    request<Post>('DELETE', `/api/posts/${enc(id)}/attachments`, { path }),
   movePost: (id: string, to: string) => request<MoveResult>('POST', `/api/posts/${enc(id)}/move`, { to }),
   publish: (ch: string, p: Record<string, unknown>) =>
     request<{ id: string; seq: number }>('POST', `/api/channels/${enc(ch)}/posts`, p),

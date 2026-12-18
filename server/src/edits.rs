@@ -45,7 +45,7 @@ pub fn versions_dir(id: &str) -> String {
 }
 
 /// The post's file as it is now, refusing anything that isn't post `id`.
-async fn read_post(app: &App, path: &str, id: &str) -> ApiResult<Value> {
+pub(crate) async fn read_post(app: &App, path: &str, id: &str) -> ApiResult<Value> {
     let mut n = match app
         .db
         .call("read_note", json!({ "path": path, "part": "all" }))

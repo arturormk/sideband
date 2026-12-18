@@ -638,6 +638,9 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         "revision": note["revision"],
         "edited": p["edited"],
         "versions": p["versions"].as_array().map_or(0, |v| v.len()),
+        // Attachments deleted for good (D19): who and when, never which.
+        "removed_attachments": p["removed_attachments"].as_array().map(|a| a.iter().map(|r| json!({
+            "by": r["by"], "at": r["at"] })).collect::<Vec<_>>()).unwrap_or_default(),
         "body": body,
         "html": app.render(body, dir),
     })

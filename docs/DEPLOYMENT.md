@@ -86,7 +86,7 @@ Shared by every vault:
 
 | Path | What | Owner, mode |
 |---|---|---|
-| `/usr/local/bin/{sideband,vaultdb,sideband-backup}` | programs | root, 0755 |
+| `/usr/local/bin/{sideband,vaultdb,sideband-backup,sideband-purge}` | programs | root, 0755 |
 | `/usr/local/share/sideband/web/` | the web client | root, 0755 |
 | `/etc/sideband/` | configuration of every vault | root:sideband, 0750 |
 | `/etc/systemd/system/{sideband@,sideband-vaultdb@,sideband-backup@}.*` | unit templates | root, 0644 |
@@ -121,7 +121,7 @@ Copy them, together with `deploy/`, to the server if you built elsewhere.
 Once per server, after creating the `sideband` user (above):
 
 ```sh
-install -m 0755 target/release/sideband ../vaultdb/target/release/vaultdb deploy/sideband-backup /usr/local/bin/
+install -m 0755 target/release/sideband ../vaultdb/target/release/vaultdb deploy/sideband-backup deploy/sideband-purge /usr/local/bin/
 install -d /usr/local/share/sideband && rm -rf /usr/local/share/sideband/web
 cp -r web/dist /usr/local/share/sideband/web
 install -d -m 0750 -o root -g sideband /etc/sideband
@@ -467,6 +467,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 | Stop one vault | `systemctl stop sideband@$P sideband-vaultdb@$P`. The vault stays a plain folder for Obsidian (C29). |
 | Rename a channel | Stop Sideband, replace the old name with the new in the configuration's `channels` if it is listed, then `sudo -u sideband sideband rename-channel --config /etc/sideband/$P.toml OLD NEW` (`--dry-run` first to see what would change) and start Sideband again. VaultDB stays running: the rename goes through it, moving the folder and rewriting links to it. If it stops part way, run it again to finish. Tell participants and agents the new name. |
 | Refile old attachments | Once, after upgrading to a Sideband with D18: attachments and earlier versions are now filed in `Attachments/<YYYY-MM>/<id>/` and `Versions/<YYYY-MM>/<id>/` instead of under each channel. Stop Sideband, run `sudo -u sideband sideband refile --config /etc/sideband/$P.toml` (`--dry-run` first), and start it again. VaultDB stays running: each folder is moved through it, rewriting the links to its files. Posts link their files by full path, so nothing breaks if you never run it. If it stops part way, run it again. |
+| Purge a deleted attachment | When someone deleted an attachment in Sideband because it must not stay (D19), the vault no longer has it, but copies may remain on this host: in the vault's `.trash/`, VaultDB's scaled images and the nightly backups. Find the post's id (the server's log says `… deleted an attachment of post <id>`; it is also the post's `id` property), then `sudo -u sideband sideband-purge --dry-run $P <id>` to see what would go, and again without `--dry-run`. It may run while Sideband serves, but not during the backup (about 03:30). For a Markdown attachment, also rebuild VaultDB's index, which may keep its text until rebuilt: `systemctl stop sideband-vaultdb@$P && sudo -u sideband rm /srv/sideband/$P/.vaultdb/index.sqlite* && systemctl start sideband-vaultdb@$P` (Sideband reloads from the vault by itself). Copies off this host (off-site backups, computers that synced the vault) and participants' browser caches are not reached; neither is the file's name in older backups. |
 | Retire a vault | Stop and disable its three units, remove its LoginProxy entries and NGINX block, and keep `/srv/sideband/$P` and its backups as long as the project's knowledge matters. `quickstart.sh remove-service` does all of that, asking first. |
 
 ## Troubleshooting

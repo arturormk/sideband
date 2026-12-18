@@ -291,6 +291,7 @@ programs() {
   put_file "$VAULTDB_SRC/target/release/vaultdb" /usr/local/bin/vaultdb 0755 root root
   if [[ $PUT == replaced ]]; then RESTART_VD=1; fi
   put_file "$ROOT/deploy/sideband-backup" /usr/local/bin/sideband-backup 0755 root root
+  put_file "$ROOT/deploy/sideband-purge" /usr/local/bin/sideband-purge 0755 root root
 }
 
 web_client() {

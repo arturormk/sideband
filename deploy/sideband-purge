@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+# Remove the copies of a post's deleted attachments that Sideband can't reach (D19), on the
+# computer holding the vault and its backups, as the sideband user:
+#   sideband-purge [--dry-run] PROJECT POST_ID...
+# Deleting an attachment in Sideband removes it from the vault for good. Copies may remain:
+#   1. in the vault's .trash/: files taken back from drafts or discarded before D19, a folder
+#      trashed by hand;                                   → the post's folders there are removed
+#   2. in VaultDB's scaled images, .vaultdb/thumbs/ (derived data, always safe to delete);
+#                                                         → the whole folder is removed
+#   3. in each backup's vault.tar.gz (sideband-backup):   → rewritten without the post's
+#      attachment files the vault no longer has, and without its .trash/ copies.
+# Not reached: copies off this host (off-site backups, synced computers), browsers' caches,
+# and the file's name in older backups' posts and Sideband's state. It may run while Sideband
+# serves, but not while sideband-backup runs (around 03:30).
+# POST_ID: the post's id (its `id` property; Sideband's log names it when an attachment is
+# deleted).
+set -euo pipefail
+umask 077
+DRY=
+if [[ ${1:-} == --dry-run ]]; then DRY=1; shift; fi
+P=${1:?usage: sideband-purge [--dry-run] PROJECT POST_ID...}
+shift
+[[ $P =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "bad project name: $P" >&2; exit 2; }
+(($# > 0)) || { echo "usage: sideband-purge [--dry-run] PROJECT POST_ID..." >&2; exit 2; }
+for id in "$@"; do
+  [[ $id =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]] || { echo "not a post id (a ULID): $id" >&2; exit 2; }
+done
+VAULT=${VAULT:-/srv/sideband/$P}
+BACKUPS=${BACKUPS:-/var/lib/sideband/$P/backups}
+[[ -d $VAULT ]] || { echo "no vault at $VAULT" >&2; exit 1; }
+say() { echo "${DRY:+would }$*"; }
+
+# A post's attachment folder, relative to the vault, in or out of .trash/: by month (D18) or
+# under a channel (before D18); VaultDB names a second trashed copy "<id> 1".
+ids=$(IFS='|'; echo "$*")
+pattern="^(\\.trash/)?(Attachments/[^/]+|Channels/[^/]+/Documents)/($ids)( [0-9]+)?(/|\$)"
+
+# 1. The vault's trash.
+if [[ -d $VAULT/.trash ]]; then
+  mapfile -d '' dirs < <(find "$VAULT/.trash" -mindepth 3 -maxdepth 4 -type d -print0)
+  for d in "${dirs[@]}"; do
+    rel=${d#"$VAULT"/}
+    [[ $rel =~ $pattern && -d $d ]] || continue
+    say "remove $rel"
+    [[ $DRY ]] || rm -rf -- "$d"
+  done
+fi
+
+# 2. VaultDB's scaled images.
+if [[ -d $VAULT/.vaultdb/thumbs ]]; then
+  say "remove .vaultdb/thumbs/ (VaultDB makes them again)"
+  [[ $DRY ]] || rm -rf -- "$VAULT/.vaultdb/thumbs"
+fi
+
+# 3. The backups: members of the post's folders the vault no longer has, and .trash/ copies.
+shopt -s nullglob
+for tgz in "$BACKUPS"/*/vault.tar.gz; do
+  [[ $tgz == *.partial/* ]] && continue
+  list=$(mktemp)
+  while IFS= read -r m; do
+    # Files only: deleting a folder's entry takes its files along, and tar then misses them.
+    # The emptied folders stay; their names are post ids.
+    [[ $m == */ ]] && continue
+    rel=${m#./}
+    [[ $rel =~ $pattern ]] || continue
+    if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
+      printf '%s\n' "$m" >>"$list"
+    fi
+  done < <(tar -tzf "$tgz")
+  n=$(wc -l <"$list")
+  if ((n == 0)); then
+    rm -f "$list"
+    continue
+  fi
+  say "remove $n file(s) from $tgz"
+  if [[ ! $DRY ]]; then
+    tmp=${tgz%/*}/.vault.tar.purge
+    trap 'rm -f "$tmp" "$tmp.gz" "$list"' EXIT
+    rm -f "$tmp" "$tmp.gz"
+    gzip -dc "$tgz" >"$tmp"
+    tar --delete --no-wildcards --verbatim-files-from -f "$tmp" -T "$list"
+    gzip -c "$tmp" >"$tmp.gz"
+    rm -f "$tmp"
+    tar -tzf "$tmp.gz" >/dev/null
+    mv -f "$tmp.gz" "$tgz"
+  fi
+  rm -f "$list"
+done
+[[ $DRY ]] || echo "purged post(s) $*; copies off this host are not reached (see the header)"

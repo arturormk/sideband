@@ -150,6 +150,16 @@ impl State {
         Ok(())
     }
 
+    /// A deleted attachment (D19): forget its name wherever the state keeps it (the draft it
+    /// was uploaded into, its upload), so the state doesn't keep naming it. Its own write
+    /// stays until pruned: the `changes` follower must recognise the deletion as Sideband's.
+    pub fn forget_file(&self, path: &str) -> anyhow::Result<()> {
+        let c = self.c();
+        c.execute("DELETE FROM draft_files WHERE path = ?1", [path])?;
+        c.execute("DELETE FROM uploads WHERE path = ?1", [path])?;
+        Ok(())
+    }
+
     // --- uploads ----------------------------------------------------------
 
     pub fn add_upload(&self, u: &Upload) -> anyhow::Result<()> {

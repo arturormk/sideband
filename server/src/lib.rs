@@ -17,6 +17,7 @@ pub mod names;
 pub mod participants;
 pub mod posts;
 pub mod refile;
+pub mod removals;
 pub mod rename;
 pub mod render;
 pub mod scratchpad;

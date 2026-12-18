@@ -192,8 +192,8 @@ order is exact and nothing is missed. Spike 1 refined the rules (D8):
 - **One Sideband process per vault**, holding an exclusive lock on its state: the channel
   locks are in-process.
 - Because of the batch, a post never exists without its Markdown attachments. A draft that
-  expires unpublished can leave only binary attachments behind; they are reported and can be
-  trashed (`delete_note`).
+  expires unpublished can leave only binary attachments behind; they are deleted for good
+  (`delete_note` with `permanent`, D19), as are files taken back from a draft.
 - Post properties are sent in a deliberate order (`type`, `id`, `channel`, `seq`, …) and the
   body ends with a newline. VaultDB sorts properties today; it will keep the given order (V3
   in §2.5).
@@ -351,6 +351,7 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | ~~`size=` on a file that isn't a scalable image returns the whole file (spike 1).~~ Done: VaultDB D34 (V5), 415 for non-images. | — | Sideband still asks for `size` only for PNG, JPEG, GIF and WebP; SVG and HEIC come back unscaled. |
 | ~~Every write costs more as the vault grows (spike 2).~~ Done: VaultDB D35 (V6). | — | Measured: `create_note` 8 ms at 10,000 notes (was 70 ms); loading 10,000 posts stays flat at ~8 ms each; with D37 (checkpoints off the write path) p95 13 ms. A write that creates a folder still costs one full sync (~430 ms at 100,000 notes, per VaultDB). |
 | ~~A conflict copy can appear without any write reporting it (spike 2).~~ Done: VaultDB D36 (V7). | — | Sideband reads `preserved_external_copy`/`preserved_external_copies` on success and `error.conflict_copies` on failure, and tells the file's owner. Copies made during VaultDB's crash recovery appear only in its log (V4). |
+| Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19). | A Markdown attachment deleted for good may still be readable in `.vaultdb/index.sqlite` (free pages, WAL) until SQLite reuses them. | With VaultDB stopped, remove `.vaultdb/index.sqlite*`; VaultDB rebuilds it and Sideband reloads on the `reset` (DEPLOYMENT.md). Ask VaultDB for `PRAGMA secure_delete` (or `fast`) on its index. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
 
 ## 3. Milestones

@@ -153,7 +153,8 @@ pub async fn put_file(
     }
 }
 
-/// Remove a file from an open draft: it goes to the vault's `.trash/`.
+/// Remove a file from an open draft: deleted for good, not into the vault's `.trash/` (D19:
+/// a file taken back may be one that must not stay).
 pub async fn delete_file(app: &App, m: &Member, id: &str, name: &str) -> ApiResult<()> {
     own_draft(app, m, id)?;
     let f = app
@@ -162,13 +163,13 @@ pub async fn delete_file(app: &App, m: &Member, id: &str, name: &str) -> ApiResu
         .into_iter()
         .find(|f| f.name == name)
         .ok_or_else(|| ApiError::not_found("no such file in the draft"))?;
-    trash(app, &f.path, f.revision.as_deref()).await?;
+    delete_for_good(app, &f.path, f.revision.as_deref()).await?;
     app.st.remove_draft_file(id, name)?;
     Ok(())
 }
 
-async fn trash(app: &App, path: &str, revision: Option<&str>) -> ApiResult<()> {
-    let mut args = json!({ "path": path });
+async fn delete_for_good(app: &App, path: &str, revision: Option<&str>) -> ApiResult<()> {
+    let mut args = json!({ "path": path, "permanent": true });
     if let Some(r) = revision {
         args["expected_revision"] = json!(r);
     }
@@ -192,7 +193,7 @@ async fn trash(app: &App, path: &str, revision: Option<&str>) -> ApiResult<()> {
     }
 }
 
-/// Abandon a draft: its files go to `.trash/`, its uploads are cancelled.
+/// Abandon a draft: its files are deleted for good, its uploads cancelled.
 pub async fn discard(app: &App, id: &str, status: &str) -> ApiResult<usize> {
     let mut n = 0;
     for u in app.st.draft_uploads(id)? {
@@ -213,7 +214,7 @@ pub async fn discard(app: &App, id: &str, status: &str) -> ApiResult<usize> {
     }
     let (files, _) = crate::posts::draft_files(app, id).await?;
     for f in files.iter().filter(|f| f.kind == "binary") {
-        trash(app, &f.path, f.revision.as_deref()).await?;
+        delete_for_good(app, &f.path, f.revision.as_deref()).await?;
         n += 1;
     }
     app.st.set_draft_status(id, status)?;
@@ -231,7 +232,7 @@ pub async fn expire_drafts(app: Shared) {
             Ok(ids) => {
                 for id in ids {
                     match discard(&app, &id, "expired").await {
-                        Ok(n) => tracing::info!("draft {id} expired; {n} file(s) to .trash"),
+                        Ok(n) => tracing::info!("draft {id} expired; {n} file(s) deleted"),
                         Err(e) => tracing::warn!("draft {id}: could not expire: {}", e.message),
                     }
                 }

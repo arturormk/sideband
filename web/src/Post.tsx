@@ -15,6 +15,8 @@ export interface PostContext {
   postById: (id: string) => PostT | undefined
   /** Set where posts of several channels are shown together: each says where it is. */
   openChannel?: (name: string) => void
+  /** Offer to delete its attachments for good (D19). */
+  removeAttachments?: (p: PostT) => void
   /** Offer to move the post to another channel. */
   move?: (p: PostT) => void
   /** Edit one of your own posts (D17). */
@@ -144,6 +146,15 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
             </button>
           ))}
         {p.attachments.length > 0 && <Attachments list={p.attachments} open={ctx.open} />}
+        {(p.removed_attachments ?? []).map((r, i) => (
+          <p key={i} className="removed-attachment">
+            {t('An attachment was deleted by {who}', { who: r.by })},{' '}
+            <time dateTime={r.at} title={full(r.at)}>
+              {when(r.at)}
+            </time>
+            .
+          </p>
+        ))}
         <footer>
           {p.tags.length > 0 && (
             <ul className="tags" aria-label={t('Tags')}>
@@ -163,6 +174,11 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           {ctx.edit && p.author === ctx.me && (
             <button className="quiet" onClick={() => ctx.edit!(p)}>
               {t('Edit')}
+            </button>
+          )}
+          {ctx.removeAttachments && p.attachments.length > 0 && (
+            <button className="quiet" onClick={() => ctx.removeAttachments!(p)}>
+              {t('Delete an attachment')}
             </button>
           )}
           {ctx.move && (

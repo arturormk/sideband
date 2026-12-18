@@ -160,6 +160,10 @@ button.icon-button[aria-pressed='true'] {
 button.quiet.danger {
   color: var(--error);
 }
+button.danger:not(.quiet) {
+  color: #fff;
+  background: var(--error);
+}
 
 input,
 textarea {
@@ -1346,6 +1350,34 @@ button.edited {
 .post .moved-from {
   color: var(--muted);
   font-size: 0.875rem;
+}
+.post .removed-attachment {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-style: italic;
+}
+.remove-attachments .files {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.remove-attachments .files li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.5rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.remove-attachments .file {
+  overflow-wrap: anywhere;
+}
+.remove-attachments .confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
 }
 select {
   font: inherit;

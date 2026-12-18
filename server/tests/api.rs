@@ -2283,3 +2283,229 @@ async fn authors_edit_their_posts_and_versions_are_kept() {
     assert!(flagged.is_err(), "flagged: {flagged:?}");
     assert_eq!(edited, 3);
 }
+
+/// Every regular file under `dir`, recursively (none if it doesn't exist).
+fn files_under(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn attachments_are_deleted_for_good() {
+    let Some(v) = vault("remove").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let mut ev = app.events.subscribe();
+    let root = v.dir.join("vault");
+    let trash = root.join(".trash");
+
+    // A file taken back from a draft is deleted for good, not trashed.
+    let d = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/drafts",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let id = d["id"].as_str().unwrap().to_string();
+    let put = |name: &'static str, bytes: &'static [u8]| {
+        let r = r.clone();
+        let id = id.clone();
+        async move {
+            let x = send(
+                &r,
+                Method::PUT,
+                &format!("/api/drafts/{id}/files/{name}"),
+                Some(ARTURO),
+                &[("content-length", &bytes.len().to_string())],
+                Body::from(bytes),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+        }
+    };
+    put("oops.pdf", b"%PDF-1.4 oops").await;
+    let x = call(
+        &r,
+        Method::DELETE,
+        &format!("/api/drafts/{id}/files/oops.pdf"),
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert!(files_under(&trash).is_empty(), "{:?}", files_under(&trash));
+
+    put("salaries-2026.pdf", b"%PDF-1.4 secret numbers").await;
+    put("keep.pdf", b"%PDF-1.4 fine").await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "draft": id, "body": "The numbers.",
+                     "documents": [{ "name": "notes.md", "content": "# Notes" }] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let post = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(post["attachments"].as_array().unwrap().len(), 3);
+    assert_eq!(post["removed_attachments"], json!([]));
+    let dir = sideband::posts::attachments_dir(&id);
+    let secret = format!("{dir}/salaries-2026.pdf");
+    // An earlier version lists it too.
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        Some(json!({ "revision": post["revision"], "body": "The numbers, again." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let v1 = format!("{}/v1.md", sideband::edits::versions_dir(&id));
+    assert!(
+        std::fs::read_to_string(root.join(&v1))
+            .unwrap()
+            .contains("salaries-2026")
+    );
+
+    // An archived channel still lets it go.
+    let ch = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+        .await
+        .json();
+    let x = call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": ch["revision"], "archived": true })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+
+    let remove = |user: &'static str, path: String| {
+        let r = r.clone();
+        let id = id.clone();
+        async move {
+            call(
+                &r,
+                Method::DELETE,
+                &format!("/api/posts/{id}/attachments"),
+                Some(user),
+                Some(json!({ "path": path })),
+            )
+            .await
+        }
+    };
+    // Only the post's own files.
+    let x = remove(ARTURO, "Participants/arturo.md".into()).await;
+    assert_eq!(x.status, 400, "{}", x.json());
+    assert!(root.join("Participants/arturo.md").exists());
+
+    // Anyone may, not only its author.
+    let x = remove(AGENT, secret.clone()).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    let names: Vec<&str> = p["attachments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["keep.pdf", "notes.md"]);
+    assert_eq!(p["removed_attachments"].as_array().unwrap().len(), 1);
+    assert_eq!(p["removed_attachments"][0]["by"], "builder");
+    assert!(p["removed_attachments"][0]["at"].is_string());
+    assert!(p["edited"].is_string(), "the author's edit, not this");
+    // Gone for good: not in the vault, not in .trash; its name is nowhere in the post or
+    // its earlier version.
+    assert!(!root.join(&secret).exists());
+    assert!(files_under(&trash).is_empty(), "{:?}", files_under(&trash));
+    let on_disk = std::fs::read_to_string(root.join(p["path"].as_str().unwrap())).unwrap();
+    assert!(!on_disk.contains("salaries"), "{on_disk}");
+    assert!(on_disk.contains("keep.pdf"), "{on_disk}");
+    let old = std::fs::read_to_string(root.join(&v1)).unwrap();
+    assert!(!old.contains("salaries"), "{old}");
+    assert!(
+        old.contains("The numbers."),
+        "the earlier text stays: {old}"
+    );
+    let x = send(
+        &r,
+        Method::GET,
+        &format!("/files/{secret}"),
+        Some(ARTURO),
+        &[],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(x.status, 404);
+    // Sideband's state no longer names it.
+    let x = remove(ARTURO, secret.clone()).await;
+    assert_eq!(x.status, 404, "{}", x.json());
+
+    // The rest; the emptied folder goes, and the post says three were removed.
+    for name in ["keep.pdf", "notes.md"] {
+        let x = remove(ARTURO, format!("{dir}/{name}")).await;
+        assert_eq!(x.status, 200, "{}", x.json());
+    }
+    let p = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{id}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(p["attachments"], json!([]));
+    assert_eq!(p["removed_attachments"].as_array().unwrap().len(), 3);
+    assert!(!root.join(&dir).exists());
+    assert!(files_under(&trash).is_empty(), "{:?}", files_under(&trash));
+    let note = app
+        .db
+        .call("read_note", json!({ "path": p["path"] }))
+        .await
+        .unwrap();
+    assert!(note["properties"]["attachments"].is_null(), "{note}");
+
+    // Sideband's own writes, never flagged as external; announced.
+    let mut removed = 0;
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match ev.recv().await {
+                Ok(Event::External { path, .. }) => return path,
+                Ok(Event::AttachmentRemoved { .. }) => removed += 1,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+    assert_eq!(removed, 3);
+}

@@ -142,6 +142,20 @@ await page.locator('iframe.pdf-frame').waitFor()
 await page.waitForTimeout(1500); await page.locator('.post').last().scrollIntoViewIfNeeded()
 await step('13-pdf')
 
+// Deleting an attachment for good (D19): anyone may; the post then says who deleted one.
+const five = page.locator('.channel .post', { has: page.locator('.seq', { hasText: /^5$/ }) })
+await five.hover()
+await five.getByRole('button', { name: 'Delete an attachment' }).click()
+const removing = page.locator('.remove-attachments')
+await removing.getByRole('button', { name: 'Delete', exact: true }).click()
+await removing.getByRole('button', { name: 'Delete the file' }).waitFor()
+await step('13b-delete-attachment')
+await removing.getByRole('button', { name: 'Delete the file' }).click()
+await removing.getByText('Deleted: benchmark.pdf.').waitFor()
+await five.locator('.removed-attachment', { hasText: 'An attachment was deleted by arturo' }).waitFor()
+if (await five.getByRole('button', { name: 'benchmark.pdf' }).count()) problems.push('deleted attachment still shown')
+await step('13c-attachment-deleted')
+
 // Channels: names shown without '#'; any participant makes one, edits it, archives it.
 const AGENT = '22222222-2222-4222-8222-222222222222'
 await page.locator('.channel-head h1', { hasText: /^general$/ }).waitFor()
