@@ -3,8 +3,8 @@
 //! - **Keeping its history**: the post's file as it was is kept, byte for byte, as its next
 //!   earlier version (as an edit keeps it, D17), with its attachments. Anyone can still read
 //!   what it said; the stream no longer shows it.
-//! - **For good** (sensitive information, for instance): its text, its earlier versions and
-//!   its attachments are deleted permanently, never into the vault's `.trash/` (as D19 does for
+//! - **For good** (sensitive information, for instance): its text, and everything in its own
+//!   version and attachment folders (linked from it or not), are deleted permanently, never into the vault's `.trash/` (as D19 does for
 //!   one attachment). Nothing the vault holds says any more what it said.
 //!
 //! Either way the post's place stays: its file is replaced by a short note in the same place,
@@ -25,7 +25,7 @@ use crate::app::{ApiError, ApiResult, App, Event, now};
 use crate::edits::{next_version, read_post, version_steps, versions_dir};
 use crate::names;
 use crate::participants::Member;
-use crate::posts::link_path;
+use crate::posts::attachments_dir;
 use crate::removals::{drop_if_empty, own_file};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -73,11 +73,30 @@ fn own_version(id: &str, path: &str) -> bool {
                     ["Channels", _, "Versions", d] if *d == id)
 }
 
-/// The paths a property lists as `[[links]]`.
-fn links(p: &Value, k: &str) -> Vec<String> {
-    p[k].as_array()
-        .map(|a| a.iter().filter_map(link_path).collect())
-        .unwrap_or_default()
+/// Every file in post `id`'s own attachment and version folders, by month (D18) or under any
+/// channel (before D18), whatever links to them.
+async fn own_files(app: &App, id: &str) -> ApiResult<Vec<String>> {
+    let (a, v) = (attachments_dir(id), versions_dir(id));
+    let rows = app
+        .db
+        .query_all(
+            "SELECT path FROM files
+             WHERE ((path >= :a AND path < :a_end) OR (path >= :v AND path < :v_end)
+                    OR path LIKE :old_a OR path LIKE :old_v)
+               AND path > :after ORDER BY path",
+            json!({ "a": format!("{a}/"), "a_end": format!("{a}0"),
+                    "v": format!("{v}/"), "v_end": format!("{v}0"),
+                    // A ULID has no LIKE wildcards.
+                    "old_a": format!("Channels/%/Documents/{id}/%"),
+                    "old_v": format!("Channels/%/Versions/{id}/%") }),
+        )
+        .await?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r[0].as_str())
+        .filter(|f| own_file(id, f) || own_version(id, f))
+        .map(String::from)
+        .collect())
 }
 
 /// The deleted post's frontmatter: what it keeps of `p`, then the deletion.
@@ -162,38 +181,11 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
             )
         }
         History::Erase => {
-            // Its earlier versions, and every attachment they or the post list, for good.
-            let version_paths: Vec<String> = links(p, "versions")
-                .into_iter()
-                .filter(|v| own_version(id, v))
-                .collect();
-            let mut files = links(p, "attachments");
-            for v in app.db.read_many(&version_paths).await? {
-                let vp = &v["properties"];
-                let (Some(vpath), Some(vrev)) = (v["path"].as_str(), v["revision"].as_str()) else {
-                    continue;
-                };
-                if vp["version_of"].as_str() != Some(id) {
-                    continue;
-                }
-                files.extend(links(vp, "attachments"));
-                steps.push(json!({ "op": "delete_note", "path": vpath,
-                                   "expected_revision": vrev, "permanent": true }));
-                gone.push(vpath.to_string());
-            }
-            files.sort();
-            files.dedup();
-            for f in files.into_iter().filter(|f| own_file(id, f)) {
-                let exists = app
-                    .db
-                    .query("SELECT path FROM files WHERE path = :p", json!({ "p": f }))
-                    .await?["rows"]
-                    .as_array()
-                    .is_some_and(|r| !r.is_empty());
-                if exists {
-                    steps.push(json!({ "op": "delete_note", "path": f, "permanent": true }));
-                    gone.push(f);
-                }
+            // Everything in the post's own folders, for good: its earlier versions and
+            // attachments, listed by the post or not (a link removed in Obsidian, say).
+            for f in own_files(app, id).await? {
+                steps.push(json!({ "op": "delete_note", "path": f, "permanent": true }));
+                gone.push(f);
             }
             (
                 tombstone(p, &deleted, Some(&at), &[]),

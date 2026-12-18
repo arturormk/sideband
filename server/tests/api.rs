@@ -2650,8 +2650,29 @@ async fn authors_delete_their_posts() {
     )
     .await;
     assert_eq!(x.status, 200, "{}", x.json());
+    // Files in its own folders that nothing links any more go too (a link removed in
+    // Obsidian, a folder from before D18).
+    let strays = [
+        format!("{versions}/stray.md"),
+        format!("{attachments}/unlinked.md"),
+        format!("Channels/general/Documents/{id}/old.md"),
+    ];
+    for f in &strays {
+        app.st.write_in_flight(f, "2026-12-18T00:00:00Z").unwrap();
+        let w = app
+            .db
+            .write("create_note", json!({ "path": f, "body": "hunter4\n" }))
+            .await
+            .unwrap();
+        app.st
+            .write_done(f, w["revision"].as_str().unwrap())
+            .unwrap();
+    }
     let x = delete(ARTURO, id.clone(), "erase").await;
     assert_eq!(x.status, 200, "{}", x.json());
+    for f in &strays {
+        assert!(!root.join(f).exists(), "{f}");
+    }
     let p = x.json();
     assert_eq!(
         p["deleted"],
