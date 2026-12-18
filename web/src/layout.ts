@@ -114,7 +114,7 @@ export interface FolderNode {
   channels: string[]
 }
 
-/** The tree of folders and channels, each level's folders first, all ordered by name. */
+/** The tree of folders and channels, ordered by name. The rail shows the root's channels before its folders, and each folder's subfolders before its channels. */
 export function tree(l: ChannelLayout, channels: string[]): FolderNode {
   const nodes = new Map<string, FolderNode>([['', { path: '', name: '', folders: [], channels: [] }]])
   for (const f of l.folders) nodes.set(f, { path: f, name: leaf(f), folders: [], channels: [] })

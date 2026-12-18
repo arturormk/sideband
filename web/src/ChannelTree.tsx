@@ -232,9 +232,9 @@ export function ChannelTree({
 
   return (
     <ul className={`channel-tree${over === '' ? ' drop' : ''}`} {...dropProps('')}>
+      {root.channels.map((c) => channelLink(c, shownName(layout, c), dragChannel(c)))}
       {newFolder('')}
       {root.folders.map(folder)}
-      {root.channels.map((c) => channelLink(c, shownName(layout, c), dragChannel(c)))}
     </ul>
   )
 }
