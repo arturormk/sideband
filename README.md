@@ -47,7 +47,8 @@ need.
 ## Building and testing
 
 You need Rust ≥ 1.89 and Node 24, and for the integration tests and local runs,
-[VaultDB](https://github.com/arturormk/vaultdb) (Rust ≥ 1.91):
+[VaultDB](https://github.com/arturormk/vaultdb), which needs Rust ≥ 1.91 to build. So in
+practice, to build both, use Rust ≥ 1.91:
 
 ```sh
 cargo install --locked --git https://github.com/arturormk/vaultdb vaultdb-cli   # `vaultdb`
