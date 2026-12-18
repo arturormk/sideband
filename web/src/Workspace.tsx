@@ -20,61 +20,87 @@ import { Stream, type StreamHandle } from './Stream'
 
 const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
 
-// The rail's width, in pixels, dragged by its edge and kept on this device.
-const RAIL_KEY = 'sideband.rail-width'
-const RAIL_DEFAULT = 216
-const RAIL_MIN = 160
-const RAIL_MAX = 480
-const clampRail = (w: number) => Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, w)))
+// The widths of the rail and of the side pane, in pixels, dragged by their inner edges and
+// kept on this device.
+type Bounds = { key: string; initial: number; min: number; max: number }
+const RAIL: Bounds = { key: 'sideband.rail-width', initial: 216, min: 160, max: 480 }
+const PANE: Bounds = { key: 'sideband.pane-width', initial: 432, min: 320, max: 960 }
+// Room the stream keeps when the pane is widened.
+const STREAM_MIN = 384
+const clampTo = (b: Bounds, w: number) => Math.round(Math.min(b.max, Math.max(b.min, w)))
 
-function useRailWidth() {
+function useStoredWidth(b: Bounds) {
   const [width, setWidth] = useState(() => {
-    const w = Number(localStorage.getItem(RAIL_KEY))
-    return w ? clampRail(w) : RAIL_DEFAULT
+    const w = Number(localStorage.getItem(b.key))
+    return w ? clampTo(b, w) : b.initial
   })
-  const set = useCallback((w: number) => {
-    const c = clampRail(w)
-    setWidth(c)
-    if (c === RAIL_DEFAULT) localStorage.removeItem(RAIL_KEY)
-    else localStorage.setItem(RAIL_KEY, String(c))
-  }, [])
+  const set = useCallback(
+    (w: number) => {
+      const c = clampTo(b, w)
+      setWidth(c)
+      if (c === b.initial) localStorage.removeItem(b.key)
+      else localStorage.setItem(b.key, String(c))
+    },
+    [b],
+  )
   return [width, set] as const
 }
 
-/** The rail's right edge: drag it, or focus it and use the arrow keys; a double click resets. */
-function RailResize({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+/** An edge between columns: drag it, or focus it and use the arrow keys; a double click resets.
+ * `side` is where the column it sizes lies: the rail is left of its edge, the pane right. */
+function Resize({
+  bounds,
+  side,
+  width,
+  max = bounds.max,
+  onWidth,
+  className,
+  label,
+}: {
+  bounds: Bounds
+  side: 'left' | 'right'
+  width: number
+  max?: number
+  onWidth: (w: number) => void
+  className: string
+  label: string
+}) {
   const start = useRef<{ x: number; w: number } | null>(null)
+  const sign = side === 'left' ? 1 : -1
+  const set = (w: number) => onWidth(Math.min(w, Math.max(bounds.min, max)))
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
     start.current = { x: e.clientX, w: width }
+    e.currentTarget.classList.add('dragging')
     document.body.classList.add('resizing')
   }
   const move = (e: PointerEvent<HTMLDivElement>) => {
-    if (start.current) onWidth(start.current.w + e.clientX - start.current.x)
+    if (start.current) set(start.current.w + sign * (e.clientX - start.current.x))
   }
-  const up = () => {
+  const up = (e: PointerEvent<HTMLDivElement>) => {
     start.current = null
+    e.currentTarget.classList.remove('dragging')
     document.body.classList.remove('resizing')
   }
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     const step = e.shiftKey ? 64 : 16
-    if (e.key === 'ArrowLeft') onWidth(width - step)
-    else if (e.key === 'ArrowRight') onWidth(width + step)
-    else if (e.key === 'Home') onWidth(RAIL_MIN)
-    else if (e.key === 'End') onWidth(RAIL_MAX)
+    if (e.key === 'ArrowLeft') set(width - sign * step)
+    else if (e.key === 'ArrowRight') set(width + sign * step)
+    else if (e.key === 'Home') set(bounds.min)
+    else if (e.key === 'End') set(bounds.max)
     else return
     e.preventDefault()
   }
   return (
     <div
-      className="rail-resize"
+      className={`resize ${className}`}
       role="separator"
       aria-orientation="vertical"
-      aria-label={t('Width of the side bar')}
-      aria-valuemin={RAIL_MIN}
-      aria-valuemax={RAIL_MAX}
+      aria-label={label}
+      aria-valuemin={bounds.min}
+      aria-valuemax={bounds.max}
       aria-valuenow={width}
       tabIndex={0}
       onPointerDown={down}
@@ -82,7 +108,7 @@ function RailResize({ width, onWidth }: { width: number; onWidth: (w: number) =>
       onPointerUp={up}
       onPointerCancel={up}
       onKeyDown={key}
-      onDoubleClick={() => onWidth(RAIL_DEFAULT)}
+      onDoubleClick={() => onWidth(bounds.initial)}
     />
   )
 }
@@ -109,7 +135,8 @@ export function Workspace({
   const [replyTo, setReplyTo] = useState<PostT | null>(null)
   const [lastChannel, setLastChannel] = useState<string | null>(null)
   const [external, setExternal] = useState<string | null>(null)
-  const [railWidth, setRailWidth] = useRailWidth()
+  const [railWidth, setRailWidth] = useStoredWidth(RAIL)
+  const [paneWidth, setPaneWidth] = useStoredWidth(PANE)
   const [editing, setEditing] = useState<PostT | null>(null)
   const [edits, setEdits] = useState(0) // posts edited: views of one post load it again
   const stream = useRef<StreamHandle>(null)
@@ -278,7 +305,7 @@ export function Workspace({
   return (
     <div
       className={`workspace${paneOpen ? ' with-pane' : ''}`}
-      style={{ '--rail-width': `${railWidth}px` } as CSSProperties}
+      style={{ '--rail-width': `${railWidth}px`, '--pane-width': `${paneWidth}px` } as CSSProperties}
     >
       <nav className="rail" aria-label={t('Channels and people')}>
         <div className="rail-scroll">
@@ -338,7 +365,14 @@ export function Workspace({
             <SignOut icon />
           </span>
         </div>
-        <RailResize width={railWidth} onWidth={setRailWidth} />
+        <Resize
+          bounds={RAIL}
+          side="left"
+          width={railWidth}
+          onWidth={setRailWidth}
+          className="rail-resize"
+          label={t('Width of the side bar')}
+        />
       </nav>
 
       <main className="channel" aria-label={onRecent ? t('Recent posts') : (channel ?? t('Channel'))}>
@@ -434,6 +468,15 @@ export function Workspace({
 
       {paneOpen && (pane.kind !== 'scratchpad' || channel) && (
         <aside className="pane" aria-label={paneTitle(pane)}>
+          <Resize
+            bounds={PANE}
+            side="right"
+            width={paneWidth}
+            max={window.innerWidth - railWidth - STREAM_MIN}
+            onWidth={setPaneWidth}
+            className="pane-resize"
+            label={t('Width of the side pane')}
+          />
           <header className="pane-head">
             <h2>{paneTitle(pane)}</h2>
             {pane.kind !== 'scratchpad' && channel && (

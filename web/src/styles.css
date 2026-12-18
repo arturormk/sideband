@@ -271,7 +271,9 @@ label.check input {
   grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr);
 }
 .workspace.with-pane {
-  grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr) minmax(20rem, 27rem);
+  grid-template-columns:
+    var(--rail-width, 13.5rem) minmax(0, 1fr)
+    max(20rem, min(var(--pane-width, 27rem), 100vw - var(--rail-width, 13.5rem) - 24rem));
 }
 
 /* The rail: what scrolls above, you (and signing out) fixed below, its right edge draggable. */
@@ -292,19 +294,24 @@ label.check input {
   flex-direction: column;
   gap: 0.4rem;
 }
-.rail-resize {
+.resize {
   position: absolute;
   top: 0;
   bottom: 0;
-  right: -4px;
   width: 7px;
   cursor: col-resize;
   touch-action: none;
   z-index: 5;
 }
-.rail-resize:hover,
-.rail-resize:focus-visible,
-body.resizing .rail-resize {
+.rail-resize {
+  right: -4px;
+}
+.pane-resize {
+  left: -4px;
+}
+.resize:hover,
+.resize:focus-visible,
+.resize.dragging {
   background: linear-gradient(to right, transparent 2px, var(--rule-strong) 2px, var(--rule-strong) 5px, transparent 5px);
   outline: none;
 }
@@ -1000,6 +1007,7 @@ button.edited {
 /* --- side pane ------------------------------------------------------------------------- */
 
 .pane {
+  position: relative;
   border-left: 1px solid var(--rule);
   background: var(--surface);
   display: flex;
@@ -1144,6 +1152,9 @@ button.edited {
     width: min(30rem, 100%);
     z-index: 10;
     box-shadow: -1rem 0 2rem rgb(0 0 0 / 0.12);
+  }
+  .pane-resize {
+    display: none;
   }
 }
 

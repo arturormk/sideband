@@ -54,6 +54,33 @@ await page.locator('.post .prose a', { hasText: 'TEST_RESULTS' }).click()
 await page.locator('.reader table').waitFor()
 await step('04-document')
 
+// The rail's and the pane's inner edges resize them; a double click resets; kept on reload.
+const widthOf = (sel) => page.locator(sel).evaluate((e) => Math.round(e.getBoundingClientRect().width))
+const drag = async (sel, dx) => {
+  const b = await page.locator(sel).boundingBox()
+  const x = b.x + b.width / 2, y = b.y + b.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + dx / 2, y)
+  await page.mouse.move(x + dx, y)
+  await page.mouse.up()
+}
+const pane0 = await widthOf('.pane'), rail0 = await widthOf('.rail')
+await drag('.pane-resize', -200)
+await drag('.rail-resize', 64)
+if ((await widthOf('.pane')) !== pane0 + 200) problems.push(`pane: ${pane0} dragged 200 wider is ${await widthOf('.pane')}`)
+if ((await widthOf('.rail')) !== rail0 + 64) problems.push(`rail: ${rail0} dragged 64 wider is ${await widthOf('.rail')}`)
+await page.locator('.pane-resize').focus()
+await page.keyboard.press('ArrowRight')
+if ((await widthOf('.pane')) !== pane0 + 184) problems.push(`pane: ArrowRight should narrow it by 16`)
+await page.reload()
+await page.locator('.pane').waitFor()
+if ((await widthOf('.pane')) !== pane0 + 184) problems.push(`pane: width not kept on reload`)
+await step('04b-resized')
+await page.locator('.pane-resize').dblclick()
+await page.locator('.rail-resize').dblclick()
+if ((await widthOf('.pane')) !== pane0 || (await widthOf('.rail')) !== rail0) problems.push('a double click should reset the widths')
+
 await page.getByRole('button', { name: 'Scratchpad', exact: true }).click()
 await page.getByRole('button', { name: 'Add an entry' }).click()
 await page.getByLabel('Heading').fill('Current focus')
