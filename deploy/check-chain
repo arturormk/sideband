@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Check Sideband's chain from outside: NGINX → LoginProxy → Sideband (D11, D12).
+#   deploy/check-chain https://sideband.example.org [COOKIE]
+# COOKIE (optional) is a signed-in session's "name=value" (the browser's __Host- cookie for
+# the site), for the checks that need a session: identity, page CSP, file headers.
+set -uo pipefail
+H=${1:?usage: check-chain https://host [cookie]}
+COOKIE=${2:-}
+fail=0
+ok() { printf '  ok    %s\n' "$1"; }
+bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+header() { curl -s -D - -o /dev/null "${@:2}" | tr -d '\r' | grep -i "^$1:" | head -1 | cut -d' ' -f2-; }
+
+echo "anonymous"
+c=$(code "$H/api/me"); [ "$c" = 401 ] && ok "/api/me is 401" || bad "/api/me is $c, expected 401"
+c=$(code "$H/c/general"); case $c in 302|303) ok "a page redirects to sign-in ($c)";; *) bad "/c/general is $c, expected a redirect to /login";; esac
+c=$(code "$H/login"); [ "$c" = 200 ] && ok "/login is served" || bad "/login is $c"
+csp=$(header content-security-policy "$H/login")
+[[ $csp == *"'strict-dynamic'"* && $csp == *"script-src 'nonce-"* ]] && ok "the page's CSP has a nonce and 'strict-dynamic'" || bad "page CSP: $csp"
+c=$(code -H 'X-Auth-User-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Auth-Session-Id: 11111111-1111-4111-8111-111111111111' \
+   -H 'X-Auth-User-Kind: person' -H 'X-Auth-Credential: session' "$H/api/me")
+[ "$c" = 401 ] && ok "forged identity headers are stripped (401)" || bad "forged identity headers gave $c: LoginProxy must strip X-Auth-*"
+c=$(code -X POST -H 'Origin: https://evil.example' -H 'content-type: application/x-www-form-urlencoded' --data 'username=x&password=y' "$H/login")
+[ "$c" = 403 ] && ok "a cross-origin login post is refused (403)" || bad "a cross-origin login post gave $c, expected 403"
+hsts=$(header strict-transport-security "$H/login"); [ -n "$hsts" ] && ok "HSTS: $hsts" || printf '  note  no Strict-Transport-Security (set it in NGINX if the host is HTTPS-only)\n'
+
+[ -z "$COOKIE" ] && { echo "no cookie given: skipping the signed-in checks"; exit $fail; }
+echo "signed in"
+me=$(curl -s -b "$COOKIE" "$H/api/me")
+[[ $me == *'"user_id"'* ]] && ok "identity: $me" || bad "/api/me with the cookie: $me"
+c=$(code -b "$COOKIE" "$H/api/events" --max-time 3); [[ $c = 200 || $c = 000 ]] && ok "live events stream (SSE) opens" || bad "/api/events is $c"
+c=$(code -b "$COOKIE" "$H/files/.vaultdb/server.token"); [ "$c" = 404 ] && ok "hidden vault paths are 404" || bad "/files/.vaultdb/server.token is $c"
+c=$(code -b "$COOKIE" "$H/files/a/%2e%2e/.vaultdb/server.token"); [ "$c" = 404 ] && ok "encoded .. is 404" || bad "encoded .. gave $c"
+file=$(curl -s -b "$COOKIE" "$H/api/channels/general/posts?limit=200" | grep -o '"url":"/files/[^"]*"' | head -1 | cut -d'"' -f4)
+if [ -n "$file" ]; then
+  hs=$(curl -s -D - -o /dev/null -b "$COOKIE" "$H$file" | tr -d '\r')
+  grep -qi '^content-security-policy: .*sandbox' <<<"$hs" && ok "attachment CSP sandbox arrives ($file)" || bad "attachment without the sandbox CSP"
+  grep -qi '^x-content-type-options: nosniff' <<<"$hs" && ok "attachment nosniff arrives" || bad "attachment without nosniff"
+  grep -qi '^cross-origin-resource-policy: same-origin' <<<"$hs" && ok "attachment CORP arrives" || bad "attachment without CORP"
+else
+  printf '  note  no attachment in #general yet: post one and run again for the file header checks\n'
+fi
+exit $fail

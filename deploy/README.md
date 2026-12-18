@@ -17,6 +17,8 @@ The files here:
 | `sideband.toml.example` | `/etc/sideband/sideband.toml` |
 | `loginproxy-sideband.yaml` | merged into `/etc/loginproxy/loginproxy.yaml` |
 | `nginx/sideband.conf` | `/etc/nginx/conf.d/` (set the host name and certificate) |
+| `sideband-backup`, `systemd/sideband-backup.{service,timer}` | `/usr/local/bin/`, `/etc/systemd/system/` |
+| `check-chain` | run from any computer, against the site |
 
 ## 1. Account, folders, binaries
 
@@ -72,37 +74,73 @@ reload nginx`.
 
 ## 4. Check the chain
 
-From outside, with `H=https://sideband.example.org`:
+From any computer outside the host:
 
 ```sh
-curl -sI $H/api/me                                   # 401 (anonymous)
-curl -sI $H/                                         # 302 to /login
-curl -s  $H/login | head -3                          # Sideband's page
-curl -sI $H/login | grep -i content-security-policy  # script-src 'nonce-…' 'strict-dynamic'
-# A forged identity is stripped by LoginProxy, so still 401:
-curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Auth-User-Id: 11111111-1111-4111-8111-111111111111' \
-     -H 'X-Auth-Session-Id: 11111111-1111-4111-8111-111111111111' -H 'X-Auth-User-Kind: person' $H/api/me
+deploy/check-chain https://sideband.example.org
 ```
 
-Then in a browser: open the site, sign in, and choose your handle. It is final: it names
-your file in `Participants/` and your posts.
+It checks, anonymously:
 
-Spike 4's deployment checks (D12): with a session, check that the headers arrive unchanged
-through NGINX and LoginProxy:
+- `/api/me` is 401, and pages redirect to `/login`;
+- the sign-in page carries its nonce CSP;
+- forged `X-Auth-*` headers are stripped (still 401);
+- a cross-origin login post is refused.
+
+Then sign in in a browser and choose your handle. The handle is final: it names your file in
+`Participants/` and your posts. Post something with an attachment, then run the script again
+with the session cookie, copied from the browser's developer tools (Application → Cookies),
+as `name=value`:
 
 ```sh
-curl -sI -b "$COOKIE" "$H/files/<path of an attachment>" | grep -i -E 'content-security|nosniff|cross-origin|disposition'
-curl -s -o /dev/null -w '%{http_code}\n' -b "$COOKIE" "$H/files/a/%2e%2e/.vaultdb/server.token"   # 404
+deploy/check-chain https://sideband.example.org '__Host-lp-sideband=…'
 ```
 
-Also open a PDF attachment in Safari.
+With the cookie it also checks:
+
+- your identity, and the live events stream (SSE) through NGINX and LoginProxy;
+- hidden and `..` vault paths are 404;
+- D12's attachment headers arrive unchanged: the sandbox CSP, `nosniff` and CORP.
+
+Also open a PDF attachment in Safari (spike 4 could only check Chrome and Firefox).
 
 ## 5. Backups
 
-The vault is the knowledge: back up `/srv/sideband/vault` (Markdown and attachments; leave out
-`.vaultdb/`, which VaultDB rebuilds). Sideband's state can be lost: if `/var/lib/sideband` is
-empty at startup, Sideband rebuilds its sequence log from the posts in the vault. Open drafts
-and unfinished uploads are lost. LoginProxy's own backups are `loginproxyctl backup create`.
+```sh
+install -m 0755 deploy/sideband-backup /usr/local/bin/
+install -m 0644 deploy/systemd/sideband-backup.service deploy/systemd/sideband-backup.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now sideband-backup.timer
+systemctl start sideband-backup && journalctl -u sideband-backup -n 3     # a first one now
+```
+
+Every night, `/var/lib/sideband/backups/<UTC stamp>/` gets:
+
+- `state.sqlite`: Sideband's state, copied consistently by `sideband backup` while it serves;
+- `vault.tar.gz`: the vault, leaving out `.vaultdb/`, which VaultDB rebuilds.
+
+The newest 14 are kept (`KEEP=` in the unit's environment). Copy them off the host as well,
+for instance with the host's existing backup. LoginProxy has its own backups
+(`loginproxyctl backup create`).
+
+To restore:
+
+```sh
+systemctl stop sideband vaultdb-sideband
+B=/var/lib/sideband/backups/<stamp>
+mv /srv/sideband/vault /srv/sideband/vault.old && install -d -m 0700 -o sideband -g sideband /srv/sideband/vault
+sudo -u sideband tar -C /srv/sideband/vault -xzf $B/vault.tar.gz
+sudo -u sideband cp $B/state.sqlite /var/lib/sideband/state.sqlite && rm -f /var/lib/sideband/state.sqlite-*
+systemctl start vaultdb-sideband sideband
+```
+
+The state is copied before the vault, so a restored state never names a post the vault lacks.
+Posts that are newer than the state are imported from the vault at startup. Without a
+state at all, Sideband rebuilds the sequence log from the vault; open drafts and uploads in
+progress are lost. Restoring was tested: every post, participant and attachment came back.
+
+## 6. The trial
+
+Keep the observation log in `docs/trial/OBSERVATIONS.md` from the first day.
 
 ## Upgrading
 

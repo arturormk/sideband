@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Daily backup of Sideband (run by sideband-backup.timer as the sideband user):
+#   BACKUPS/<UTC stamp>/state.sqlite   Sideband's state (sequence log, drafts, cursor)
+#   BACKUPS/<UTC stamp>/vault.tar.gz   the vault, without VaultDB's rebuildable .vaultdb/
+# The state is copied first: a restored state may then lack the newest posts, which Sideband
+# imports from the vault at startup, but never names posts the vault lacks.
+# Copy BACKUPS off the host too; this only guards against mistakes and corruption here.
+set -euo pipefail
+CONFIG=${CONFIG:-/etc/sideband/sideband.toml}
+VAULT=${VAULT:-/srv/sideband/vault}
+BACKUPS=${BACKUPS:-/var/lib/sideband/backups}
+KEEP=${KEEP:-14}
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+dir=$BACKUPS/$stamp
+mkdir -p "$BACKUPS"
+mkdir "$dir.partial"
+sideband backup --config "$CONFIG" --to "$dir.partial/state.sqlite" >/dev/null
+# Files VaultDB replaces while tar reads them are read whole or not at all (atomic renames);
+# tar's "file changed as we read it" (exit 1) is expected on a live vault.
+tar -C "$VAULT" --exclude=./.vaultdb -czf "$dir.partial/vault.tar.gz" . || [ $? -eq 1 ]
+mv "$dir.partial" "$dir"
+echo "backup $dir: $(du -sh "$dir" | cut -f1)"
+
+# Keep the newest KEEP backups; drop unfinished ones.
+ls -1d "$BACKUPS"/*/ 2>/dev/null | grep -v '\.partial/$' | sort | head -n -"$KEEP" | xargs -r rm -rf
+find "$BACKUPS" -maxdepth 1 -name '*.partial' -mmin +60 -exec rm -rf {} +

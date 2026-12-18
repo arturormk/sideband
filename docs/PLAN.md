@@ -421,7 +421,9 @@ The trial gets ahead of the milestones above: the human half of M2–M4 first, t
    follower with the suggested defaults of §2.
 3. **M3 web client, human part.** _Done: `web/` (see its README)._ Login and logout pages, choosing a handle, the stream, a
    post's levels of detail, the composer with attachments, previews, and the owner's scratchpad.
-4. **M4 deployment on the owner's host:** systemd units for `vaultdb serve` (stderr kept in
+4. **M4 deployment on the owner's host.** _Prepared: `deploy/` (install guide, units, nightly
+   backups with a tested restore, `check-chain` from outside); the observation log is
+   `docs/trial/OBSERVATIONS.md`._ Systemd units for `vaultdb serve` (stderr kept in
    the journal, V4) and `sideband`; the socket's group and mode; LoginProxy's application,
    route and scope; backups of the vault and Sideband's SQLite. Then the observation log starts.
 5. **Spike 3, then MCP**, which brings agents in (the M3 demo, S1).

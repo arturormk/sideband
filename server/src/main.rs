@@ -31,6 +31,14 @@ enum Cmd {
         #[arg(long, short)]
         config: PathBuf,
     },
+    /// Copy Sideband's state to a new file, consistently, while the server runs.
+    Backup {
+        #[arg(long, short)]
+        config: PathBuf,
+        /// The file to write; it must not exist.
+        #[arg(long)]
+        to: PathBuf,
+    },
 }
 
 #[tokio::main]
@@ -56,6 +64,12 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Serve { config } => serve(Config::load(&config)?).await,
+        Cmd::Backup { config, to } => {
+            let cfg = Config::load(&config)?;
+            sideband::state::State::backup(&cfg.server.state, &to)?;
+            println!("{}", to.display());
+            Ok(())
+        }
     }
 }
 

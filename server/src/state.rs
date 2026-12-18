@@ -28,6 +28,18 @@ pub struct Pending {
 }
 
 impl State {
+    /// A consistent copy of the state at `to` (`VACUUM INTO`), safe while the server runs.
+    pub fn backup(path: &Path, to: &Path) -> anyhow::Result<()> {
+        anyhow::ensure!(!to.exists(), "{} exists", to.display());
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.busy_timeout(std::time::Duration::from_secs(10))?;
+        let to = to
+            .to_str()
+            .ok_or_else(|| anyhow::anyhow!("the backup path isn't UTF-8"))?;
+        conn.execute("VACUUM INTO ?1", [to])?;
+        Ok(())
+    }
+
     pub fn open(path: &Path) -> anyhow::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(
