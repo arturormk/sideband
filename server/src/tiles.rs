@@ -76,6 +76,19 @@ fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// A tile URL without its query (where a tile server's key goes) or user info.
+fn redact(url: &str) -> String {
+    match url::Url::parse(url) {
+        Ok(mut u) => {
+            u.set_query(None);
+            let _ = u.set_username("");
+            let _ = u.set_password(None);
+            u.to_string()
+        }
+        Err(_) => "(the tile URL)".into(),
+    }
+}
+
 /// `max-age` from `Cache-Control`, else what is left until `Expires`.
 fn max_age(h: &reqwest::header::HeaderMap) -> Option<u64> {
     if let Some(cc) = h.get(header::CACHE_CONTROL).and_then(|v| v.to_str().ok()) {
@@ -212,10 +225,11 @@ impl Tiles {
             }
         }
         let bad = |m: String| ApiError::new(502, "tiles", m);
-        let r = req
-            .send()
-            .await
-            .map_err(|e| bad(format!("the tile server can't be reached: {e}")))?;
+        let r = req.send().await.map_err(|e| {
+            // The URL may hold the tile server's key: logged without it, never sent.
+            tracing::warn!("map tile {}: {}", redact(&url), e.without_url());
+            bad("the tile server can't be reached".into())
+        })?;
         let status = r.status();
         let fresh = max_age(r.headers()).unwrap_or(0).max(self.min_age);
         let header = |n: header::HeaderName| {
@@ -241,13 +255,16 @@ impl Tiles {
             return Ok(None);
         }
         if !status.is_success() {
-            tracing::warn!("map tile {url}: the tile server answered {status}");
+            tracing::warn!(
+                "map tile {}: the tile server answered {status}",
+                redact(&url)
+            );
             return Err(bad(format!("the tile server answered {status}")));
         }
-        let body = r
-            .bytes()
-            .await
-            .map_err(|e| bad(format!("reading a tile: {e}")))?;
+        let body = r.bytes().await.map_err(|e| {
+            tracing::warn!("map tile {}: {}", redact(&url), e.without_url());
+            bad("the tile server's answer was cut short".into())
+        })?;
         if body.len() > TILE_MAX || !body.starts_with(b"\x89PNG") {
             return Err(bad(
                 "the tile server sent something other than a tile".into()
@@ -398,6 +415,14 @@ mod tests {
             "Thu, 01 Jan 1970 00:00:00 GMT".parse().unwrap(),
         );
         assert_eq!(max_age(&h), Some(0));
+    }
+
+    #[test]
+    fn keys_stay_out_of_logs() {
+        assert_eq!(
+            redact("https://u:p@tiles.example/3/1/2.png?key=SECRET"),
+            "https://tiles.example/3/1/2.png"
+        );
     }
 
     #[test]

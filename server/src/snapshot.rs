@@ -5,8 +5,9 @@
 //! when maps are off. Tiles themselves never go into the vault (C30).
 //!
 //! It is made again whenever the stored view changes (here, in Obsidian, or while Sideband was
-//! stopped: checked at startup), and removed with the map. Which view it shows is in
-//! Sideband's state, so an unchanged view isn't drawn twice.
+//! stopped: checked at startup), and removed with the map. Sideband's state records the view
+//! it drew and the revision it wrote: an unchanged view isn't drawn twice, and a `map.png`
+//! that isn't Sideband's (another revision) is never replaced or removed.
 
 use std::io::Cursor;
 
@@ -235,14 +236,40 @@ async fn try_update(app: &App, channel: &str) -> anyhow::Result<()> {
     }
     let path = path_of(channel);
     let key = meta_key(channel);
-    let shown = app.st.get_meta(&key)?;
-    let exists = app.files.read().unwrap().contains(&path);
+    // What Sideband last drew there: the view and the revision it wrote. A file at another
+    // revision (edited or made by someone else) isn't Sideband's: it is never replaced or
+    // removed.
+    let drawn: Option<(String, String)> = app
+        .st
+        .get_meta(&key)?
+        .and_then(|m| serde_json::from_str::<serde_json::Value>(&m).ok())
+        .and_then(|m| {
+            Some((
+                m["geo"].as_str()?.to_string(),
+                m["revision"].as_str()?.to_string(),
+            ))
+        });
+    let current = app
+        .db
+        .read_note(&path)
+        .await?
+        .and_then(|n| n["revision"].as_str().map(str::to_string));
+    let ours = matches!((&drawn, &current), (Some((_, r)), Some(c)) if r == c);
+    if current.is_some() && !ours {
+        if geo.is_some() {
+            tracing::warn!(
+                "{path} isn't the one Sideband drew (changed or made elsewhere); left as it is. \
+                 Delete it for Sideband to draw the channel's map there."
+            );
+        }
+        return Ok(());
+    }
     match geo {
         None => {
-            if exists && shown.is_some() {
-                // Ours to remove: it showed a map that is gone. One made by someone else stays.
+            if let Some(rev) = current {
                 app.st.write_in_flight(&path, &now())?;
-                match app.db.write("delete_note", json!({ "path": path })).await {
+                let args = json!({ "path": path, "expected_revision": rev });
+                match app.db.write("delete_note", args).await {
                     Ok(_) => app.st.write_done(&path, "deleted")?,
                     Err(e) => {
                         if e.definitely_not_applied() {
@@ -257,29 +284,30 @@ async fn try_update(app: &App, channel: &str) -> anyhow::Result<()> {
             app.st.set_meta(&key, "")?;
         }
         Some(g) => {
-            if exists && shown.as_deref() == Some(geo_text(g).as_str()) {
+            if ours && drawn.as_ref().is_some_and(|(v, _)| *v == geo_text(g)) {
                 return Ok(());
             }
             let png = draw(app, g).await?;
             let content = base64::engine::general_purpose::STANDARD.encode(&png);
-            let (op, args) = match app.db.read_note(&path).await? {
-                Some(n) => (
+            let (op, args) = match &current {
+                Some(rev) => (
                     "replace_file",
-                    json!({ "path": path, "content_base64": content,
-                            "expected_revision": n["revision"] }),
+                    json!({ "path": path, "content_base64": content, "expected_revision": rev }),
                 ),
                 None => (
                     "attach_file",
                     json!({ "path": path, "content_base64": content }),
                 ),
             };
-            match crate::scratchpad::write(app, &path, op, args).await {
-                Ok(Some(_)) => {}
+            let revision = match crate::scratchpad::write(app, &path, op, args).await {
+                Ok(Some(r)) => r["revision"].as_str().unwrap_or_default().to_string(),
                 Ok(None) => anyhow::bail!("{path} changed meanwhile; drawn again next time"),
-                Err(e) if e.message.contains("differ") => {} // the same picture
+                // The same picture: it stays at its revision.
+                Err(e) if e.message.contains("differ") && current.is_some() => current.unwrap(),
                 Err(e) => anyhow::bail!("{}", e.message),
-            }
-            app.st.set_meta(&key, &geo_text(g))?;
+            };
+            let m = json!({ "geo": geo_text(g), "revision": revision });
+            app.st.set_meta(&key, &m.to_string())?;
             tracing::info!("map picture of channel {channel} drawn ({})", geo_text(g));
         }
     }

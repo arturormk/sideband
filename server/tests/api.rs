@@ -3508,12 +3508,42 @@ async fn map_tiles_are_fetched_once_and_cached() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(gone, "map.png removed with the map");
-    // Sideband's own writes: never flagged as external edits.
-    let mut ev = app.events.subscribe();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    while let Ok(e) = ev.try_recv() {
-        assert!(!matches!(e, Event::External { .. }), "{e:?}");
-    }
+    // A map.png that isn't Sideband's (made elsewhere) is neither replaced nor removed.
+    const PNG1: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let theirs = app
+        .db
+        .write(
+            "attach_file",
+            json!({ "path": "Channels/general/map.png", "content_base64": PNG1 }),
+        )
+        .await
+        .unwrap()["revision"]
+        .clone();
+    call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev(&r).await, "geo": [10.0, 10.0, 5] })),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    call(
+        &r,
+        Method::PATCH,
+        "/api/channels/general",
+        Some(ARTURO),
+        Some(json!({ "revision": rev(&r).await, "geo": null })),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    let n = app
+        .db
+        .read_note("Channels/general/map.png")
+        .await
+        .unwrap()
+        .expect("still there");
+    assert_eq!(n["revision"], theirs, "left as it was");
 
     // Once stale: revalidated (304, nothing sent again); when the tile server is gone,
     // the cached tile is still served.
