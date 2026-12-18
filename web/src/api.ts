@@ -253,6 +253,14 @@ export interface Scratchpad {
   removed: RemovedEntry[]
 }
 
+/** One author's scratchpad in the overview of every channel's. */
+export interface ChannelPad {
+  channel: string
+  author: string
+  modified: string
+  entries: Entry[]
+}
+
 export interface Note {
   path: string
   html: string
@@ -391,6 +399,7 @@ export const api = {
     request<{ html: string }>('POST', '/api/render', { markdown, channel }),
   scratchpad: (ch: string) =>
     request<{ scratchpads: Scratchpad[] }>('GET', `/api/channels/${enc(ch)}/scratchpad`),
+  allScratchpads: () => request<{ scratchpads: ChannelPad[] }>('GET', '/api/scratchpads'),
   putEntry: (ch: string, heading: string, text: string, expected: string | null | undefined) =>
     request<{ text: string; changed: boolean }>('PUT', `/api/channels/${enc(ch)}/scratchpad`, {
       heading,

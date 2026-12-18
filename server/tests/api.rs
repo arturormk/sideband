@@ -842,6 +842,16 @@ async fn scratchpad_entries() {
     let entries = &list["scratchpads"][0]["entries"];
     assert_eq!(entries.as_array().unwrap().len(), 2);
     assert_eq!(entries[1]["heading"], "Open questions");
+    // Every channel's scratchpads at once.
+    let all = call(&r, Method::GET, "/api/scratchpads", Some(ARTURO), None)
+        .await
+        .json();
+    let pads = all["scratchpads"].as_array().unwrap();
+    assert_eq!(pads.len(), 1, "{all}");
+    assert_eq!(pads[0]["channel"], "general");
+    assert_eq!(pads[0]["author"], "arturo");
+    assert_eq!(pads[0]["entries"][1]["heading"], "Open questions");
+    assert!(pads[0]["modified"].is_string(), "{all}");
 
     let x = call(
         &r,

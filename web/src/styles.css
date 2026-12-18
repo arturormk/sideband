@@ -1130,6 +1130,42 @@ button.edited {
   display: grid;
   gap: 1.75rem;
 }
+/* This channel's scratchpads, or every channel's. */
+.layout-choice.pad-scope {
+  justify-self: start;
+  margin: -0.25rem 0 1rem -0.55rem;
+  flex-wrap: wrap;
+}
+.pad-scope button {
+  max-width: 16rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pad h3.pad-channel {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.pad-channel a {
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.pad-channel a:hover {
+  text-decoration: underline;
+}
+.pad-channel time {
+  flex: none;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+.pad-author {
+  display: grid;
+  gap: 0.6rem;
+}
 .pad {
   display: grid;
   gap: 0.85rem;

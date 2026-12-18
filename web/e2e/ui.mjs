@@ -115,6 +115,16 @@ await step('05c-removed-entries')
 await removedList.getByRole('button', { name: 'Delete for good' }).click()
 await removedList.getByRole('button', { name: 'Delete for good' }).click()
 await removedList.waitFor({ state: 'detached' })
+// Every channel's scratchpads at once: read only, removed entries left out; a channel's name
+// opens it, with its own scratchpad again.
+await page.getByRole('button', { name: 'All channels' }).click()
+const allPads = page.locator('.pad', { has: page.locator('.pad-channel', { hasText: 'general' }) })
+await allPads.locator('.entry h4', { hasText: 'Current focus' }).first().waitFor()
+if ((await allPads.locator('.pad-author').count()) !== 3) problems.push('all scratchpads: expected three authors in general')
+if (await page.locator('.pad .removed-entries, .pad .add-entry').count()) problems.push('all scratchpads: removed entries or editing shown')
+await step('05d-all-scratchpads')
+await allPads.locator('.pad-channel a').click()
+await page.locator('.pad.mine').waitFor()
 
 // Compose: text with a mention, a summary, an image through tus, a Markdown document.
 await page.getByLabel('Post', { exact: true }).fill('Here is the board after the change, @claude-dev. Looks right to me.')

@@ -1,15 +1,153 @@
 // The channel's scratchpads (§11): each participant's entries, by heading. Only your own are
 // editable. An entry changed elsewhere since you opened it is shown, never overwritten (D10).
 // Removing your entry keeps it among your removed entries, which anyone may read, or deletes
-// it for good (D21).
+// it for good (D21). "All channels" shows every channel's scratchpads at once, most recently
+// changed first, so nobody has to open each channel to learn there is something to read.
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { api, ApiError, type Entry, type Kind, type RemovedEntry, type Scratchpad as Pad } from './api'
+import { api, ApiError, type ChannelPad, type Entry, type Kind, type RemovedEntry, type Scratchpad as Pad } from './api'
 import { Html, type Opener } from './Html'
 import { Author } from './Post'
 import { plural, t } from './i18n'
+import { channelUrl } from './route'
 import { full, when } from './time'
 
+type Scope = 'channel' | 'all'
+const SCOPE = 'sideband.scratchpad-scope'
+
 export function Scratchpads({
+  channel,
+  me,
+  kinds,
+  version,
+  allVersion,
+  label,
+  openChannel,
+  open,
+  openProfile,
+}: {
+  channel: string
+  me: string
+  kinds: Map<string, Kind>
+  /** Changes when this channel's scratchpads change. */
+  version: number
+  /** Changes when any channel's scratchpads change. */
+  allVersion: number
+  /** The name this participant shows for a channel (D24). */
+  label: (channel: string) => string
+  openChannel: (channel: string) => void
+  open: Opener
+  openProfile: (h: string) => void
+}) {
+  const [scope, setScopeState] = useState<Scope>(() => (localStorage.getItem(SCOPE) === 'all' ? 'all' : 'channel'))
+  const setScope = (s: Scope) => {
+    setScopeState(s)
+    if (s === 'all') localStorage.setItem(SCOPE, s)
+    else localStorage.removeItem(SCOPE)
+  }
+  const choices: [Scope, string][] = [
+    ['channel', label(channel)],
+    ['all', t('All channels')],
+  ]
+  return (
+    <>
+      <div className="layout-choice pad-scope" role="group" aria-label={t('Scratchpads of')}>
+        {choices.map(([s, name]) => (
+          <button key={s} className="quiet" aria-pressed={scope === s} onClick={() => setScope(s)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      {scope === 'channel' ? (
+        <ChannelPads channel={channel} me={me} kinds={kinds} version={version} open={open} openProfile={openProfile} />
+      ) : (
+        <AllPads
+          kinds={kinds}
+          version={allVersion}
+          label={label}
+          openChannel={(ch) => {
+            setScope('channel')
+            openChannel(ch)
+          }}
+          open={open}
+          openProfile={openProfile}
+        />
+      )}
+    </>
+  )
+}
+
+/** Every channel's scratchpads, grouped by channel, the most recently changed first. Read only:
+ * a channel's name opens it, with its own scratchpad, to write in it. */
+function AllPads({
+  kinds,
+  version,
+  label,
+  openChannel,
+  open,
+  openProfile,
+}: {
+  kinds: Map<string, Kind>
+  version: number
+  label: (channel: string) => string
+  openChannel: (channel: string) => void
+  open: Opener
+  openProfile: (h: string) => void
+}) {
+  const [pads, setPads] = useState<ChannelPad[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    api
+      .allScratchpads()
+      .then((r) => {
+        setPads(r.scratchpads)
+        setError(null)
+      })
+      .catch((e: ApiError) => setError(e.message))
+  }, [version])
+
+  if (error) return <p role="alert" className="error">{error}</p>
+  if (!pads) return <div aria-busy="true" />
+  if (pads.length === 0) return <p className="hint">{t('Nobody has written in a scratchpad yet.')}</p>
+  // Channels in the order of their most recent change; the server sends pads newest first.
+  const groups = new Map<string, ChannelPad[]>()
+  for (const p of pads) groups.set(p.channel, [...(groups.get(p.channel) ?? []), p])
+  return (
+    <div className="pads">
+      {[...groups].map(([ch, list]) => (
+        <section key={ch} className="pad" aria-label={t('Scratchpads of {channel}', { channel: label(ch) })}>
+          <h3 className="pad-channel">
+            <a
+              href={channelUrl(ch)}
+              title={label(ch) !== ch ? ch : undefined}
+              onClick={(e) => {
+                e.preventDefault()
+                openChannel(ch)
+              }}
+            >
+              {label(ch)}
+            </a>
+            <time dateTime={list[0].modified} title={full(list[0].modified)}>
+              {when(list[0].modified)}
+            </time>
+          </h3>
+          {list.map((p) => (
+            <div key={p.author} className="pad-author">
+              <Author handle={p.author} kind={kinds.get(p.author)} onOpen={() => openProfile(p.author)} />
+              {p.entries.map((e) => (
+                <div className="entry" key={e.heading}>
+                  <h4>{e.heading}</h4>
+                  <Html html={e.html} open={open} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function ChannelPads({
   channel,
   me,
   kinds,

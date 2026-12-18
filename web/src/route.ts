@@ -31,6 +31,8 @@ export function localPath(next: string | null): string {
   return next && next.startsWith('/') && !next.startsWith('//') && !next.startsWith('/\\') ? next : '/'
 }
 
+export const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
+
 export function go(url: string, replace = false) {
   if (url === window.location.pathname + window.location.search) return
   if (replace) history.replaceState(null, '', url)

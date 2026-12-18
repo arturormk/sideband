@@ -363,5 +363,9 @@
   "Rename": "Cambiar el nombre",
   "Rename the folder {name}": "Cambiar el nombre de la carpeta {name}",
   "There is a folder with that name here already.": "Ya hay aquí una carpeta con ese nombre.",
-  "Your folders were changed elsewhere (in another tab, or in the vault): here they are as they are now. Make your change again.": "Tus carpetas cambiaron en otro sitio (en otra pestaña o en la bóveda): aquí están como son ahora. Vuelve a hacer el cambio."
+  "Your folders were changed elsewhere (in another tab, or in the vault): here they are as they are now. Make your change again.": "Tus carpetas cambiaron en otro sitio (en otra pestaña o en la bóveda): aquí están como son ahora. Vuelve a hacer el cambio.",
+  "All channels": "Todos los canales",
+  "Scratchpads of": "Blocs de notas de",
+  "Scratchpads of {channel}": "Blocs de notas de {channel}",
+  "Nobody has written in a scratchpad yet.": "Nadie ha escrito todavía en un bloc de notas."
 }

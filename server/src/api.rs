@@ -41,6 +41,7 @@ pub fn router(app: Shared) -> Router {
             "/api/channels/{ch}/scratchpad",
             get(get_scratchpad).put(put_entry).delete(delete_entry),
         )
+        .route("/api/scratchpads", get(all_scratchpads))
         .route(
             "/api/channels/{ch}/scratchpad/removed/{id}",
             axum::routing::delete(erase_removed_entry),
@@ -413,6 +414,10 @@ async fn render(
         _ => String::new(),
     };
     Ok(Json(json!({ "html": app.render(&i.markdown, &dir) })))
+}
+
+async fn all_scratchpads(State(app): State<Shared>, _c: Caller) -> ApiResult<Json<Value>> {
+    Ok(Json(scratchpad::list_all(&app).await?))
 }
 
 async fn get_scratchpad(

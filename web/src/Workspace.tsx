@@ -22,11 +22,10 @@ import { FileView, NoteView, PostView, ProfileView, VersionsView, type ItemView,
 import { PaneStrip, PaneTabs, panelId, tabId, type Tab, type TabKey } from './PaneTabs'
 import { PostEditor } from './PostEditor'
 import { Recent, type RecentHandle } from './Recent'
-import { go, type Route } from './route'
+import { channelUrl, go, type Route } from './route'
 import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
 
-const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
 const documentsUrl = (name: string) => `${channelUrl(name)}/documents`
 
 // The widths of the rail and of the side pane, in pixels, dragged by their inner edges and
@@ -147,6 +146,7 @@ export function Workspace({
   const [item, setItem] = useState<ItemView | null>(null)
   const [paneOpen, setPaneOpen] = useState(() => matchMedia('(min-width: 1100px)').matches)
   const [padVersion, setPadVersion] = useState(0)
+  const [allPadsVersion, setAllPadsVersion] = useState(0)
   const [replyTo, setReplyTo] = useState<PostT | null>(null)
   const [lastChannel, setLastChannel] = useState<string | null>(null)
   const [external, setExternal] = useState<string | null>(null)
@@ -320,6 +320,7 @@ export function Workspace({
         break
       case 'scratchpad':
         if (e.channel === channel) setPadVersion((v) => v + 1)
+        setAllPadsVersion((v) => v + 1)
         break
       case 'participant':
         api.participants().then((r) => setPeople(r.participants)).catch(() => {})
@@ -339,6 +340,7 @@ export function Workspace({
         if (channel) stream.current?.catchUp(Number.MAX_SAFE_INTEGER)
         recent.current?.refresh()
         setPadVersion((v) => v + 1)
+        setAllPadsVersion((v) => v + 1)
         loadChannels()
         break
       case 'external':
@@ -721,6 +723,9 @@ export function Workspace({
                 me={me.handle}
                 kinds={kinds}
                 version={padVersion}
+                allVersion={allPadsVersion}
+                label={label}
+                openChannel={(ch) => go(channelUrl(ch))}
                 open={open}
                 openProfile={(h) => show({ kind: 'profile', handle: h })}
               />

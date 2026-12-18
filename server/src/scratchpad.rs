@@ -120,6 +120,77 @@ async fn read(app: &App, path: &str, part: &str) -> Result<Option<Value>, vaultd
     }
 }
 
+/// A scratchpad file's entries, rendered.
+fn entries(app: &App, channel: &str, body: &str) -> Vec<Value> {
+    let dir = folder(channel);
+    sections(body)
+        .into_iter()
+        .map(|s| json!({ "heading": s.heading, "text": s.text, "html": app.render(&s.text, &dir) }))
+        .collect()
+}
+
+/// Every scratchpad with entries in the channels that aren't archived, most recently changed
+/// first: an overview, so nobody has to open each channel to learn there is something to read.
+/// Removed entries stay with their channel's scratchpad.
+pub async fn list_all(app: &App) -> ApiResult<Value> {
+    let rows = app
+        .db
+        .query_all(
+            "SELECT path, folder, modified FROM documents
+               WHERE folder LIKE 'Channels/%/Scratchpad' AND path > :after ORDER BY path",
+            json!({}),
+        )
+        .await?;
+    let mut found = vec![]; // (path, channel, author, modified)
+    {
+        let reg = app.channels.read().unwrap();
+        for r in &rows {
+            let (Some(path), Some(dir)) = (r[0].as_str(), r[1].as_str()) else {
+                continue;
+            };
+            let Some(channel) = dir
+                .strip_prefix("Channels/")
+                .and_then(|d| d.strip_suffix("/Scratchpad"))
+            else {
+                continue;
+            };
+            if !reg.get(channel).is_some_and(|c| !c.archived) || folder(channel) != dir {
+                continue;
+            }
+            let Some(author) = path
+                .strip_prefix(&format!("{dir}/"))
+                .and_then(|f| f.strip_suffix(".md"))
+                .filter(|a| check_handle(a).is_ok())
+            else {
+                continue;
+            };
+            found.push((
+                path.to_string(),
+                channel.to_string(),
+                author.to_string(),
+                r[2].clone(),
+            ));
+        }
+    }
+    let paths: Vec<String> = found.iter().map(|f| f.0.clone()).collect();
+    let notes = app.db.read_many(&paths).await?;
+    let mut pads = vec![];
+    for n in notes {
+        let Some((_, channel, author, modified)) = found.iter().find(|f| n["path"] == *f.0) else {
+            continue;
+        };
+        let entries = entries(app, channel, n["body"].as_str().unwrap_or(""));
+        if !entries.is_empty() {
+            pads.push(
+                json!({ "channel": channel, "author": author, "modified": modified,
+                              "entries": entries }),
+            );
+        }
+    }
+    pads.sort_by(|a, b| b["modified"].as_str().cmp(&a["modified"].as_str()));
+    Ok(json!({ "scratchpads": pads }))
+}
+
 /// Every scratchpad of a channel, entries rendered.
 pub async fn list(app: &App, channel: &str) -> ApiResult<Value> {
     if !app.has_channel(channel) {
@@ -146,12 +217,7 @@ pub async fn list(app: &App, channel: &str) -> ApiResult<Value> {
         if check_handle(author).is_err() {
             continue;
         }
-        let body = n["body"].as_str().unwrap_or("");
-        let dir = folder(channel);
-        let entries: Vec<Value> = sections(body)
-            .into_iter()
-            .map(|s| json!({ "heading": s.heading, "text": s.text, "html": app.render(&s.text, &dir) }))
-            .collect();
+        let entries = entries(app, channel, n["body"].as_str().unwrap_or(""));
         pads.push(
             json!({ "author": author, "path": path, "revision": n["revision"],
                           "entries": entries, "removed": [] }),
