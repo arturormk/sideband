@@ -11,6 +11,9 @@
 #                                           its state and its backups stay
 #   ./quickstart.sh list-services           list the vaults: host, port, HTTPS, units, last
 #                                           backup, realm, and what is missing or not running
+#   ./quickstart.sh status-service HOST     check one vault in detail: configuration, folders,
+#                                           services, LoginProxy, NGINX and certificate, the site
+#                                           itself, backups, recent warnings. Exits 1 on a problem
 #
 # Run it from the Sideband checkout as your own user: it uses sudo where root is needed. It
 # asks before every change, shows the difference before replacing a file, and keeps what it
@@ -363,7 +366,7 @@ cmd_install() {
 
 # --- new-service ----------------------------------------------------------------------------
 
-DOMAIN='' P='' PORT='' REALM='' SITE='' CONFIG_CHANGED=0 NEED_TLS=0
+DOMAIN='' P='' PORT='' REALM='' SITE='' TLS='' CONFIG_CHANGED=0 NEED_TLS=0
 
 # The LoginProxy entries for project $P with realm $1, from deploy/loginproxy-sideband.yaml.
 loginproxy_snippet() {
@@ -1088,17 +1091,17 @@ EOF
 
 # --- list-services --------------------------------------------------------------------------
 
-# loginproxy_index < CONFIG: one line per session scope ("scope NAME REALM") and per route
-# ("route NAME UPSTREAM") of LoginProxy's configuration.
+# loginproxy_index < CONFIG: one line per session scope ("scope NAME REALM"), application
+# ("app NAME") and route ("route NAME UPSTREAM") of LoginProxy's configuration.
 loginproxy_index() {
   awk '
   function unq(s) { gsub(/^["\047]|["\047]$/, "", s); return s }
   /^[^ \t#]/ { sec = $0; sub(/:.*/, "", sec); ind = ""; cur = ""; next }
-  (sec == "session_scopes" || sec == "routes") && /^[ \t]+[^ \t#]/ {
+  (sec == "session_scopes" || sec == "routes" || sec == "applications") && /^[ \t]+[^ \t#]/ {
     match($0, /^ */); l = RLENGTH; if (ind == "") ind = l
     if (l == ind) {
       cur = substr($0, l + 1); sub(/[ \t]*:.*/, "", cur); cur = unq(cur)
-      if (sec == "routes") up[cur] = "-"; else realm[cur] = "-"
+      if (sec == "routes") up[cur] = "-"; else if (sec == "applications") app[cur] = 1; else realm[cur] = "-"
       next
     }
     if (sec == "session_scopes" && $1 == "realm:") realm[cur] = unq($2)
@@ -1107,25 +1110,28 @@ loginproxy_index() {
   END {
     for (s in realm) print "scope", s, realm[s]
     for (r in up) print "route", r, up[r]
+    for (a in app) print "app", a
   }'
 }
 
-# nginx_index < CONFIG: one line per server block that sets an X-Gateway-Route:
-# "ROUTE HOST https|http" (https if the block listens with ssl or names a certificate).
+# nginx_index < CONFIG: one line per server name of each server block that sets an
+# X-Gateway-Route: "ROUTE HOST https|http CERT" (https if the block listens with ssl or names
+# a certificate; CERT is its ssl_certificate, or -).
 nginx_index() {
   awk '
   function count(s, c,   t) { t = s; return gsub(c, "", t) }
   {
     code = $0; sub(/#.*/, "", code)
-    if (depth == 0 && code ~ /^[ \t]*server[ \t]*\{/) { inblk = 1; names = ""; route = ""; tls = "http" }
+    if (depth == 0 && code ~ /^[ \t]*server[ \t]*\{/) { inblk = 1; names = ""; route = ""; tls = "http"; cert = "-" }
     if (inblk) {
       if (code ~ /^[ \t]*server_name[ \t]/) { s = code; sub(/^[ \t]*server_name[ \t]+/, "", s); sub(/;.*/, "", s); names = s }
       if (code ~ /X-Gateway-Route[ \t]/) { s = code; sub(/.*X-Gateway-Route[ \t]+/, "", s); sub(/;.*/, "", s); route = s }
       if (code ~ /^[ \t]*listen[ \t][^;]*ssl/ || code ~ /^[ \t]*ssl_certificate[ \t]/) tls = "https"
+      if (code ~ /^[ \t]*ssl_certificate[ \t]/) { s = code; sub(/^[ \t]*ssl_certificate[ \t]+/, "", s); sub(/[ \t]*;.*/, "", s); cert = s }
       depth += count(code, "\\{") - count(code, "\\}")
       if (depth == 0) {
         inblk = 0
-        if (route != "") { n = split(names, nm, /[ \t]+/); for (i = 1; i <= n; i++) if (nm[i] != "") print route, nm[i], tls }
+        if (route != "") { n = split(names, nm, /[ \t]+/); for (i = 1; i <= n; i++) if (nm[i] != "") print route, nm[i], tls, cert }
       }
     }
   }'
@@ -1222,6 +1228,313 @@ cmd_list_services() {
   fi
 }
 
+# --- status-service -------------------------------------------------------------------------
+
+PROBLEMS=0
+good() { ok "$*"; }
+bad() {
+  warn "$*"
+  PROBLEMS=$((PROBLEMS + 1))
+}
+
+# expect PATH MODE OWNER GROUP: is PATH there, with that mode and owner?
+expect() {
+  local have
+  if ! have=$(sudo_ stat -c '%a %U %G' "$1" 2>/dev/null); then
+    bad "$1 is missing"
+    return 1
+  fi
+  if [[ $have == "${2#0} $3 $4" ]]; then
+    good "$1 ($have)"
+  else
+    bad "$1 is $have; it should be ${2#0} $3 $4"
+  fi
+}
+
+# unit_status UNIT: state, enablement, since when and restarts, from systemctl show.
+unit_status() {
+  local u=$1 k v active='' sub='' file='' since='' restarts='' result=''
+  while IFS='=' read -r k v; do
+    case $k in
+    ActiveState) active=$v ;;
+    SubState) sub=$v ;;
+    UnitFileState) file=$v ;;
+    ActiveEnterTimestamp) since=$v ;;
+    NRestarts) restarts=$v ;;
+    Result) result=$v ;;
+    esac
+  done < <(systemctl show -p ActiveState -p SubState -p UnitFileState -p ActiveEnterTimestamp \
+    -p NRestarts -p Result "$u" 2>/dev/null)
+  if [[ $active == active ]]; then
+    good "$u is $active ($sub) since ${since:-?}${restarts:+, $restarts restart(s)}"
+  else
+    bad "$u is ${active:-unknown}${result:+ (result: $result)}: journalctl -u $u"
+  fi
+  [[ $file == enabled ]] || bad "$u is ${file:-not enabled}: it won't start at boot (systemctl enable $u)"
+}
+
+status_config() {
+  step "Configuration"
+  local toml=/etc/sideband/$P.toml env=/etc/sideband/$P.env tp channels
+  expect "$toml" 0640 root sideband || true
+  expect "$env" 0640 root sideband || true
+  PORT=$(sudo_ sed -n 's/^VAULTDB_PORT=//p' "$env" 2>/dev/null || true)
+  tp=$(sudo_ sed -n 's/^url *= *"http:\/\/127\.0\.0\.1:\([0-9]*\).*/\1/p' "$toml" 2>/dev/null || true)
+  if [[ -n $PORT && $PORT == "$tp" ]]; then
+    good "VaultDB port $PORT, the same in both"
+  elif [[ -n $PORT || -n $tp ]]; then
+    bad "VaultDB port ${PORT:-?} in $env, ${tp:-?} in $toml: they must match"
+  fi
+  if sudo_ grep -q '^[[:space:]]*\[dev\]' "$toml" 2>/dev/null; then
+    bad "$toml has a [dev] section: anyone reaching it acts as one user without signing in"
+  fi
+  channels=$(sudo_ sed -n 's/^channels *= *//p' "$toml" 2>/dev/null || true)
+  [[ -z $channels ]] || info "channels created at start: $channels"
+}
+
+status_vault() {
+  step "Vault"
+  local v=/srv/sideband/$P size n
+  expect "$v" 0700 sideband sideband || return 0
+  expect "$v/.vaultdb/server.token" 0600 sideband sideband || true
+  size=$(sudo_ du -sh --exclude=.vaultdb "$v" 2>/dev/null | cut -f1 || true)
+  n=$(sudo_ find "$v/Channels" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | wc -l || true)
+  info "${size:-?} without .vaultdb/, $n channel(s)"
+  size=$(sudo_ du -sh "/var/lib/sideband/$P/state.sqlite" 2>/dev/null | cut -f1 || true)
+  if [[ -n $size ]]; then info "Sideband's state: /var/lib/sideband/$P/state.sqlite, $size"; fi
+}
+
+status_services() {
+  step "Services"
+  local sock=/run/sideband/$P/http.sock listen code out
+  unit_status "sideband-vaultdb@$P"
+  if [[ -n $PORT ]]; then
+    listen=$(ss -Hltn "sport = :$PORT" 2>/dev/null | awk '{print $4}' | paste -sd ' ' || true)
+    if [[ -z $listen ]]; then
+      bad "nothing listens on port $PORT"
+    elif [[ $listen =~ ^((127\.0\.0\.1|\[::1\]):[0-9]+[[:space:]]*)+$ ]]; then
+      good "VaultDB listens on $listen, loopback only"
+    else
+      bad "port $PORT is open on $listen: VaultDB must listen on loopback only"
+    fi
+  fi
+  unit_status "sideband@$P"
+  if expect "$sock" 0660 sideband sideband; then
+    expect "/run/sideband/$P" 0750 sideband sideband || true
+    if have curl; then
+      code=$(sudo_ curl -s -o /dev/null -w '%{http_code}' --max-time 5 --unix-socket "$sock" \
+        http://localhost/api/me || true)
+      if [[ $code == 401 ]]; then
+        good "Sideband answers on its socket (anonymous /api/me: 401)"
+      else
+        bad "Sideband's socket answered ${code:-nothing} to an anonymous /api/me, not 401"
+      fi
+    fi
+  fi
+  if out=$(sudo -u sideband -- /usr/local/bin/sideband check --config "/etc/sideband/$P.toml" 2>&1); then
+    good "sideband check: ${out//$'\n'/ }"
+  else
+    bad "sideband check failed: ${out//$'\n'/ }"
+  fi
+}
+
+status_loginproxy() {
+  step "LoginProxy"
+  local cfg=$LOGINPROXY_CONFIG idx=$TMP/lp-index realm upstream counts
+  if ! id loginproxy &>/dev/null || ! sudo_ test -f "$cfg"; then
+    bad "LoginProxy isn't installed here (no user loginproxy, or no $cfg)"
+    return 0
+  fi
+  if unit_active loginproxy; then good "loginproxy is active"; else bad "loginproxy is not running"; fi
+  if id -nG loginproxy | tr ' ' '\n' | grep -qx sideband; then
+    if loginproxy_lacks_group; then
+      bad "loginproxy joined the group sideband after it started: restart it to reach the socket"
+    else
+      good "loginproxy is in the group sideband"
+    fi
+  else
+    bad "loginproxy is not in the group sideband: it can't reach the socket (usermod -aG sideband loginproxy)"
+  fi
+  sudo_ cat "$cfg" | loginproxy_index >"$idx"
+  REALM=$(awk -v s="sideband-$P" '$1 == "scope" && $2 == s {print $3}' "$idx")
+  upstream=$(awk -v r="sideband-$P" '$1 == "route" && $2 == r {print $3}' "$idx")
+  if [[ -n $REALM && $REALM != - ]]; then
+    good "session scope sideband-$P, realm $REALM (cookie __Host-lp-sideband-$P)"
+  else
+    bad "no session scope sideband-$P (with a realm) in $cfg"
+  fi
+  if grep -qx "app sideband-$P" "$idx"; then
+    good "application sideband-$P"
+  else
+    bad "no application sideband-$P in $cfg"
+  fi
+  if [[ $upstream == "unix:/run/sideband/$P/http.sock" ]]; then
+    good "route sideband-$P to $upstream"
+  elif [[ -n $upstream ]]; then
+    bad "route sideband-$P goes to $upstream, not unix:/run/sideband/$P/http.sock"
+  else
+    bad "no route sideband-$P in $cfg"
+  fi
+  realm=$REALM
+  if [[ -n $realm && $realm != - ]] && unit_active loginproxy; then
+    counts=$(sudo -u loginproxy -- loginproxyctl realm list 2>/dev/null |
+      awk -v r="$realm" '$1 == r {print $2 " account(s), " $3 " active"}' || true)
+    if [[ -n $counts ]]; then info "realm $realm: $counts"; else bad "LoginProxy doesn't list the realm $realm"; fi
+  fi
+}
+
+status_nginx() {
+  step "NGINX"
+  local -a files
+  local f route host tls cert found=0 end days enabled
+  if ! have nginx; then
+    bad "NGINX isn't installed"
+    return 0
+  fi
+  if unit_active nginx; then good "nginx is active"; else bad "nginx is not running"; fi
+  if sudo_ nginx -t -q 2>/dev/null; then good "nginx -t passes"; else bad "nginx -t fails: run sudo nginx -t"; fi
+  mapfile -t files < <(sudo_ find "$NGINX_DIR/sites-available" "$NGINX_DIR/conf.d" -maxdepth 1 -type f 2>/dev/null)
+  TLS=http
+  for f in "${files[@]}"; do
+    while read -r route host tls cert; do
+      [[ $host == "$DOMAIN" ]] || continue
+      found=1
+      if [[ $route == "sideband-$P" ]]; then
+        good "$f: a server block ($tls) routes $DOMAIN to sideband-$P"
+      else
+        bad "$f: a server block routes $DOMAIN to $route, not sideband-$P"
+      fi
+      [[ $tls == https ]] && TLS=https
+      if [[ $cert != - ]]; then
+        if ! end=$(sudo_ openssl x509 -in "$cert" -noout -enddate 2>/dev/null); then
+          bad "certificate $cert can't be read"
+        else
+          end=${end#notAfter=}
+          days=$((($(date -d "$end" +%s) - $(date +%s)) / 86400))
+          if ! sudo_ openssl x509 -in "$cert" -noout -checkhost "$DOMAIN" 2>/dev/null | grep -q 'does match'; then
+            bad "certificate $cert doesn't cover $DOMAIN"
+          elif ((days < 20)); then
+            bad "certificate $cert expires in $days day(s) ($end): is certbot's renewal timer running?"
+          else
+            good "certificate $cert, valid for $days more days"
+          fi
+        fi
+      fi
+    done < <(sudo_ cat "$f" | nginx_index)
+    if ((found)); then
+      if [[ $f == "$NGINX_DIR"/sites-available/* ]]; then
+        enabled=$NGINX_DIR/sites-enabled/$(basename "$f")
+        if sudo_ test -e "$enabled"; then good "$enabled is enabled"; else bad "$f is not enabled (no $enabled)"; fi
+      fi
+      break
+    fi
+  done
+  if ((!found)); then
+    bad "no server block for $DOMAIN with an X-Gateway-Route in $NGINX_DIR"
+    TLS=''
+  elif [[ $TLS != https ]]; then
+    bad "plain HTTP: nobody can sign in. Run: sudo certbot --nginx -d $DOMAIN --redirect"
+  fi
+}
+
+status_site() {
+  step "Through the site, from this server"
+  local base code
+  if ! have curl; then
+    info "curl isn't installed: skipped"
+    return 0
+  fi
+  [[ -n $TLS ]] || {
+    info "no server block: skipped"
+    return 0
+  }
+  base=$TLS://$DOMAIN
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/api/me" || true)
+  if [[ $code == 401 ]]; then
+    good "$base/api/me is 401: anonymous requests stop at LoginProxy"
+  else
+    bad "$base/api/me is ${code:-unreachable}, expected 401"
+  fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/login" || true)
+  if [[ $code == 200 ]]; then good "$base/login is served"; else bad "$base/login is ${code:-unreachable}, expected 200"; fi
+  if [[ $TLS == https ]]; then
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://$DOMAIN/login" || true)
+    case $code in
+    301 | 302 | 307 | 308) good "http://$DOMAIN redirects to HTTPS ($code)" ;;
+    *) bad "http://$DOMAIN/login is ${code:-unreachable}, expected a redirect to HTTPS" ;;
+    esac
+  fi
+  info "The full check, signed in too: deploy/check-chain $base, from another computer"
+}
+
+status_backups() {
+  step "Backups"
+  local t=sideband-backup@$P.timer next result dirs d stamp age size
+  if unit_enabled "$t" && unit_active "$t"; then
+    next=$(systemctl show -p NextElapseUSecRealtime --value "$t" 2>/dev/null || true)
+    good "$t is enabled${next:+; next run $next}"
+  else
+    bad "$t is not enabled: no nightly backups (systemctl enable --now $t)"
+  fi
+  result=$(systemctl show -p Result --value "sideband-backup@$P.service" 2>/dev/null || true)
+  if [[ -n $result && $result != success ]]; then
+    bad "the last backup run ended with '$result': journalctl -u sideband-backup@$P"
+  fi
+  mapfile -t dirs < <(sudo_ find "/var/lib/sideband/$P/backups" -mindepth 1 -maxdepth 1 -type d -name '*Z' \
+    -printf '%f\n' 2>/dev/null | sort -r | head -n 3)
+  if ((${#dirs[@]} == 0)); then
+    bad "no backups yet in /var/lib/sideband/$P/backups"
+    return 0
+  fi
+  for d in "${dirs[@]}"; do
+    size=$(sudo_ du -sh "/var/lib/sideband/$P/backups/$d" 2>/dev/null | cut -f1 || true)
+    info "$d  ${size:-?}"
+  done
+  stamp=${dirs[0]}
+  stamp="${stamp:0:4}-${stamp:4:2}-${stamp:6:2} ${stamp:9:2}:${stamp:11:2}:${stamp:13:2} UTC"
+  age=$((($(date +%s) - $(date -d "$stamp" +%s)) / 3600))
+  if ((age > 36)); then
+    bad "the newest backup is $age hours old"
+  else
+    good "the newest backup is $age hour(s) old; copy /var/lib/sideband/$P/backups/ off the server"
+  fi
+}
+
+status_log() {
+  step "Warnings and errors in the last 24 hours"
+  local log
+  log=$(sudo_ journalctl -u "sideband@$P" -u "sideband-vaultdb@$P" -u "sideband-backup@$P" \
+    -p warning --since '24 hours ago' --no-pager -q 2>/dev/null || true)
+  if [[ -z $log ]]; then
+    good "none"
+  else
+    info "$(wc -l <<<"$log") line(s); the last ones:"
+    tail -n 10 <<<"$log" | indent
+  fi
+}
+
+cmd_status_service() {
+  (($# == 1)) || usage
+  parse_host "$1"
+  preflight
+  step "Vault $P at $DOMAIN"
+  status_config
+  status_vault
+  status_services
+  status_loginproxy
+  status_nginx
+  status_site
+  status_backups
+  status_log
+  echo
+  if ((PROBLEMS == 0)); then
+    ok "no problems found"
+  else
+    printf '   %s%d problem(s) found%s: see the warnings above\n' "$YEL" "$PROBLEMS" "$N"
+    exit 1
+  fi
+}
+
 main() {
   case ${1:-} in
   install)
@@ -1240,6 +1553,10 @@ main() {
   list-services)
     shift
     cmd_list_services "$@"
+    ;;
+  status-service)
+    shift
+    cmd_status_service "$@"
     ;;
   -h | --help | help) usage 0 ;;
   *) usage ;;

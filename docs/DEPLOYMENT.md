@@ -454,6 +454,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 |---|---|
 | Logs of one vault | `journalctl -u sideband@$P -u sideband-vaultdb@$P`. VaultDB reports crash recovery there. |
 | All vaults at a glance | `./quickstart.sh list-services`: host, port, HTTPS, units, last backup, realm, and what is missing. Or `systemctl list-units 'sideband*'`. |
+| Check one vault | `./quickstart.sh status-service $P.sideband.example.com`: configuration, folders and modes, services, socket, LoginProxy entries, NGINX and certificate, the site from the server, backups, warnings of the last 24 hours. Exits 1 on a problem. |
 | Upgrade Sideband | Install the new binary, then `systemctl restart 'sideband@*'`. At startup each finishes any publication a crash interrupted. |
 | Upgrade the web client | Replace `/usr/local/share/sideband/web`. No restart is needed: the page is read on every request. |
 | Upgrade VaultDB | Install the new binary, then `systemctl restart 'sideband-vaultdb@*'`. Sideband checks the version it supports when it starts. |
