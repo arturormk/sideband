@@ -1,20 +1,25 @@
+# Monthly. Minor and patch updates come grouped in one pull request per ecosystem; each
+# major update comes on its own, since it usually needs code changes.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      # Its refs are toolchains (stable, master, 1.89), not versions of the action.
+      - dependency-name: dtolnay/rust-toolchain
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
     groups:
-      cargo:
-        patterns: ["*"]
+      cargo-minor:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /web
     schedule:
       interval: monthly
     groups:
-      npm:
-        patterns: ["*"]
+      npm-minor:
+        update-types: [minor, patch]
