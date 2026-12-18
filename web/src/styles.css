@@ -32,8 +32,10 @@
   text-rendering: optimizeLegibility;
 }
 
+/* Dark: the participant's choice (data-theme, D15), else the system's. */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme='light']) {
+    color-scheme: dark;
     --paper: #141a22;
     --surface: #1a212b;
     --ink: #e4e8ee;
@@ -47,6 +49,24 @@
     --wash: #222b37;
     --error: #ff8a7a;
   }
+}
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --paper: #141a22;
+  --surface: #1a212b;
+  --ink: #e4e8ee;
+  --muted: #9aa4b2;
+  --rule: #2c3542;
+  --rule-strong: #46515f;
+  --person: #4fc1b3;
+  --agent: #b39bf0;
+  --mention: #e0b44a;
+  --mention-wash: #2a2618;
+  --wash: #222b37;
+  --error: #ff8a7a;
+}
+:root[data-theme='light'] {
+  color-scheme: light;
 }
 
 * {
@@ -1133,4 +1153,23 @@ label select {
   padding: 0.3rem 0.8rem;
   border-left: 3px solid var(--rule-strong);
   color: var(--muted);
+}
+
+/* Settings, in the side pane. */
+.settings fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.35rem;
+}
+.settings legend {
+  font-weight: 600;
+  font-size: 0.875rem;
+  margin-bottom: 0.35rem;
+  padding: 0;
+}
+.rail .me {
+  gap: 0.5rem;
+  flex-wrap: wrap;
 }

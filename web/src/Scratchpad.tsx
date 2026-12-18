@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api, ApiError, type Entry, type Kind, type Scratchpad as Pad } from './api'
 import { Html, type Opener } from './Html'
 import { Author } from './Post'
+import { t } from './i18n'
 
 export function Scratchpads({
   channel,
@@ -40,11 +41,10 @@ export function Scratchpads({
   const others = pads.filter((p) => p.author !== me && p.entries.length > 0)
   return (
     <div className="pads">
-      <section className="pad mine" aria-label="Your scratchpad">
-        <h3>Yours</h3>
+      <section className="pad mine" aria-label={t('Your scratchpad')}>
+        <h3>{t('Yours')}</h3>
         <p className="hint">
-          Notes for {channel} that stay current: what you’re working on, open questions, decisions. Others
-          read them when they choose to.
+          {t('Notes for {channel} that stay current: what you’re working on, open questions, decisions. Others read them when they choose to.', { channel })}
         </p>
         {mine?.entries.map((e) => (
           <OwnEntry key={e.heading} channel={channel} entry={e} open={open} onChanged={load} />
@@ -52,7 +52,7 @@ export function Scratchpads({
         <NewEntry channel={channel} taken={mine?.entries.map((e) => e.heading) ?? []} onAdded={load} />
       </section>
       {others.map((p) => (
-        <section key={p.author} className="pad" aria-label={`${p.author}’s scratchpad`}>
+        <section key={p.author} className="pad" aria-label={t('{author}’s scratchpad', { author: p.author })}>
           <h3>
             <Author handle={p.author} kind={kinds.get(p.author)} onOpen={() => openProfile(p.author)} />
           </h3>
@@ -64,7 +64,7 @@ export function Scratchpads({
           ))}
         </section>
       ))}
-      {others.length === 0 && <p className="hint">Nobody else has written in this scratchpad yet.</p>}
+      {others.length === 0 && <p className="hint">{t('Nobody else has written in this scratchpad yet.')}</p>}
     </div>
   )
 }
@@ -115,7 +115,7 @@ function OwnEntry({
       onChanged()
     } catch (err) {
       const x = err as ApiError
-      setError(x.kind === 'entry_conflict' ? 'This entry changed elsewhere. Look at it again before removing it.' : x.message)
+      setError(x.kind === 'entry_conflict' ? t('This entry changed elsewhere. Look at it again before removing it.') : x.message)
       setConfirm(false)
       onChanged()
     }
@@ -128,20 +128,20 @@ function OwnEntry({
         <Html html={entry.html} open={open} />
         <div className="entry-actions">
           <button className="quiet" onClick={start}>
-            Edit
+            {t('Edit')}
           </button>
           {confirm ? (
             <>
               <button className="quiet danger" onClick={remove}>
-                Remove “{entry.heading}”
+                {t('Remove “{heading}”', { heading: entry.heading })}
               </button>
               <button className="quiet" onClick={() => setConfirm(false)}>
-                Keep it
+                {t('Keep it')}
               </button>
             </>
           ) : (
             <button className="quiet" onClick={() => setConfirm(true)}>
-              Remove
+              {t('Remove')}
             </button>
           )}
         </div>
@@ -154,7 +154,7 @@ function OwnEntry({
       <h4>{entry.heading}</h4>
       {conflict !== null && (
         <div className="conflict" role="alert">
-          <p>This entry was changed elsewhere since you started editing. It now reads:</p>
+          <p>{t('This entry was changed elsewhere since you started editing. It now reads:')}</p>
           <pre>{conflict}</pre>
           <p>
             <button
@@ -165,7 +165,7 @@ function OwnEntry({
                 setConflict(null)
               }}
             >
-              Keep my text and replace it
+              {t('Keep my text and replace it')}
             </button>
             <button
               type="button"
@@ -176,7 +176,7 @@ function OwnEntry({
                 setConflict(null)
               }}
             >
-              Edit the current text instead
+              {t('Edit the current text instead')}
             </button>
           </p>
         </div>
@@ -185,10 +185,10 @@ function OwnEntry({
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button type="submit" disabled={conflict !== null}>
-          Save
+          {t('Save')}
         </button>
         <button type="button" className="quiet" onClick={() => setEditing(false)}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </form>
@@ -213,35 +213,35 @@ function NewEntry({ channel, taken, onAdded }: { channel: string; taken: string[
       onAdded()
     } catch (err) {
       const x = err as ApiError
-      setError(x.kind === 'entry_conflict' ? `You already have an entry “${heading.trim()}”.` : x.message)
+      setError(x.kind === 'entry_conflict' ? t('You already have an entry “{heading}”.', { heading: heading.trim() }) : x.message)
     }
   }
 
   if (!open) {
     return (
       <button className="quiet add-entry" onClick={() => setOpen(true)}>
-        Add an entry
+        {t('Add an entry')}
       </button>
     )
   }
   return (
     <form className="entry editing" onSubmit={add}>
       <label>
-        Heading
-        <input value={heading} onChange={(e) => setHeading(e.target.value)} placeholder="Current focus" required autoFocus />
+        {t('Heading')}
+        <input value={heading} onChange={(e) => setHeading(e.target.value)} placeholder={t('Current focus')} required autoFocus />
       </label>
-      {exists && <p className="hint">You already have an entry with this heading; edit that one instead.</p>}
+      {exists && <p className="hint">{t('You already have an entry with this heading; edit that one instead.')}</p>}
       <label>
-        Text
+        {t('Text')}
         <textarea value={text} onChange={(e) => setText(e.target.value)} rows={4} />
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button type="submit" disabled={exists || !heading.trim()}>
-          Add entry
+          {t('Add entry')}
         </button>
         <button type="button" className="quiet" onClick={() => setOpen(false)}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </form>

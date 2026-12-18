@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Kind, Post as PostT } from './api'
 import { Html, type Opener } from './Html'
+import { plural, t } from './i18n'
 import { go } from './route'
 import { full, when } from './time'
 
@@ -23,7 +24,7 @@ export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; 
     <button
       className={`author ${kind ?? 'unknown'}`}
       onClick={onOpen}
-      title={kind === 'service' ? `${handle}, an agent or service` : handle}
+      title={kind === 'service' ? t('{handle}, an agent or service', { handle }) : handle}
     >
       {handle}
     </button>
@@ -40,12 +41,12 @@ function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
   const m = p.moved!
   const url = `/c/${encodeURIComponent(m.channel)}`
   return (
-    <article className="post moved-note" id={`post-${p.id}`} aria-label={`Post ${p.seq}, moved to ${m.channel}`}>
+    <article className="post moved-note" id={`post-${p.id}`} aria-label={t('Post {seq}, moved to {channel}', { seq: p.seq, channel: m.channel })}>
       <span className="seq">{p.seq}</span>
       <div className="post-main">
         <p>
-          A post by <Author handle={String(p.author ?? '')} kind={ctx.kinds.get(String(p.author ?? ''))} onOpen={() => ctx.open.profile(String(p.author))} />{' '}
-          was moved to{' '}
+          {t('A post by')} <Author handle={String(p.author ?? '')} kind={ctx.kinds.get(String(p.author ?? ''))} onOpen={() => ctx.open.profile(String(p.author))} />{' '}
+          {t('was moved to')}{' '}
           <a
             href={url}
             onClick={(e) => {
@@ -55,7 +56,7 @@ function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
           >
             {m.channel}
           </a>{' '}
-          by {m.by}
+          {t('by {who}', { who: m.by })}
           {m.at && (
             <>
               ,{' '}
@@ -66,7 +67,7 @@ function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
           )}
           .{' '}
           <button className="quiet" onClick={() => ctx.open.post(m.id)}>
-            Show it
+            {t('Show it')}
           </button>
         </p>
       </div>
@@ -85,7 +86,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
       id={`post-${p.id}`}
       aria-labelledby={`post-${p.id}-head`}
     >
-      <a className="seq" href={`#post-${p.id}`} title={`Post ${p.seq} in ${p.channel}`}>
+      <a className="seq" href={`#post-${p.id}`} title={t('Post {seq} in {channel}', { seq: p.seq, channel: p.channel })}>
         {p.seq}
       </a>
       <div className="post-main">
@@ -108,13 +109,13 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           </time>
           {p.reply_to && (
             <button className="reply-to" onClick={() => ctx.open.post(p.reply_to!)}>
-              {parent ? `replying to ${parent.author}, ${parent.seq}` : 'replying to an earlier post'}
+              {parent ? t('replying to {author}, {seq}', { author: parent.author, seq: parent.seq }) : t('replying to an earlier post')}
             </button>
           )}
-          {mentionsMe && <span className="mention-note">mentions you</span>}
+          {mentionsMe && <span className="mention-note">{t('mentions you')}</span>}
           {p.moved_from && (
             <span className="moved-from" title={p.moved_from.at ? full(p.moved_from.at) : undefined}>
-              moved from {p.moved_from.channel} by {p.moved_from.by}
+              {t('moved from {channel} by {who}', { channel: p.moved_from.channel, who: p.moved_from.by })}
             </span>
           )}
         </header>
@@ -125,29 +126,29 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
             <Body html={p.html} open={ctx.open} long={!hasSummary} />
           ) : (
             <button className="more" onClick={() => setOpen(true)} aria-expanded="false">
-              Read the post <span className="count">{words(p.body ?? '')}</span>
+              {t('Read the post')} <span className="count">{words(p.body ?? '')}</span>
             </button>
           ))}
         {p.attachments.length > 0 && <Attachments list={p.attachments} open={ctx.open} />}
         <footer>
           {p.tags.length > 0 && (
-            <ul className="tags" aria-label="Tags">
-              {p.tags.map((t) => (
-                <li key={t}>#{t}</li>
+            <ul className="tags" aria-label={t('Tags')}>
+              {p.tags.map((tag) => (
+                <li key={tag}>#{tag}</li>
               ))}
             </ul>
           )}
           {hasSummary && open && (
             <button className="quiet" onClick={() => setOpen(false)} aria-expanded="true">
-              Show the summary only
+              {t('Show the summary only')}
             </button>
           )}
           <button className="quiet" onClick={() => ctx.reply(p)}>
-            Reply
+            {t('Reply')}
           </button>
           {ctx.move && (
             <button className="quiet" onClick={() => ctx.move!(p)}>
-              Move
+              {t('Move')}
             </button>
           )}
         </footer>
@@ -158,7 +159,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
 
 function words(s: string): string {
   const n = s.split(/\s+/).filter(Boolean).length
-  return n === 1 ? '1 word' : `${n.toLocaleString()} words`
+  return plural(n, '{n} word', '{n} words')
 }
 
 /** A body taller than a screenful folds until asked for. */
@@ -175,7 +176,7 @@ function Body({ html, open, long }: { html: string; open: Opener; long: boolean 
       <Html html={html} open={open} />
       {tall && !all && (
         <button className="more unfold" onClick={() => setAll(true)}>
-          Show the whole post
+          {t('Show the whole post')}
         </button>
       )}
     </div>

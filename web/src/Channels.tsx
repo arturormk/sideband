@@ -6,6 +6,7 @@ import { api, ApiError, type Channel, type Kind } from './api'
 import { Html, type Opener } from './Html'
 import { channelName, nameProblem } from './names'
 import { Author } from './Post'
+import { t } from './i18n'
 import { full, when } from './time'
 
 export function NewChannel({ taken, onCreated }: { taken: string[]; onCreated: (c: Channel) => void }) {
@@ -33,15 +34,15 @@ export function NewChannel({ taken, onCreated }: { taken: string[]; onCreated: (
   return (
     <form className="channel-form" onSubmit={create}>
       <p className="hint">
-        A channel is where posts on one subject go. Everyone in this Sideband sees every channel.
+        {t('A channel is where posts on one subject go. Everyone in this Sideband sees every channel.')}
       </p>
       <label>
-        Name
+        {t('Name')}
         <input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="design-review" required autoFocus />
       </label>
       {name && !problem && (
         <p className="hint" aria-live="polite">
-          It will be called <strong className="channel-name">{name}</strong>. A name can’t be changed later.
+          {t('It will be called')} <strong className="channel-name">{name}</strong>. {t('A name can’t be changed later.')}
         </p>
       )}
       {problem && (
@@ -51,22 +52,22 @@ export function NewChannel({ taken, onCreated }: { taken: string[]; onCreated: (
       )}
       <label>
         <span className="label-line">
-          Topic
-          <span className="hint">optional, one line</span>
+          {t('Topic')}
+          <span className="hint">{t('optional, one line')}</span>
         </span>
         <input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={200} />
       </label>
       <label>
         <span className="label-line">
-          Description
-          <span className="hint">optional, Markdown</span>
+          {t('Description')}
+          <span className="hint">{t('optional, Markdown')}</span>
         </span>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={5} />
       </label>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button type="submit" disabled={busy || !name || problem !== null}>
-          Create the channel
+          {t('Create the channel')}
         </button>
       </div>
     </form>
@@ -99,7 +100,7 @@ export function ChannelAbout({
     } catch (err) {
       const x = err as ApiError
       if (x.kind === 'channel_changed' && x.extra.current) onChanged(x.extra.current as Channel)
-      setError(x.kind === 'channel_changed' ? 'The channel was changed meanwhile; look at it again, then retry.' : x.message)
+      setError(x.kind === 'channel_changed' ? t('The channel was changed meanwhile; look at it again, then retry.') : x.message)
     } finally {
       setBusy(false)
     }
@@ -120,25 +121,25 @@ export function ChannelAbout({
     <article className="channel-about">
       <h3 className="channel-name">{channel.name}</h3>
       {channel.archived && (
-        <p className="notice-inline">Archived: its posts stay readable; nothing new can be written in it.</p>
+        <p className="notice-inline">{t('Archived: its posts stay readable; nothing new can be written in it.')}</p>
       )}
-      {channel.topic ? <p className="topic">{channel.topic}</p> : <p className="hint">No topic yet.</p>}
+      {channel.topic ? <p className="topic">{channel.topic}</p> : <p className="hint">{t('No topic yet.')}</p>}
       {channel.description ? (
         <Html html={channel.description_html} open={open} />
       ) : (
-        <p className="hint">No description yet: what belongs here, and what doesn’t?</p>
+        <p className="hint">{t('No description yet: what belongs here, and what doesn’t?')}</p>
       )}
       <dl className="facts">
         {channel.created && (
           <>
-            <dt>Created</dt>
+            <dt>{t('Created')}</dt>
             <dd>
               <time dateTime={channel.created} title={full(channel.created)}>
                 {when(channel.created)}
               </time>
               {channel.created_by && (
                 <>
-                  {' by '}
+                  {` ${t('by')} `}
                   <Author handle={channel.created_by} kind={kinds.get(channel.created_by)} onOpen={() => openProfile(channel.created_by!)} />
                 </>
               )}
@@ -147,42 +148,41 @@ export function ChannelAbout({
         )}
         {channel.updated && (
           <>
-            <dt>Last changed</dt>
+            <dt>{t('Last changed')}</dt>
             <dd>
               <time dateTime={channel.updated} title={full(channel.updated)}>
                 {when(channel.updated)}
               </time>
               {channel.updated_by && (
                 <>
-                  {' by '}
+                  {` ${t('by')} `}
                   <Author handle={channel.updated_by} kind={kinds.get(channel.updated_by)} onOpen={() => openProfile(channel.updated_by!)} />
                 </>
               )}
             </dd>
           </>
         )}
-        <dt>Posts</dt>
+        <dt>{t('Posts')}</dt>
         <dd>{channel.last_seq}</dd>
       </dl>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button className="quiet" onClick={() => setEditing(true)} disabled={busy}>
-          Edit the topic and description
+          {t('Edit the topic and description')}
         </button>
         {channel.archived ? (
           <button className="quiet" onClick={() => setArchived(false)} disabled={busy}>
-            Bring it back
+            {t('Bring it back')}
           </button>
         ) : (
           <button className="quiet" onClick={() => setArchived(true)} disabled={busy}>
-            Archive
+            {t('Archive')}
           </button>
         )}
       </div>
       {!channel.archived && (
         <p className="hint">
-          Archiving hides the channel from the list and closes it to new posts. Nothing is deleted, and it
-          can be brought back.
+          {t('Archiving hides the channel from the list and closes it to new posts. Nothing is deleted, and it can be brought back.')}
         </p>
       )}
     </article>
@@ -218,13 +218,14 @@ function EditChannel({ channel, onDone }: { channel: Channel; onDone: (c: Channe
       {conflict && (
         <div className="conflict" role="alert">
           <p>
-            This channel was changed{conflict.updated_by ? ` by ${conflict.updated_by}` : ' elsewhere'} since you
-            started editing. It now reads:
+            {conflict.updated_by
+              ? t('This channel was changed by {who} since you started editing. It now reads:', { who: conflict.updated_by })
+              : t('This channel was changed elsewhere since you started editing. It now reads:')}
           </p>
           <p>
-            <strong>{conflict.topic || '(no topic)'}</strong>
+            <strong>{conflict.topic || t('(no topic)')}</strong>
           </p>
-          <pre>{conflict.description || '(no description)'}</pre>
+          <pre>{conflict.description || t('(no description)')}</pre>
           <p>
             <button
               type="button"
@@ -234,7 +235,7 @@ function EditChannel({ channel, onDone }: { channel: Channel; onDone: (c: Channe
                 setConflict(null)
               }}
             >
-              Keep my text and replace it
+              {t('Keep my text and replace it')}
             </button>
             <button
               type="button"
@@ -246,21 +247,21 @@ function EditChannel({ channel, onDone }: { channel: Channel; onDone: (c: Channe
                 setConflict(null)
               }}
             >
-              Edit the current text instead
+              {t('Edit the current text instead')}
             </button>
           </p>
         </div>
       )}
       <label>
         <span className="label-line">
-          Topic
-          <span className="hint">one line</span>
+          {t('Topic')}
+          <span className="hint">{t('one line')}</span>
         </span>
         <input value={topic} onChange={(e) => setTopic(e.target.value)} maxLength={200} autoFocus />
       </label>
       <label>
         <span className="label-line">
-          Description
+          {t('Description')}
           <span className="hint">Markdown</span>
         </span>
         <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={Math.min(16, description.split('\n').length + 3)} />
@@ -268,10 +269,10 @@ function EditChannel({ channel, onDone }: { channel: Channel; onDone: (c: Channe
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button type="submit" disabled={busy || conflict !== null}>
-          Save
+          {t('Save')}
         </button>
         <button type="button" className="quiet" onClick={() => onDone(null)}>
-          Cancel
+          {t('Cancel')}
         </button>
       </div>
     </form>

@@ -25,7 +25,7 @@ function asAgent(user, method, path, body) {
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', headless: true })
 async function newPage(opts = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, ...opts })
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US', ...opts })
   const page = await ctx.newPage()
   await page.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) =>
@@ -182,6 +182,27 @@ await step('18-archived')
 const shown = await page.locator('.channel .stream .post .seq').allTextContents()
 if (await page.locator('.channel .stream').count() !== 1 || shown.join() !== '1,2,3') problems.push(`after switching channels the stream shows ${shown.join()}`)
 
+// Settings: dark and Spanish, kept in the profile in the vault, back after a reload.
+const { readFileSync } = await import('node:fs')
+await page.getByRole('button', { name: 'Settings', exact: true }).click()
+await page.getByRole('radio', { name: 'Dark' }).check()
+await page.waitForFunction(() => document.documentElement.dataset.theme === 'dark')
+await page.getByLabel('Language').selectOption('es')
+await page.getByRole('heading', { name: 'Canales' }).waitFor()
+await page.getByText('Guardado.').waitFor()
+await step('22-settings-es-dark')
+const profile = readFileSync(`${WORK}/vault/Participants/arturo.md`, 'utf8')
+if (!/^theme: dark$/m.test(profile) || !/^language: es$/m.test(profile)) problems.push(`profile without the settings:\n${profile}`)
+await page.reload()
+await page.getByRole('heading', { name: 'Canales' }).waitFor()
+if ((await page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.lang].join())) !== 'dark,es')
+  problems.push('settings lost on reload')
+await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
+await page.getByLabel('Idioma').selectOption('en')
+await page.getByRole('heading', { name: 'Channels' }).waitFor()
+await page.getByRole('radio', { name: 'Like this device' }).check()
+await page.waitForFunction(() => document.documentElement.dataset.theme === undefined)
+
 // Narrow screen, dark scheme.
 const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })
 await phone.goto(`${BASE}/c/general`)
@@ -197,6 +218,14 @@ await out.goto(`${BASE}/c/general`)
 await out.waitForURL(/\/login\?next=%2Fc%2Fgeneral$/)
 await out.getByLabel('Password').waitFor()
 await out.screenshot({ path: `${OUT}/11-login.png` })
+problems.splice(0, problems.length, ...problems.filter((p) => !/^(401 GET .*\/api\/me|error: Failed to load resource: the server responded with a status of 401)/.test(p)))
+
+// No setting chosen yet (signed out): the browser's language.
+const spanish = await newPage({ locale: 'es-MX' })
+await spanish.route('**/api/me', (r) => r.fulfill({ status: 401, contentType: 'application/json',
+  body: '{"error":{"kind":"unauthenticated","message":"sign in first"}}' }))
+await spanish.goto(`${BASE}/login`)
+await spanish.getByRole('button', { name: 'Iniciar sesión' }).waitFor()
 problems.splice(0, problems.length, ...problems.filter((p) => !/^(401 GET .*\/api\/me|error: Failed to load resource: the server responded with a status of 401)/.test(p)))
 
 await browser.close()

@@ -1,17 +1,19 @@
+import { locale } from './i18n'
+
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 
 /** "14:02", "Tue 14:02", or "3 Dec 14:02": enough to place a post. */
 export function when(iso: string, now = new Date()): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const t = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  const t = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
   if (sameDay(d, now)) return t
   if (now.getTime() - d.getTime() < 6 * 86400e3) {
-    return `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${t}`
+    return `${d.toLocaleDateString(locale(), { weekday: 'short' })} ${t}`
   }
   const opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }
   if (d.getFullYear() !== now.getFullYear()) opts.year = 'numeric'
-  return `${d.toLocaleDateString(undefined, opts)} ${t}`
+  return `${d.toLocaleDateString(locale(), opts)} ${t}`
 }
 
-export const full = (iso: string) => new Date(iso).toLocaleString()
+export const full = (iso: string) => new Date(iso).toLocaleString(locale())

@@ -27,6 +27,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/status", get(status))
         .route("/api/me", get(me))
         .route("/api/me/handle", post(choose_handle))
+        .route("/api/me/settings", put(set_settings))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
         .route("/api/channels", get(list_channels).post(create_channel))
@@ -106,8 +107,17 @@ async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
         "session_id": c.session_id,
         "kind": c.kind.as_str(),
         "handle": p.as_ref().map(|p| p.handle.clone()),
-        "joined": p.map(|p| p.joined),
+        "joined": p.as_ref().map(|p| p.joined.clone()),
+        "settings": p.map(|p| p.settings()),
     }))
+}
+
+async fn set_settings(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<participants::SettingsInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(participants::set_settings(&app, &m, i).await?))
 }
 
 #[derive(Deserialize)]

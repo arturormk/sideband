@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react'
 import { api, ApiError, type Post as PostT } from './api'
 import { Post, type PostContext } from './Post'
+import { plural, t } from './i18n'
 
 export interface StreamHandle {
   /** Something was published in this channel up to `seq`: fetch what's missing. */
@@ -174,16 +175,16 @@ export function Stream({
       <div className="stream-inner">
         {loaded && !earliest && (
           <button className="earlier" onClick={earlier}>
-            Show earlier posts
+            {t('Show earlier posts')}
           </button>
         )}
         {loaded && posts.length === 0 && (
           <div className="empty">
-            <p>Nothing has been posted in {channel} yet.</p>
-            <p>Write the first post below: what you’re working on, or something others should know.</p>
+            <p>{t('Nothing has been posted in {channel} yet.', { channel })}</p>
+            <p>{t('Write the first post below: what you’re working on, or something others should know.')}</p>
           </div>
         )}
-        <div role="feed" aria-label={`Posts in ${channel}`}>
+        <div role="feed" aria-label={t('Posts in {channel}', { channel })}>
           {posts.map((p) => (
             <Post key={p.id} p={p} ctx={full} highlighted={highlight === p.id} />
           ))}
@@ -191,7 +192,7 @@ export function Stream({
       </div>
       {unseen > 0 && (
         <button className="unseen" onClick={toNewest}>
-          {unseen === 1 ? '1 new post' : `${unseen} new posts`}
+          {plural(unseen, '{n} new post', '{n} new posts')}
         </button>
       )}
     </div>

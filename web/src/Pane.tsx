@@ -5,6 +5,7 @@ import { api, ApiError, encodePath, type Note, type Post as PostT, type Profile 
 import { Html, type Opener } from './Html'
 import { Post, type PostContext } from './Post'
 import { full } from './time'
+import { t } from './i18n'
 
 export type PaneView =
   | { kind: 'scratchpad' }
@@ -15,6 +16,7 @@ export type PaneView =
   | { kind: 'channel'; name: string }
   | { kind: 'move'; post: PostT }
   | { kind: 'new-channel' }
+  | { kind: 'settings' }
 
 function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | null] {
   const [v, setV] = useState<T | null>(null)
@@ -25,7 +27,7 @@ function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | n
     setErr(null)
     f()
       .then((x) => !gone && setV(x))
-      .catch((e: ApiError) => !gone && setErr(e.status === 404 ? 'This isn’t in the vault (any more).' : e.message))
+      .catch((e: ApiError) => !gone && setErr(e.status === 404 ? t('This isn’t in the vault (any more).') : e.message))
     return () => {
       gone = true
     }
@@ -56,10 +58,10 @@ export function FileView({ url, name }: { url: string; name: string }) {
         <h2 className="path">{name}</h2>
         <p>
           <a href={`${url}${url.includes('?') ? '&' : '?'}download`} download={name}>
-            Download
+            {t('Download')}
           </a>{' '}
           <a href={url} target="_blank" rel="noopener">
-            Open in a new tab
+            {t('Open in a new tab')}
           </a>
         </p>
       </header>
@@ -69,7 +71,7 @@ export function FileView({ url, name }: { url: string; name: string }) {
         // Served with Sideband's sandboxing CSP (D12); the browser's own PDF viewer.
         <iframe src={url} title={name} className="pdf-frame" />
       ) : (
-        <p className="hint">This file can’t be shown here. Download it to open it.</p>
+        <p className="hint">{t('This file can’t be shown here. Download it to open it.')}</p>
       )}
     </article>
   )
@@ -85,18 +87,20 @@ export function ProfileView({ handle, open }: { handle: string; open: Opener }) 
           <header>
             <h2 className={`who ${p.kind}`}>{p.handle}</h2>
             <p className="hint">
-              {p.kind === 'service' ? 'An agent or service' : 'A person'}, here since {full(p.joined)}
+              {p.kind === 'service'
+                ? t('An agent or service, here since {date}', { date: full(p.joined) })
+                : t('A person, here since {date}', { date: full(p.joined) })}
             </p>
           </header>
           {p.profile ? (
             <Html html={p.profile_html} open={open} className="document" />
           ) : (
             <p className="hint">
-              No profile yet. It’s the note{' '}
+              {t('No profile yet. It’s the note')}{' '}
               <a href={`/vault/${encodePath(p.path)}`} onClick={(e) => { e.preventDefault(); open.note(p.path) }}>
                 {p.path}
               </a>
-              , edited in the vault (Obsidian, for instance).
+              {t(', edited in the vault (Obsidian, for instance).')}
             </p>
           )}
         </>

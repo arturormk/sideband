@@ -1,5 +1,6 @@
 // Sideband's JSON API (server/README.md). Same origin: LoginProxy's session cookie goes along,
 // and LoginProxy adds the identity headers.
+import { t, type Settings } from './i18n'
 
 export type Kind = 'person' | 'service'
 
@@ -8,6 +9,8 @@ export interface Me {
   kind: Kind
   handle: string | null
   joined: string | null
+  /** Null until a handle is chosen: they live in the profile. */
+  settings: Settings | null
 }
 
 export interface Participant {
@@ -155,11 +158,11 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
       redirect: 'manual',
     })
   } catch {
-    throw new ApiError(0, 'offline', 'Sideband can’t be reached. Check your connection and try again.')
+    throw new ApiError(0, 'offline', t('Sideband can’t be reached. Check your connection and try again.'))
   }
   if (r.type === 'opaqueredirect') {
     onSignedOut()
-    throw new ApiError(401, 'unauthenticated', 'You’re signed out. Sign in again to go on.')
+    throw new ApiError(401, 'unauthenticated', t('You’re signed out. Sign in again to go on.'))
   }
   const text = await r.text()
   let json: unknown = null
@@ -175,7 +178,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
     throw new ApiError(
       r.status,
       typeof kind === 'string' ? kind : 'http',
-      typeof message === 'string' ? message : `The server answered ${r.status}.`,
+      typeof message === 'string' ? message : t('The server answered {status}.', { status: r.status }),
       extra,
     )
   }
@@ -187,6 +190,7 @@ export const encodePath = (p: string) => p.split('/').map(enc).join('/')
 
 export const api = {
   me: () => request<Me>('GET', '/api/me'),
+  saveSettings: (s: Partial<Settings>) => request<Settings>('PUT', '/api/me/settings', s),
   chooseHandle: (handle: string) => request<{ handle: string }>('POST', '/api/me/handle', { handle }),
   participants: () => request<{ participants: Participant[] }>('GET', '/api/participants'),
   profile: (h: string) => request<Profile>('GET', `/api/participants/${enc(h)}`),

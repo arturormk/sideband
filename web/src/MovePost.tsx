@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from 'react'
 import { api, ApiError, type Channel, type MoveResult, type Post as PostT } from './api'
 import { go } from './route'
+import { plural, t } from './i18n'
 
 export function MovePost({ post, channels }: { post: PostT; channels: Channel[] }) {
   const targets = channels.filter((c) => !c.archived && c.name !== post.channel)
@@ -10,7 +11,7 @@ export function MovePost({ post, channels }: { post: PostT; channels: Channel[] 
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<MoveResult | null>(null)
-  const what = post.summary || (post.body ?? '').trim().split('\n')[0] || `post ${post.seq}`
+  const what = post.summary || (post.body ?? '').trim().split('\n')[0] || t('post {seq}', { seq: post.seq })
 
   const move = async (e: FormEvent) => {
     e.preventDefault()
@@ -31,28 +32,29 @@ export function MovePost({ post, channels }: { post: PostT; channels: Channel[] 
     return (
       <div className="channel-form" role="status">
         <p>
-          {n === 1 ? 'The post was moved' : `The post and ${n - 1} ${n === 2 ? 'reply' : 'replies'} were moved`} to{' '}
+          {n === 1 ? t('The post was moved to') : plural(n - 1, 'The post and {n} reply were moved to', 'The post and {n} replies were moved to')}{' '}
           <strong className="channel-name">{done.channel}</strong>.
         </p>
         <div className="entry-actions">
           <button type="button" className="quiet" onClick={() => go(url)}>
-            Go to {done.channel}
+            {t('Go to {channel}', { channel: done.channel })}
           </button>
         </div>
       </div>
     )
   }
   if (!targets.length) {
-    return <p className="hint">There is no other open channel to move it to. Make one with the + next to “Channels”.</p>
+    return <p className="hint">{t('There is no other open channel to move it to. Make one with the + next to “Channels”.')}</p>
   }
   return (
     <form className="channel-form" onSubmit={move}>
       <p>
-        Post {post.seq} in <strong className="channel-name">{post.channel}</strong> by {post.author}:
+        {t('Post {seq} in', { seq: post.seq })} <strong className="channel-name">{post.channel}</strong>{' '}
+        {t('by {who}', { who: post.author })}:
       </p>
       <blockquote className="quoted">{what.length > 160 ? `${what.slice(0, 160)}…` : what}</blockquote>
       <label>
-        Move it to
+        {t('Move it to')}
         <select value={to} onChange={(e) => setTo(e.target.value)} autoFocus>
           {targets.map((c) => (
             <option key={c.name} value={c.name}>
@@ -63,13 +65,12 @@ export function MovePost({ post, channels }: { post: PostT; channels: Channel[] 
         </select>
       </label>
       <p className="hint">
-        Replies to it in {post.channel}, and replies to those, move with it. It keeps its id, so links and replies
-        elsewhere still find it. Where it was, a note says where it went and who moved it.
+        {t('Replies to it in {channel}, and replies to those, move with it. It keeps its id, so links and replies elsewhere still find it. Where it was, a note says where it went and who moved it.', { channel: post.channel })}
       </p>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
         <button type="submit" disabled={busy || !to}>
-          Move the post
+          {t('Move the post')}
         </button>
       </div>
     </form>

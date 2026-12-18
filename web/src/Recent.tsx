@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { api, ApiError, type Post as PostT } from './api'
 import { Post, type PostContext } from './Post'
+import { t } from './i18n'
 
 export interface RecentHandle {
   /** Something was published: fetch the newest posts again. */
@@ -101,18 +102,18 @@ export function Recent({
       <div className="stream-inner">
         {loaded && posts.length === 0 && (
           <div className="empty">
-            <p>Nothing has been posted yet.</p>
-            <p>Posts from every channel show up here, the newest first.</p>
+            <p>{t('Nothing has been posted yet.')}</p>
+            <p>{t('Posts from every channel show up here, the newest first.')}</p>
           </div>
         )}
-        <div role="feed" aria-label="Recent posts in every channel">
+        <div role="feed" aria-label={t('Recent posts in every channel')}>
           {posts.map((p) => (
             <Post key={p.id} p={p} ctx={full} highlighted={highlight === p.id} />
           ))}
         </div>
         {loaded && !oldest && posts.length > 0 && (
           <button className="earlier" onClick={older}>
-            Show older posts
+            {t('Show older posts')}
           </button>
         )}
       </div>

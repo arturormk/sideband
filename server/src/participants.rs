@@ -4,12 +4,15 @@
 //! profile, `Participants/<handle>.md`, whose frontmatter records the UUID, so the mapping
 //! is readable with Sideband stopped (C29). The vault is authoritative: the directory is
 //! loaded from it at startup and kept current from `changes`.
+//!
+//! The profile also holds the participant's settings for clients, `theme` and `language`
+//! (D15): in the vault, readable by anyone who reads it, editable in Obsidian too.
 
 use std::collections::HashMap;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::app::{ApiError, App, Event, Shared, now};
@@ -25,6 +28,19 @@ pub struct Person {
     pub kind: String,
     pub joined: String,
     pub path: String,
+    /// `system`, `light` or `dark`; None: not chosen (the client follows the system).
+    pub theme: Option<String>,
+    /// `en` or `es`; None: not chosen (the client follows the browser).
+    pub language: Option<String>,
+}
+
+pub const THEMES: &[&str] = &["system", "light", "dark"];
+pub const LANGUAGES: &[&str] = &["en", "es"];
+
+impl Person {
+    pub fn settings(&self) -> Value {
+        json!({ "theme": self.theme, "language": self.language })
+    }
 }
 
 #[derive(Default)]
@@ -96,6 +112,9 @@ pub fn person_from(path: &str, props: &Value) -> Option<Person> {
         kind: s("kind").unwrap_or_else(|| "person".into()),
         joined: s("joined").unwrap_or_default(),
         path: path.to_string(),
+        // A value edited by hand to something unknown counts as not chosen.
+        theme: s("theme").filter(|t| THEMES.contains(&t.as_str())),
+        language: s("language").filter(|l| LANGUAGES.contains(&l.as_str())),
     })
 }
 
@@ -185,6 +204,8 @@ pub async fn choose_handle(app: &App, caller: &Caller, handle: &str) -> Result<P
         kind: caller.kind.as_str().into(),
         joined,
         path: path.clone(),
+        theme: None,
+        language: None,
     };
     app.people.write().unwrap().add(p.clone());
     app.files.write().unwrap().insert(path);
@@ -193,6 +214,84 @@ pub async fn choose_handle(app: &App, caller: &Caller, handle: &str) -> Result<P
     });
     tracing::info!("participant {} chose the handle {handle}", caller.user_id);
     Ok(p)
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsInput {
+    pub theme: Option<String>,
+    pub language: Option<String>,
+}
+
+/// Change the caller's settings: properties of their profile, the rest of it byte for byte.
+pub async fn set_settings(app: &App, m: &Member, i: SettingsInput) -> Result<Value, ApiError> {
+    let mut set = serde_json::Map::new();
+    if let Some(t) = &i.theme {
+        if !THEMES.contains(&t.as_str()) {
+            return Err(ApiError::bad("theme is system, light or dark"));
+        }
+        set.insert("theme".into(), json!(t));
+    }
+    if let Some(l) = &i.language {
+        if !LANGUAGES.contains(&l.as_str()) {
+            return Err(ApiError::bad("language is en or es"));
+        }
+        set.insert("language".into(), json!(l));
+    }
+    app.allow(&m.handle, "settings", 30)?;
+    let path = app
+        .people
+        .read()
+        .unwrap()
+        .by_handle(&m.handle)
+        .map(|p| p.path.clone())
+        .ok_or_else(|| ApiError::new(403, "no_handle", "choose a handle first"))?;
+    if !set.is_empty() {
+        // Someone may be editing the profile in Obsidian: retry on their newer revision, since
+        // only these two properties change.
+        let mut done = false;
+        for _ in 0..3 {
+            let n = app
+                .db
+                .read_note(&path)
+                .await?
+                .ok_or_else(|| ApiError::not_found("your profile isn't in the vault"))?;
+            let args = json!({ "path": path, "expected_revision": n["revision"], "set": set });
+            if crate::scratchpad::write(app, &path, "update_properties", args)
+                .await?
+                .is_some()
+            {
+                done = true;
+                break;
+            }
+        }
+        if !done {
+            return Err(ApiError::new(
+                409,
+                "changed",
+                "your profile keeps changing elsewhere; try again",
+            ));
+        }
+    }
+    let p = {
+        let mut dir = app.people.write().unwrap();
+        let mut p = dir
+            .by_handle(&m.handle)
+            .cloned()
+            .ok_or_else(|| ApiError::not_found("no profile"))?;
+        if i.theme.is_some() {
+            p.theme = i.theme;
+        }
+        if i.language.is_some() {
+            p.language = i.language;
+        }
+        dir.add(p.clone());
+        p
+    };
+    app.emit(Event::Participant {
+        handle: m.handle.clone(),
+    });
+    Ok(p.settings())
 }
 
 // --- extractors ---------------------------------------------------------------

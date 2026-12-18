@@ -14,9 +14,16 @@ scratchpad entries (conflicts shown, never overwritten).
 
 ```sh
 npm install
-npm run build          # type-check, then dist/
+npm run build          # check translations, type-check, then dist/
 ./debug                # dev server with hot reload, http://localhost:5173/
 ```
+
+The client speaks English and Spanish, and is light or dark (D15), as each participant chooses
+under Settings; until they do, it follows the browser's language and the system's appearance.
+Text shown to people goes through `t()` (`src/i18n.ts`), with the English as the key and its
+Spanish in `src/es.json`. `npm run build` fails when a text has no Spanish;
+`node scripts/check-i18n.mjs --list` prints the missing ones. Messages from the server's API
+are still in English.
 
 `./debug` proxies `/api`, `/files`, `/uploads` and the login and logout posts to a Sideband
 with a `[dev]` listener (`SIDEBAND=http://127.0.0.1:8822` by default): every request there

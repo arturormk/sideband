@@ -5,6 +5,8 @@ import { api, ApiError, encodePath, type Channel, type Me, type Kind, type Parti
 import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
 import { MovePost } from './MovePost'
+import { t, type Settings } from './i18n'
+import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
 import { Author } from './Post'
@@ -16,7 +18,19 @@ import { Stream, type StreamHandle } from './Stream'
 
 const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
 
-export function Workspace({ me, route }: { me: Me & { handle: string }; route: Route }) {
+export function Workspace({
+  me,
+  route,
+  settings,
+  onSettings,
+  onMeChanged,
+}: {
+  me: Me & { handle: string }
+  route: Route
+  settings: Settings
+  onSettings: (s: Settings) => Promise<void>
+  onMeChanged: () => void
+}) {
   const [channels, setChannels] = useState<Channel[]>([])
   const [people, setPeople] = useState<Participant[]>([])
   const [problem, setProblem] = useState<string | null>(null)
@@ -102,6 +116,8 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
         break
       case 'participant':
         api.participants().then((r) => setPeople(r.participants)).catch(() => {})
+        // Your settings changed in another tab, or in the vault.
+        if (e.handle === me.handle) onMeChanged()
         break
       case 'channel':
         loadChannels()
@@ -118,7 +134,8 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
         loadChannels()
         break
       case 'external':
-        if (e.action === 'flagged') setExternal(`${e.path} was ${e.kind} outside Sideband. Posts are history: the stream keeps what was published.`)
+        if (e.action === 'flagged')
+          setExternal(t('{path} was changed outside Sideband ({kind}). Posts are history: the stream keeps what was published.', { path: e.path, kind: e.kind }))
         break
     }
   })
@@ -154,7 +171,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
 
   return (
     <div className={`workspace${paneOpen ? ' with-pane' : ''}`}>
-      <nav className="rail" aria-label="Channels and people">
+      <nav className="rail" aria-label={t('Channels and people')}>
         <p className="wordmark">Sideband</p>
         <ul>
           <li>
@@ -167,16 +184,16 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
                 go('/recent')
               }}
             >
-              Recent
+              {t('Recent')}
             </a>
           </li>
         </ul>
         <div className="rail-head">
-          <h2>Channels</h2>
+          <h2>{t('Channels')}</h2>
           <button
             className="quiet add"
-            aria-label="New channel"
-            title="New channel"
+            aria-label={t('New channel')}
+            title={t('New channel')}
             aria-pressed={paneOpen && pane.kind === 'new-channel'}
             onClick={() => show({ kind: 'new-channel' })}
           >
@@ -186,11 +203,11 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
         <ul>{active.map(channelLink)}</ul>
         {archived.length > 0 && (
           <details className="archived" open={!!current?.archived || undefined}>
-            <summary>Archived ({archived.length})</summary>
+            <summary>{t('Archived ({n})', { n: archived.length })}</summary>
             <ul>{archived.map(channelLink)}</ul>
           </details>
         )}
-        <h2>People and agents</h2>
+        <h2>{t('People and agents')}</h2>
         <ul className="people">
           {people.map((p) => (
             <li key={p.handle}>
@@ -200,21 +217,28 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
         </ul>
         <div className="me">
           <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
+          <button
+            className="quiet"
+            aria-pressed={paneOpen && pane.kind === 'settings'}
+            onClick={() => (paneOpen && pane.kind === 'settings' ? setPaneOpen(false) : show({ kind: 'settings' }))}
+          >
+            {t('Settings')}
+          </button>
           <SignOut />
         </div>
       </nav>
 
-      <main className="channel" aria-label={onRecent ? 'Recent posts' : (channel ?? 'Channel')}>
+      <main className="channel" aria-label={onRecent ? t('Recent posts') : (channel ?? t('Channel'))}>
         <header className="channel-head">
           {onRecent ? (
             <>
-              <h1>Recent</h1>
-              <p className="topic">The newest posts of every channel, newest first.</p>
+              <h1>{t('Recent')}</h1>
+              <p className="topic">{t('The newest posts of every channel, newest first.')}</p>
             </>
           ) : (
             <>
               <h1 className="channel-name">{channel ?? ''}</h1>
-              {current?.archived && <span className="badge">archived</span>}
+              {current?.archived && <span className="badge">{t('archived')}</span>}
               {current?.topic && <p className="topic">{current.topic}</p>}
             </>
           )}
@@ -229,7 +253,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
                   else show({ kind: 'channel', name: channel })
                 }}
               >
-                About
+                {t('About')}
               </button>
               <button
                 className="quiet"
@@ -239,7 +263,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
                   else show({ kind: 'scratchpad' })
                 }}
               >
-                Scratchpad
+                {t('Scratchpad')}
               </button>
             </>
           )}
@@ -254,7 +278,7 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
                 setExternal(null)
               }}
             >
-              Dismiss
+              {t('Dismiss')}
             </button>
           </div>
         )}
@@ -264,9 +288,9 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
             <Stream key={`stream-${channel}`} channel={channel} ctx={ctx} ref={stream} onError={reportError} />
             {current?.archived ? (
               <div className="archived-note" role="status">
-                <p>This channel is archived: its posts stay readable, and nothing new can be written in it.</p>
+                <p>{t('This channel is archived: its posts stay readable, and nothing new can be written in it.')}</p>
                 <button className="quiet" onClick={() => show({ kind: 'channel', name: current.name })}>
-                  About this channel
+                  {t('About this channel')}
                 </button>
               </div>
             ) : (
@@ -290,18 +314,18 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
             <h2>{paneTitle(pane)}</h2>
             {pane.kind !== 'scratchpad' && channel && (
               <button className="quiet" onClick={() => setPane({ kind: 'scratchpad' })}>
-                Back to the scratchpad
+                {t('Back to the scratchpad')}
               </button>
             )}
             <button
               className="quiet close"
-              aria-label="Close the side pane"
+              aria-label={t('Close the side pane')}
               onClick={() => {
                 setPaneOpen(false)
                 if (route.page === 'vault') go(lastChannel ? channelUrl(lastChannel) : '/recent')
               }}
             >
-              Close
+              {t('Close')}
             </button>
           </header>
           <div className="pane-body">
@@ -330,8 +354,11 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
                   onChanged={updateChannel}
                 />
               ) : (
-                <p className="hint">This channel isn’t in the vault (any more).</p>
+                <p className="hint">{t('This channel isn’t in the vault (any more).')}</p>
               ))}
+            {pane.kind === 'settings' && (
+              <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
+            )}
             {pane.kind === 'move' && <MovePost key={pane.post.id} post={pane.post} channels={channels} />}
             {pane.kind === 'new-channel' && (
               <NewChannel
@@ -353,20 +380,22 @@ export function Workspace({ me, route }: { me: Me & { handle: string }; route: R
 function paneTitle(v: PaneView): string {
   switch (v.kind) {
     case 'scratchpad':
-      return 'Scratchpad'
+      return t('Scratchpad')
     case 'note':
-      return 'Document'
+      return t('Document')
     case 'file':
-      return 'Attachment'
+      return t('Attachment')
     case 'profile':
-      return 'Profile'
+      return t('Profile')
     case 'post':
-      return 'Post'
+      return t('Post')
     case 'channel':
-      return 'About the channel'
+      return t('About the channel')
     case 'new-channel':
-      return 'New channel'
+      return t('New channel')
     case 'move':
-      return 'Move a post'
+      return t('Move a post')
+    case 'settings':
+      return t('Settings')
   }
 }

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type Dra
 import * as tus from 'tus-js-client'
 import { api, ApiError, type DraftFile, type Kind, type Post } from './api'
 import { Html, type Opener } from './Html'
+import { t } from './i18n'
 
 interface Saved {
   draft?: string
@@ -123,7 +124,7 @@ export function Composer({
         continue
       }
       if (!/\.[A-Za-z0-9]{1,10}$/.test(f.name)) {
-        setError(`“${f.name}” has no file extension. Rename it (for instance to .txt) and attach it again.`)
+        setError(t('“{name}” has no file extension. Rename it (for instance to .txt) and attach it again.', { name: f.name }))
         continue
       }
       let id: string
@@ -148,7 +149,7 @@ export function Composer({
         },
         onError: (err) => {
           const body = (err as tus.DetailedError).originalResponse?.getBody()
-          let msg = 'The upload failed.'
+          let msg = t('The upload failed.')
           try {
             msg = JSON.parse(body ?? '').error.message ?? msg
           } catch {
@@ -186,7 +187,7 @@ export function Composer({
   )
   const tags = s.tags
     .split(/[\s,]+/)
-    .map((t) => t.replace(/^#/, ''))
+    .map((tag) => tag.replace(/^#/, ''))
     .filter(Boolean)
   const hasContent = !!(s.body.trim() || s.summary.trim() || docs.length || files.length)
   const uploading = uploads.some((u) => !u.error)
@@ -221,7 +222,7 @@ export function Composer({
       onPublished(r.seq)
     } catch (e) {
       const x = e as ApiError
-      setError(x.kind === 'rate_limited' ? 'You’re posting faster than the channel allows. Wait a minute and publish again.' : x.message)
+      setError(x.kind === 'rate_limited' ? t('You’re posting faster than the channel allows. Wait a minute and publish again.') : x.message)
     } finally {
       setBusy(false)
     }
@@ -263,7 +264,7 @@ export function Composer({
   return (
     <section
       className={`composer${dragging ? ' dragging' : ''}`}
-      aria-label={`Write a post in ${channel}`}
+      aria-label={t('Write a post in {channel}', { channel })}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault()
@@ -275,9 +276,9 @@ export function Composer({
     >
       {replyTo && (
         <p className="replying">
-          Replying to {replyTo.author}, post {replyTo.seq}
+          {t('Replying to {author}, post {seq}', { author: replyTo.author, seq: replyTo.seq })}
           <button className="quiet" onClick={clearReply}>
-            Cancel reply
+            {t('Cancel reply')}
           </button>
         </p>
       )}
@@ -285,27 +286,27 @@ export function Composer({
         <div className="details">
           <label>
             <span className="label-line">
-              Summary <span className="hint">what others need to know, in a sentence or two</span>
+              {t('Summary')} <span className="hint">{t('what others need to know, in a sentence or two')}</span>
             </span>
             <textarea rows={2} value={s.summary} onChange={(e) => set('summary')(e.target.value)} onKeyDown={keys} />
           </label>
           <label>
             <span className="label-line">
-              Rationale <span className="hint">why this is worth posting</span>
+              {t('Rationale')} <span className="hint">{t('why this is worth posting')}</span>
             </span>
             <input value={s.rationale} onChange={(e) => set('rationale')(e.target.value)} onKeyDown={keys} />
           </label>
           <label>
             <span className="label-line">
-              Tags <span className="hint">separated by spaces</span>
+              {t('Tags')} <span className="hint">{t('separated by spaces')}</span>
             </span>
             <input value={s.tags} onChange={(e) => set('tags')(e.target.value)} spellCheck={false} onKeyDown={keys} />
           </label>
         </div>
       )}
       {preview !== null ? (
-        <div className="preview" aria-label="Preview">
-          {preview ? <Html html={preview} open={open} /> : <p className="hint">Nothing to preview.</p>}
+        <div className="preview" aria-label={t('Preview')}>
+          {preview ? <Html html={preview} open={open} /> : <p className="hint">{t('Nothing to preview.')}</p>}
         </div>
       ) : (
         <textarea
@@ -313,20 +314,20 @@ export function Composer({
           className="body-input"
           rows={3}
           value={s.body}
-          placeholder={`Post to ${channel}. Markdown works; drop or paste files to attach them.`}
-          aria-label="Post"
+          placeholder={t('Post to {channel}. Markdown works; drop or paste files to attach them.', { channel })}
+          aria-label={t('Post')}
           onChange={(e) => set('body')(e.target.value)}
           onKeyDown={keys}
           onPaste={paste}
         />
       )}
       {(files.length > 0 || uploads.length > 0 || docs.length > 0) && (
-        <ul className="pending" aria-label="Attachments">
+        <ul className="pending" aria-label={t('Attachments')}>
           {docs.map((d) => (
             <li key={`doc-${d.name}`}>
               <span className="file md">{d.name}</span>
               <button className="quiet" onClick={() => setDocs((x) => x.filter((y) => y !== d))}>
-                Remove
+                {t('Remove')}
               </button>
             </li>
           ))}
@@ -334,7 +335,7 @@ export function Composer({
             <li key={f.path}>
               <span className="file">{f.name}</span>
               <button className="quiet" onClick={() => removeFile(f)}>
-                Remove
+                {t('Remove')}
               </button>
             </li>
           ))}
@@ -344,10 +345,10 @@ export function Composer({
               {u.error ? (
                 <span className="error">{u.error}</span>
               ) : (
-                <progress max={u.total || 1} value={u.sent} aria-label={`Uploading ${u.name}`} />
+                <progress max={u.total || 1} value={u.sent} aria-label={t('Uploading {name}', { name: u.name })} />
               )}
               <button className="quiet" onClick={() => cancelUpload(u)}>
-                {u.error ? 'Dismiss' : 'Cancel'}
+                {u.error ? t('Dismiss') : t('Cancel')}
               </button>
             </li>
           ))}
@@ -360,7 +361,7 @@ export function Composer({
       )}
       <div className="bar">
         <button className="quiet" onClick={() => fileInput.current?.click()}>
-          Attach files
+          {t('Attach files')}
         </button>
         <input
           ref={fileInput}
@@ -373,20 +374,20 @@ export function Composer({
           }}
         />
         <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
-          {details ? 'Hide summary and tags' : 'Add a summary and tags'}
+          {details ? t('Hide summary and tags') : t('Add a summary and tags')}
         </button>
         <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
-          {preview !== null ? 'Edit' : 'Preview'}
+          {preview !== null ? t('Edit') : t('Preview')}
         </button>
-        {mentions.length > 0 && <span className="hint">Mentions {mentions.map((m) => `@${m}`).join(', ')}</span>}
+        {mentions.length > 0 && <span className="hint">{t('Mentions {list}', { list: mentions.map((m) => `@${m}`).join(', ') })}</span>}
         <span className="spacer" />
         {(hasContent || s.draft) && (
           <button className="quiet" onClick={discard}>
-            Discard
+            {t('Discard')}
           </button>
         )}
         <button className="publish" onClick={publish} disabled={!hasContent || busy || uploading} title="Ctrl+Enter">
-          {uploading ? 'Uploading…' : busy ? 'Publishing…' : 'Publish'}
+          {uploading ? t('Uploading…') : busy ? t('Publishing…') : t('Publish')}
         </button>
       </div>
     </section>

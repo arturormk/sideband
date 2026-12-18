@@ -20,7 +20,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 |---|---|
 | `vaultdb` | Thin VaultDB client: token source, version check, error kinds (`Unsent` = nothing applied, `Transport` = unknown), `busy` retries, streamed `PUT`. |
 | `state` | Sideband's SQLite: sequence log, drafts, uploads, own writes, the `changes` cursor. Rebuildable from the vault. |
-| `identity`, `participants` | LoginProxy's `X-Auth-*` headers → caller; handles and `Participants/<handle>.md`. |
+| `identity`, `participants` | LoginProxy's `X-Auth-*` headers → caller; handles and `Participants/<handle>.md`, with the participant's settings (D15). |
 | `posts` | Publishing (D8: channel lock, gapless seqs, one `batch` as the commit point, recovery) and reading from the sequence log. |
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13). |
@@ -37,7 +37,8 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 
 | Route | |
 |---|---|
-| `GET /api/me` | `user_id`, `kind`, `handle` (null until chosen). |
+| `GET /api/me` | `user_id`, `kind`, `handle` (null until chosen), `settings` (`{theme, language}`, null until a handle is chosen; each null when not chosen). |
+| `PUT /api/me/settings` `{theme?, language?}` | Your settings for clients (D15): `theme` `system`, `light` or `dark`; `language` `en` or `es`. Kept as properties of your profile, `Participants/<handle>.md`. |
 | `POST /api/me/handle` `{handle}` | Choose the handle, once. 409 `has_handle`, `handle_taken`. |
 | `GET /api/participants`, `GET /api/participants/{handle}` | The directory; a profile with its Markdown rendered. |
 | `GET /api/channels`, `GET /api/channels/{ch}` | Every channel the vault describes, archived ones too (configured ones first, then by name): `name`, `topic`, `description` (Markdown) and `description_html`, `archived`, `created`/`created_by`, `updated`/`updated_by`, `revision`, `last_seq`. |

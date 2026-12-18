@@ -1582,3 +1582,73 @@ async fn a_move_cut_short_is_undone_at_startup() {
     .json();
     assert_eq!(i["last_seq"], 0);
 }
+
+#[tokio::test]
+async fn settings_live_in_the_profile() {
+    let Some(v) = vault("settings").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    let put = |user: &'static str, body: Value| {
+        let r = r.clone();
+        async move { call(&r, Method::PUT, "/api/me/settings", Some(user), Some(body)).await }
+    };
+    // A handle first: the settings are its profile's.
+    assert_eq!(put(ARTURO, json!({ "theme": "dark" })).await.status, 403);
+    onboard(&r, ARTURO, "arturo").await;
+    let me = call(&r, Method::GET, "/api/me", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(me["settings"], json!({ "theme": null, "language": null }));
+
+    let x = put(ARTURO, json!({ "theme": "dark", "language": "es" })).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json(), json!({ "theme": "dark", "language": "es" }));
+    for bad in [
+        json!({ "theme": "blue" }),
+        json!({ "language": "fr" }),
+        json!({ "font": "big" }),
+    ] {
+        assert!(
+            put(ARTURO, bad.clone()).await.status.is_client_error(),
+            "{bad}"
+        );
+    }
+    let n = app
+        .db
+        .call("read_note", json!({ "path": "Participants/arturo.md" }))
+        .await
+        .unwrap();
+    let content = n["content"].as_str().unwrap();
+    assert!(
+        content.contains("theme: dark") && content.contains("language: es"),
+        "{content}"
+    );
+    assert!(content.contains("user_id: "), "the rest stays: {content}");
+
+    // Changed in the vault (Obsidian, say): the next /api/me has it.
+    let mut ev = app.events.subscribe();
+    app.db
+        .write(
+            "update_properties",
+            json!({ "path": "Participants/arturo.md",
+            "expected_revision": n["revision"], "set": { "language": "en" } }),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Participant { handle }) = ev.recv().await
+                && handle == "arturo"
+            {
+                return;
+            }
+        }
+    })
+    .await
+    .expect("participant event");
+    let me = call(&r, Method::GET, "/api/me", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(me["settings"], json!({ "theme": "dark", "language": "en" }));
+}
