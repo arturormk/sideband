@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets
+      # Unit tests; the integration tests skip here without `vaultdb` and run in `integration`.
+      - name: Tests
+        run: cargo test --workspace
+
+  msrv:
+    name: Rust 1.89 (MSRV)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+      - name: Check
+        run: cargo check --workspace --all-targets
+
+  integration:
+    name: Integration (VaultDB, end to end in Chrome)
+    runs-on: ubuntu-24.04
+    env:
+      # VaultDB has no releases yet: built from this commit, and cached. Move it forward by hand.
+      VAULTDB_REV: 220a52e549240ba77ecc089d19fe988f2e2f3f3b
+      SIDEBAND_REQUIRE_VAULTDB: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v6
+        id: vaultdb
+        with:
+          path: ~/vaultdb
+          key: vaultdb-${{ runner.os }}-${{ env.VAULTDB_REV }}
+      - name: Build VaultDB
+        if: steps.vaultdb.outputs.cache-hit != 'true'
+        run: >
+          cargo install --locked --git https://github.com/arturormk/vaultdb
+          --rev "$VAULTDB_REV" vaultdb-cli --root ~/vaultdb
+      - name: Put VaultDB on PATH
+        run: |
+          echo "$HOME/vaultdb/bin" >> "$GITHUB_PATH"
+          "$HOME/vaultdb/bin/vaultdb" --version
+      - name: Integration tests (server against vaultdb serve)
+        run: cargo test -p sideband --test api
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Playwright (driving the runner's Chrome)
+        run: npm install --prefix target/playwright --no-save playwright-core@1.66
+      - name: Web client end to end
+        run: web/e2e/run.sh --stop
+        env:
+          PLAYWRIGHT_DIR: target/playwright
+          CHROME: /usr/bin/google-chrome
+      - name: Screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-e2e
+          path: |
+            target/web-e2e/shots/
+            target/web-e2e/*.log
+          if-no-files-found: ignore
+
+  web:
+    name: Web client (type-check, build, lint)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Type-check and build
+        run: npm run build
+      - name: Lint
+        run: npm run lint

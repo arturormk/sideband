@@ -46,14 +46,20 @@ server itself, or on a Linux machine with the same architecture and a glibc no n
 the server's. Both binaries use rustls and bundled SQLite: they need no OpenSSL or SQLite
 libraries on the server.
 
-You need Rust ≥ 1.89, Node 24 (for the web client) and checkouts of this repository and of
-VaultDB next to each other:
+You need Rust ≥ 1.91 (VaultDB's minimum; Sideband needs 1.89), Node 24 (for the web
+client), and checkouts of [Sideband](https://github.com/arturormk/sideband) and
+[VaultDB](https://github.com/arturormk/vaultdb) next to each other:
+
+```sh
+git clone https://github.com/arturormk/sideband
+git clone https://github.com/arturormk/vaultdb
+```
 
 ```sh
 cd sideband
 cargo build --release -p sideband
 (cd web && npm ci && npm run build)
-(cd ../vaultdb && cargo build --release)
+(cd ../vaultdb && cargo build --release -p vaultdb-cli)
 ```
 
 This gives `target/release/sideband`, `web/dist/` and `../vaultdb/target/release/vaultdb`.

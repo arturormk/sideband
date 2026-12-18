@@ -17,7 +17,7 @@ if [ "${1:-}" = stop ]; then stop; exit 0; fi
 
 stop
 cargo build --release -p sideband
-(cd web && npm run build)
+(cd web && { [ -d node_modules ] || npm ci; } && npm run build)
 rm -rf "$W" && mkdir -p "$W/vault" "$W/run" "$W/shots"
 cat > "$W/sideband.toml" <<TOML
 [vaultdb]

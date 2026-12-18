@@ -288,7 +288,7 @@ fn words(r: &mut Rng, lo: usize, hi: usize) -> String {
         if k > 0 {
             s.push(' ');
         }
-        s.push_str(r.pick(WORDS));
+        s.push_str(r.pick::<&str>(WORDS));
     }
     s
 }

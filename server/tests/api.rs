@@ -33,14 +33,20 @@ impl Drop for Vault {
     }
 }
 
+/// The `vaultdb` to test against; None skips the tests, unless SIDEBAND_REQUIRE_VAULTDB is
+/// set (CI's integration job), where a missing VaultDB must fail rather than pass silently.
 fn vaultdb_bin() -> Option<String> {
     let bin = std::env::var("VAULTDB").unwrap_or_else(|_| "vaultdb".into());
-    Command::new(&bin)
+    let found = Command::new(&bin)
         .arg("--version")
         .output()
         .ok()
         .filter(|o| o.status.success())
-        .map(|_| bin)
+        .map(|_| bin);
+    if found.is_none() && std::env::var_os("SIDEBAND_REQUIRE_VAULTDB").is_some() {
+        panic!("SIDEBAND_REQUIRE_VAULTDB is set, but vaultdb wasn't found (VAULTDB=, PATH)");
+    }
+    found
 }
 
 async fn vault(name: &str) -> Option<Vault> {
