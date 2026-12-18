@@ -38,7 +38,7 @@ web/e2e/run.sh --stop    # from the repository root
 Builds the server and the client, starts a scratch `vaultdb serve` and Sideband under
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
 document, the scratchpad (including an entry conflict), publishing with an image, a
-Markdown document and a PDF, a live reply that mentions you, a phone-sized dark view, and
+Markdown document and a PDF, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, a phone-sized dark view, and
 the sign-in redirect. It fails on any console error, CSP violation or failed request, and
 leaves screenshots in `target/web-e2e/shots/`. Needs `vaultdb` on PATH, Chrome
 (`CHROME=`), and `playwright-core` (`PLAYWRIGHT_DIR=`, see `tools/web-lab/README.md`).
@@ -54,6 +54,8 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Gate.tsx` | Sign in, sign out, choosing a handle. |
 | `Workspace.tsx` | Channels and people, the stream and composer, the side pane. |
 | `Stream.tsx`, `Post.tsx` | The numbered stream; a post's levels of detail and attachments. |
-| `Composer.tsx` | Writing and publishing; unsent text is kept per channel in localStorage. |
+| `Composer.tsx` | Writing and publishing; unsent text is kept per channel in localStorage. Expands over the work area. |
+| `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |
+| `PostEditor.tsx` | Editing your own post (D17); earlier versions are listed in the pane (`Pane.tsx`). |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
 | `Html.tsx` | Server-rendered HTML; vault links open in the side pane. |

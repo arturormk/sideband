@@ -9,7 +9,7 @@
 //!    in one transaction.
 //! 2. Properties naming the old channel set to the new one, in `batch`es: `name` in
 //!    `_channel.md` (with `renamed_from` and `renamed`), `channel` in its posts, moved-post
-//!    notes and scratchpads, `moved_to_channel` in notes left in other channels, and
+//!    notes, posts' earlier versions (D17) and scratchpads, `moved_to_channel` in notes left in other channels, and
 //!    `moved_from` in posts moved out of it.
 //! 3. The sequence log, drafts and uploads in Sideband's state, in one transaction.
 //!
@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 use crate::app::now;
 use crate::channels::{TYPE, path_of};
 use crate::config::Config;
+use crate::edits::VERSION;
 use crate::moves::MOVED;
 use crate::names::check_channel;
 use crate::posts::channel_dir;
@@ -85,7 +86,7 @@ async fn property_plan(
                AND path > :after
              ORDER BY path",
             json!({ "old": old,
-                    "types": ["sideband-post", MOVED, "sideband-scratchpad", TYPE] }),
+                    "types": ["sideband-post", MOVED, VERSION, "sideband-scratchpad", TYPE] }),
         )
         .await?;
     let (lo, hi) = range(new);

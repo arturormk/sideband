@@ -52,7 +52,7 @@ pub struct DocumentInput {
     pub content: String,
 }
 
-fn opt_text(v: &Option<String>) -> Option<String> {
+pub(crate) fn opt_text(v: &Option<String>) -> Option<String> {
     v.as_ref()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -108,6 +108,54 @@ pub async fn draft_files(app: &App, draft: &str) -> ApiResult<(Vec<DraftFile>, V
     Ok((files, uploading))
 }
 
+/// The limits on a post's text, for publishing and editing.
+pub(crate) fn check_text(
+    app: &App,
+    body: &str,
+    rationale: &Option<String>,
+    summary: &Option<String>,
+) -> ApiResult<()> {
+    if body.len() > app.cfg.limits.max_body_bytes {
+        return Err(ApiError::new(413, "too_large", "the body is too long"));
+    }
+    if rationale.as_ref().is_some_and(|r| r.chars().count() > 2000)
+        || summary.as_ref().is_some_and(|s| s.chars().count() > 4000)
+    {
+        return Err(ApiError::bad(
+            "rationale (2,000) or summary (4,000 characters) too long",
+        ));
+    }
+    Ok(())
+}
+
+/// Tags without `#` and mentions without `@`, checked and without repeats.
+pub(crate) fn check_tags_and_mentions(
+    app: &App,
+    tags_in: &[String],
+    mentions_in: &[String],
+) -> ApiResult<(Vec<String>, Vec<String>)> {
+    let mut tags = vec![];
+    for t in tags_in {
+        let t = t.trim().trim_start_matches('#');
+        names::check_tag(t).map_err(|e| ApiError::bad(e.to_string()))?;
+        if !tags.iter().any(|x: &String| x == t) {
+            tags.push(t.to_string());
+        }
+    }
+    let mut mentions = vec![];
+    let people = app.people.read().unwrap();
+    for h in mentions_in {
+        let h = h.trim().trim_start_matches('@');
+        if people.by_handle(h).is_none() {
+            return Err(ApiError::bad(format!("no participant {h:?} to mention")));
+        }
+        if !mentions.iter().any(|x: &String| x == h) {
+            mentions.push(h.to_string());
+        }
+    }
+    Ok((tags, mentions))
+}
+
 pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> ApiResult<Value> {
     app.open_channel(channel)?;
     let lim = &app.cfg.limits;
@@ -119,37 +167,8 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
             "a post needs a body, a summary or an attachment",
         ));
     }
-    if input.body.len() > lim.max_body_bytes {
-        return Err(ApiError::new(413, "too_large", "the body is too long"));
-    }
-    if rationale.as_ref().is_some_and(|r| r.chars().count() > 2000)
-        || summary.as_ref().is_some_and(|s| s.chars().count() > 4000)
-    {
-        return Err(ApiError::bad(
-            "rationale (2,000) or summary (4,000 characters) too long",
-        ));
-    }
-    let mut tags = vec![];
-    for t in &input.tags {
-        let t = t.trim().trim_start_matches('#');
-        names::check_tag(t).map_err(|e| ApiError::bad(e.to_string()))?;
-        if !tags.iter().any(|x: &String| x == t) {
-            tags.push(t.to_string());
-        }
-    }
-    let mut mentions = vec![];
-    {
-        let people = app.people.read().unwrap();
-        for h in &input.mentions {
-            let h = h.trim().trim_start_matches('@');
-            if people.by_handle(h).is_none() {
-                return Err(ApiError::bad(format!("no participant {h:?} to mention")));
-            }
-            if !mentions.iter().any(|x: &String| x == h) {
-                mentions.push(h.to_string());
-            }
-        }
-    }
+    check_text(app, &input.body, &rationale, &summary)?;
+    let (tags, mentions) = check_tags_and_mentions(app, &input.tags, &input.mentions)?;
     if let Some(r) = &input.reply_to
         && app.st.post_by_id(r)?.is_none()
     {
@@ -532,7 +551,7 @@ pub async fn import_from_vault(app: &App) -> anyhow::Result<usize> {
 // --- reading -----------------------------------------------------------------
 
 /// `[[path]]` → `path`.
-fn link_path(v: &Value) -> Option<String> {
+pub(crate) fn link_path(v: &Value) -> Option<String> {
     let s = v.as_str()?.trim();
     let inner = s.strip_prefix("[[")?.strip_suffix("]]")?;
     Some(inner.split('|').next()?.to_string())
@@ -554,7 +573,7 @@ fn file_kind(path: &str) -> &'static str {
 }
 
 /// A post as clients get it, with its body and rendered HTML.
-fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
+pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
     let p = &note["properties"];
     if p["type"].as_str() == Some(crate::moves::MOVED) {
         // Where a post was: its new channel is filled in when listed (it may move again).
@@ -603,6 +622,11 @@ fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         "path": e.path,
         "moved_from": p["moved_from"].as_str().map(|c| json!({
             "channel": c, "seq": p["moved_from_seq"], "by": p["moved_by"], "at": p["moved"] })),
+        // Edits (D17): the revision an edit is made against, when it last changed, and how
+        // many earlier versions the vault keeps.
+        "revision": note["revision"],
+        "edited": p["edited"],
+        "versions": p["versions"].as_array().map_or(0, |v| v.len()),
         "body": body,
         "html": app.render(body, dir),
     })

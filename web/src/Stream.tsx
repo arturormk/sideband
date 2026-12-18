@@ -10,6 +10,8 @@ export interface StreamHandle {
   /** Posts shown changed in place (moved away): fetch them again. */
   reload: () => void
   reveal: (id: string) => boolean
+  /** A post shown here changed (edited): show this copy. */
+  update: (p: PostT) => void
 }
 
 const PAGE = 50
@@ -127,7 +129,9 @@ export function Stream({
     [],
   )
 
-  useImperativeHandle(ref, () => ({ catchUp, reload, reveal }), [catchUp, reload, reveal])
+  const update = useCallback((p: PostT) => setPosts((ps) => ps.map((q) => (q.id === p.id ? p : q))), [])
+
+  useImperativeHandle(ref, () => ({ catchUp, reload, reveal, update }), [catchUp, reload, reveal, update])
 
   // Keep the newest post in view while following; keep the reading position after loading
   // earlier posts.

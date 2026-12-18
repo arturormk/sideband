@@ -7,6 +7,7 @@ import { api, ApiError } from './api'
 export type LiveEvent =
   | { type: 'ready'; last_seq: Record<string, number> }
   | { type: 'post'; channel: string; seq: number; id: string; author: string }
+  | { type: 'edited'; channel: string; seq: number; id: string; author: string }
   | { type: 'scratchpad'; channel: string; author: string }
   | { type: 'participant'; handle: string }
   | { type: 'channel'; name: string }
@@ -23,7 +24,7 @@ export function useLiveEvents(on: (e: LiveEvent) => void) {
     handler.current = on
   })
   useEffect(() => {
-    const types = ['ready', 'post', 'scratchpad', 'participant', 'channel', 'moved', 'external', 'lagged'] as const
+    const types = ['ready', 'post', 'edited', 'scratchpad', 'participant', 'channel', 'moved', 'external', 'lagged'] as const
     const listeners = types.map((t) => {
       const f = (m: MessageEvent) => {
         let data: object = {}

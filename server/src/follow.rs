@@ -49,6 +49,7 @@ fn policy(path: &str) -> &'static str {
     match parts.as_slice() {
         ["Channels", _, "Posts", ..] => "flag",
         ["Channels", _, "Documents", ..] => "flag",
+        ["Channels", _, "Versions", ..] => "flag",
         ["Channels", _, "Scratchpad", _] => "scratchpad",
         ["Channels", _, "_channel.md"] => "channel",
         ["Participants", _] => "profile",

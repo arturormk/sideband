@@ -9,6 +9,8 @@ export interface RecentHandle {
   /** Something was published: fetch the newest posts again. */
   refresh: () => void
   reveal: (id: string) => boolean
+  /** A post shown here changed (edited): show this copy. */
+  update: (p: PostT) => void
 }
 
 const PAGE = 50
@@ -92,7 +94,9 @@ export function Recent({
     return true
   }, [])
 
-  useImperativeHandle(ref, () => ({ refresh, reveal }), [refresh, reveal])
+  const update = useCallback((p: PostT) => setPosts((ps) => ps.map((q) => (q.id === p.id ? p : q))), [])
+
+  useImperativeHandle(ref, () => ({ refresh, reveal, update }), [refresh, reveal, update])
 
   const byId = new Map(posts.map((p) => [p.id, p]))
   const full: PostContext = { ...ctx, postById: (id) => byId.get(id) }

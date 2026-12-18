@@ -47,7 +47,8 @@ pub fn router(app: Shared) -> Router {
                 .delete(delete_draft_file),
         )
         .route("/api/posts", get(recent_posts))
-        .route("/api/posts/{id}", get(get_post))
+        .route("/api/posts/{id}", get(get_post).patch(edit_post))
+        .route("/api/posts/{id}/versions", get(post_versions))
         .route("/api/posts/{id}/move", post(move_post))
         .route("/api/notes/{*path}", get(get_note))
         .route("/api/render", post(render))
@@ -211,6 +212,23 @@ async fn move_post(
     Json(i): Json<crate::moves::MoveInput>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(crate::moves::move_post(&app, &m, &id, i).await?))
+}
+
+async fn edit_post(
+    State(app): State<Shared>,
+    m: Member,
+    Path(id): Path<String>,
+    Json(i): Json<crate::edits::EditInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(crate::edits::edit(&app, &m, &id, i).await?))
+}
+
+async fn post_versions(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(crate::edits::versions(&app, &id).await?))
 }
 
 async fn recent_posts(

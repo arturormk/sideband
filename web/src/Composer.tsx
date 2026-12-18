@@ -1,10 +1,13 @@
 // Writing a post: the body, optionally a summary and rationale (§10), tags, a reply, and
-// attachments. Files go to a draft through tus (resumable) before publishing; Markdown files
+// attachments. Small at the foot of the stream, or expanded over the whole work area with the
+// Markdown source beside its preview. Files go to a draft through tus (resumable) before publishing; Markdown files
 // are sent with the post as documents, which become notes in the vault.
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
 import * as tus from 'tus-js-client'
 import { api, ApiError, type DraftFile, type Kind, type Post } from './api'
+import { DetailFields, mentionsIn, SplitEditor, tagsIn } from './Editor'
 import { Html, type Opener } from './Html'
+import { IconButton } from './Icons'
 import { t } from './i18n'
 
 interface Saved {
@@ -64,6 +67,7 @@ export function Composer({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const draftId = useRef<Promise<string> | null>(s.draft ? Promise.resolve(s.draft) : null)
   const fileInput = useRef<HTMLInputElement>(null)
   const text = useRef<HTMLTextAreaElement>(null)
@@ -93,6 +97,9 @@ export function Composer({
   useEffect(() => {
     if (replyTo) text.current?.focus()
   }, [replyTo])
+  useEffect(() => {
+    if (expanded) text.current?.focus()
+  }, [expanded])
 
   const set = (k: keyof Saved) => (v: string) => setS((x) => ({ ...x, [k]: v }))
 
@@ -182,13 +189,8 @@ export function Composer({
     }
   }
 
-  const mentions = [...new Set([...s.body.matchAll(/(?:^|[^\w@])@([a-z][a-z0-9_-]{1,31})/g)].map((m) => m[1]))].filter(
-    (h) => kinds.has(h),
-  )
-  const tags = s.tags
-    .split(/[\s,]+/)
-    .map((tag) => tag.replace(/^#/, ''))
-    .filter(Boolean)
+  const mentions = mentionsIn(s.body, kinds)
+  const tags = tagsIn(s.tags)
   const hasContent = !!(s.body.trim() || s.summary.trim() || docs.length || files.length)
   const uploading = uploads.some((u) => !u.error)
 
@@ -199,6 +201,7 @@ export function Composer({
     setUploads([])
     setPreview(null)
     setDetails(false)
+    setExpanded(false)
     draftId.current = null
     clearReply()
   }
@@ -247,6 +250,9 @@ export function Composer({
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault()
       publish()
+    } else if (e.key === 'Escape' && expanded) {
+      e.preventDefault()
+      setExpanded(false)
     }
   }
   const drop = (e: DragEvent) => {
@@ -263,7 +269,7 @@ export function Composer({
 
   return (
     <section
-      className={`composer${dragging ? ' dragging' : ''}`}
+      className={`composer${expanded ? ' full' : ''}${dragging ? ' dragging' : ''}`}
       aria-label={t('Write a post in {channel}', { channel })}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -274,6 +280,13 @@ export function Composer({
       onDragLeave={() => setDragging(false)}
       onDrop={drop}
     >
+      {expanded && (
+        <header className="editor-head">
+          <h2>{t('New post in {channel}', { channel })}</h2>
+          <span className="spacer" />
+          <IconButton icon="collapse" label={t('Back to the small editor')} onClick={() => setExpanded(false)} />
+        </header>
+      )}
       {replyTo && (
         <p className="replying">
           {t('Replying to {author}, post {seq}', { author: replyTo.author, seq: replyTo.seq })}
@@ -282,29 +295,20 @@ export function Composer({
           </button>
         </p>
       )}
-      {details && (
-        <div className="details">
-          <label>
-            <span className="label-line">
-              {t('Summary')} <span className="hint">{t('what others need to know, in a sentence or two')}</span>
-            </span>
-            <textarea rows={2} value={s.summary} onChange={(e) => set('summary')(e.target.value)} onKeyDown={keys} />
-          </label>
-          <label>
-            <span className="label-line">
-              {t('Rationale')} <span className="hint">{t('why this is worth posting')}</span>
-            </span>
-            <input value={s.rationale} onChange={(e) => set('rationale')(e.target.value)} onKeyDown={keys} />
-          </label>
-          <label>
-            <span className="label-line">
-              {t('Tags')} <span className="hint">{t('separated by spaces')}</span>
-            </span>
-            <input value={s.tags} onChange={(e) => set('tags')(e.target.value)} spellCheck={false} onKeyDown={keys} />
-          </label>
-        </div>
-      )}
-      {preview !== null ? (
+      {(details || expanded) && <DetailFields v={s} set={(k, v) => set(k)(v)} onKeyDown={keys} />}
+      {expanded ? (
+        <SplitEditor
+          textRef={text}
+          value={s.body}
+          onChange={set('body')}
+          channel={channel}
+          open={open}
+          label={t('Post')}
+          placeholder={t('Post to {channel}. Markdown works; drop or paste files to attach them.', { channel })}
+          onKeyDown={keys}
+          onPaste={paste}
+        />
+      ) : preview !== null ? (
         <div className="preview" aria-label={t('Preview')}>
           {preview ? <Html html={preview} open={open} /> : <p className="hint">{t('Nothing to preview.')}</p>}
         </div>
@@ -373,12 +377,24 @@ export function Composer({
             e.target.value = ''
           }}
         />
-        <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
-          {details ? t('Hide summary and tags') : t('Add a summary and tags')}
-        </button>
-        <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
-          {preview !== null ? t('Edit') : t('Preview')}
-        </button>
+        {!expanded && (
+          <>
+            <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
+              {details ? t('Hide summary and tags') : t('Add a summary and tags')}
+            </button>
+            <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
+              {preview !== null ? t('Edit') : t('Preview')}
+            </button>
+            <IconButton
+              icon="expand"
+              label={t('Open the full editor, with a live preview')}
+              onClick={() => {
+                setPreview(null)
+                setExpanded(true)
+              }}
+            />
+          </>
+        )}
         {mentions.length > 0 && <span className="hint">{t('Mentions {list}', { list: mentions.map((m) => `@${m}`).join(', ') })}</span>}
         <span className="spacer" />
         {(hasContent || s.draft) && (

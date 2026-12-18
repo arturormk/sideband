@@ -301,6 +301,15 @@ impl State {
         Ok(())
     }
 
+    /// The post at (channel, seq) is now at this revision: Sideband edited it (D17).
+    pub fn set_revision(&self, channel: &str, seq: i64, revision: &str) -> anyhow::Result<()> {
+        self.c().execute(
+            "UPDATE posts SET revision = ?3 WHERE channel = ?1 AND seq = ?2 AND status = 'published'",
+            params![channel, seq, revision],
+        )?;
+        Ok(())
+    }
+
     pub fn pending(&self) -> anyhow::Result<Vec<Pending>> {
         let c = self.c();
         let mut st = c.prepare("SELECT channel, seq, id, path FROM posts WHERE status = 'pending' ORDER BY channel, seq")?;

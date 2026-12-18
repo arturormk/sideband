@@ -17,6 +17,10 @@ export interface PostContext {
   openChannel?: (name: string) => void
   /** Offer to move the post to another channel. */
   move?: (p: PostT) => void
+  /** Edit one of your own posts (D17). */
+  edit?: (p: PostT) => void
+  /** Show a post's earlier versions. */
+  versions?: (p: PostT) => void
 }
 
 export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; onOpen: () => void }) {
@@ -112,6 +116,16 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               {parent ? t('replying to {author}, {seq}', { author: parent.author, seq: parent.seq }) : t('replying to an earlier post')}
             </button>
           )}
+          {p.edited &&
+            (ctx.versions ? (
+              <button className="edited" onClick={() => ctx.versions!(p)} title={t('Edited {when}. Show the earlier versions.', { when: full(p.edited) })}>
+                {t('edited')}
+              </button>
+            ) : (
+              <span className="edited" title={t('Edited {when}', { when: full(p.edited) })}>
+                {t('edited')}
+              </span>
+            ))}
           {mentionsMe && <span className="mention-note">{t('mentions you')}</span>}
           {p.moved_from && (
             <span className="moved-from" title={p.moved_from.at ? full(p.moved_from.at) : undefined}>
@@ -146,6 +160,11 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           <button className="quiet" onClick={() => ctx.reply(p)}>
             {t('Reply')}
           </button>
+          {ctx.edit && p.author === ctx.me && (
+            <button className="quiet" onClick={() => ctx.edit!(p)}>
+              {t('Edit')}
+            </button>
+          )}
           {ctx.move && (
             <button className="quiet" onClick={() => ctx.move!(p)}>
               {t('Move')}

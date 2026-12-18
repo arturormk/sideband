@@ -203,6 +203,54 @@ await page.getByRole('heading', { name: 'Channels' }).waitFor()
 await page.getByRole('radio', { name: 'Like this device' }).check()
 await page.waitForFunction(() => document.documentElement.dataset.theme === undefined)
 
+// The full editor: a new post with the preview beside the source; then editing it (D17).
+await page.getByRole('link', { name: 'general' }).click()
+await page.waitForURL(/\/c\/general$/)
+await page.getByRole('button', { name: 'Open the full editor, with a live preview' }).click()
+const full = page.locator('.composer.full')
+await full.locator('.split-editor.split').waitFor()
+await full.getByRole('textbox', { name: /^Summary/ }).fill('A plan, written in the full editor.')
+await full.getByLabel('Post', { exact: true }).fill('## Plan\n\n1. Try the editor\n2. Edit a post\n\n| step | done |\n|---|---|\n| write | yes |')
+await full.locator('.shown h2', { hasText: 'Plan' }).waitFor()
+await full.locator('.shown table').waitFor()
+await step('23-full-editor')
+await page.keyboard.press('Control+Enter')
+await full.waitFor({ state: 'detached' })
+const seven = page.locator('.channel .post', { has: page.locator('.seq', { hasText: /^7$/ }) })
+await seven.waitFor()
+
+const editor = page.locator('.composer.editing')
+await seven.hover()
+await seven.getByRole('button', { name: 'Edit', exact: true }).click()
+await editor.waitFor()
+await editor.getByLabel('Post', { exact: true }).fill('## Plan\n\n1. Try the editor\n2. Edit a post\n3. Look at the earlier version')
+await editor.getByRole('textbox', { name: /^Tags/ }).fill('plan')
+await editor.locator('.shown li', { hasText: 'Look at the earlier version' }).waitFor()
+await step('24-editing')
+await editor.getByRole('button', { name: 'Save', exact: true }).click()
+await editor.waitFor({ state: 'detached' })
+await seven.locator('.tags', { hasText: '#plan' }).waitFor()
+await seven.getByRole('button', { name: 'edited' }).click()
+await page.locator('.versions .version .prose table').waitFor()
+await step('25-versions')
+
+// Edited meanwhile (another tab): nothing saved until the author says to keep their text.
+const id = JSON.parse(await asAgent(AGENT, 'GET', '/api/channels/general/posts')).posts.find((p) => p.seq === 7).id
+await seven.hover()
+await seven.getByRole('button', { name: 'Edit', exact: true }).click()
+await editor.getByLabel('Post', { exact: true }).fill('Mine, from this tab.')
+const cur = await (await fetch(`${BASE}/api/posts/${id}`)).json()
+await fetch(`${BASE}/api/posts/${id}`, { method: 'PATCH', headers: { 'content-type': 'application/json' },
+  body: JSON.stringify({ revision: cur.revision, body: 'From another tab.', summary: cur.summary, tags: cur.tags }) })
+await editor.getByRole('button', { name: 'Save', exact: true }).click()
+await editor.getByRole('button', { name: 'Keep my text' }).click()
+await editor.getByRole('button', { name: 'Save', exact: true }).click()
+await editor.waitFor({ state: 'detached' })
+const versions = JSON.parse(await asAgent(AGENT, 'GET', `/api/posts/${id}/versions`)).versions
+const now7 = JSON.parse(await asAgent(AGENT, 'GET', `/api/posts/${id}`))
+if (versions.length !== 3 || now7.body !== 'Mine, from this tab.\n' || versions[2].body !== 'From another tab.\n')
+  problems.push(`edits: ${versions.length} versions, body ${JSON.stringify(now7.body)}`)
+
 // Narrow screen, dark scheme.
 const phone = await newPage({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', isMobile: true, hasTouch: true })
 await phone.goto(`${BASE}/c/general`)
@@ -230,7 +278,7 @@ problems.splice(0, problems.length, ...problems.filter((p) => !/^(401 GET .*\/ap
 
 await browser.close()
 // The entry and channel conflicts above are on purpose.
-const expected = [/^409 PUT .*\/scratchpad$/, /^409 PATCH .*\/api\/channels\/design-review$/, /status of 409 \(Conflict\)/]
+const expected = [/^409 PUT .*\/scratchpad$/, /^409 PATCH .*\/api\/posts\/[0-9A-Z]+$/, /^409 PATCH .*\/api\/channels\/design-review$/, /status of 409 \(Conflict\)/]
 const left = problems.filter((p) => !expected.some((e) => e.test(p)))
 console.log(left.length ? `PROBLEMS:\n${left.join('\n')}` : `ok: no console errors, CSP violations or failed requests; screenshots in ${OUT}`)
 process.exit(left.length ? 1 : 0)

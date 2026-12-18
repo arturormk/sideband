@@ -48,6 +48,13 @@ pub enum Event {
         id: String,
         author: String,
     },
+    /// Its author edited post `id` (D17): fetch it again. Not a new post.
+    Edited {
+        channel: String,
+        seq: i64,
+        id: String,
+        author: String,
+    },
     Scratchpad {
         channel: String,
         author: String,

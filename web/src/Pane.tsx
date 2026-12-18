@@ -1,10 +1,10 @@
 // The side pane: the scratchpad, or something opened from the stream (a note or document,
 // a file, a profile, a post that isn't loaded).
 import { useEffect, useState } from 'react'
-import { api, ApiError, encodePath, type Note, type Post as PostT, type Profile } from './api'
+import { api, ApiError, encodePath, type Note, type Post as PostT, type PostVersion, type Profile } from './api'
 import { Html, type Opener } from './Html'
 import { Post, type PostContext } from './Post'
-import { full } from './time'
+import { full, when } from './time'
 import { t } from './i18n'
 
 export type PaneView =
@@ -15,6 +15,7 @@ export type PaneView =
   | { kind: 'post'; id: string }
   | { kind: 'channel'; name: string }
   | { kind: 'move'; post: PostT }
+  | { kind: 'versions'; post: PostT }
   | { kind: 'new-channel' }
   | { kind: 'settings' }
 
@@ -115,6 +116,62 @@ export function PostView({ id, ctx }: { id: string; ctx: Omit<PostContext, 'post
     <div className="reader">
       {err && <p role="alert" className="error">{err}</p>}
       {p && <Post p={p} ctx={{ ...ctx, postById: () => undefined }} />}
+    </div>
+  )
+}
+
+/** A post's earlier versions, the latest first: what it said before each edit (D17). */
+export function VersionsView({ post, open }: { post: PostT; open: Opener }) {
+  const [r, err] = useLoad<{ versions: PostVersion[] }>(() => api.versions(post.id), [post.id, post.revision])
+  const list = r ? [...r.versions].reverse() : []
+  return (
+    <div className="reader versions">
+      <header>
+        <h2>{t('Post {seq} in {channel}, by {author}', { seq: post.seq, channel: post.channel, author: post.author })}</h2>
+        {post.edited && (
+          <p className="hint">
+            {t('Edited {when}. What it said before each edit:', { when: full(post.edited) })}
+          </p>
+        )}
+      </header>
+      {err && <p role="alert" className="error">{err}</p>}
+      {r && list.length === 0 && <p className="hint">{t('No earlier versions.')}</p>}
+      {list.map((v, i) =>
+        v.missing ? (
+          <p key={v.path} className="hint">
+            {t('{path} isn’t in the vault (any more).', { path: v.path })}
+          </p>
+        ) : (
+          <details key={v.path} className="version" open={i === 0}>
+            <summary>
+              {t('Version {n}', { n: v.version ?? '?' })}
+              {v.written && (
+                <>
+                  {', '}
+                  <time dateTime={v.written} title={full(v.written)}>
+                    {when(v.written)}
+                  </time>
+                </>
+              )}
+            </summary>
+            {v.rationale && <p className="rationale">{v.rationale}</p>}
+            {v.summary && <p className="summary">{v.summary}</p>}
+            {v.html && <Html html={v.html} open={open} />}
+            {v.tags && v.tags.length > 0 && <p className="hint">{v.tags.map((tag) => `#${tag}`).join(' ')}</p>}
+            <p className="hint">
+              <a
+                href={`/vault/${encodePath(v.path)}`}
+                onClick={(e) => {
+                  e.preventDefault()
+                  open.note(v.path)
+                }}
+              >
+                {v.path}
+              </a>
+            </p>
+          </details>
+        ),
+      )}
     </div>
   )
 }

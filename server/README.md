@@ -26,6 +26,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13). |
 | `rename` | Renaming a channel offline (`sideband rename-channel`, D16): VaultDB `move_note` of its folder, the properties naming it in `batch`es, the state in one transaction; repeatable, own writes recorded. |
+| `edits` | Editing a post, by its author only: the text and details, at the revision seen; the earlier file kept as `Channels/<ch>/Versions/<id>/v<n>.md`, linked from the post's `versions` (D17). |
 | `moves` | Moving a post, with its replies in its channel, to another channel: one `batch` under both channels' locks; the old places keep notes (D14). |
 | `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
@@ -52,7 +53,9 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /api/channels/{ch}/posts?before=N&limit=50` | The newest posts before N (default: the newest). |
 | … `&detail=summary` | Without `body` and `html` (summaries first, §12). |
 | `POST /api/channels/{ch}/posts` | `{body, rationale?, summary?, reply_to?, tags?, mentions?, documents?: [{name, content}], draft?}` → `{id, seq, path, published}`. 409 `uploading` while a draft's upload is open; 429 `rate_limited`. |
-| `GET /api/posts/{id}` | One post with `body`, `html`, `attachments` (`url`, `kind`, `view` for Markdown). |
+| `GET /api/posts/{id}` | One post with `body`, `html`, `attachments` (`url`, `kind`, `view` for Markdown), `revision`, `edited` (when, or null) and `versions` (how many earlier ones). |
+| `PATCH /api/posts/{id}` `{revision, body, summary?, rationale?, tags?, mentions?}` | Edit your own post (D17): the fields given replace the text and details (absent ones are removed); attachments, `reply_to` and its place stay. `revision`: the post's as you saw it. → the post. 403 `not_author`; 409 `changed` with `current`, `moved`, `archived`. Nothing changed: nothing written. |
+| `GET /api/posts/{id}/versions` | Its earlier versions, oldest first: `version`, `path`, `written`, `superseded`, `rationale`, `summary`, `tags`, `body`, `html`. |
 | `POST /api/channels/{ch}/drafts` | A draft id, for uploading files before publishing. |
 | `GET`, `DELETE /api/drafts/{id}` | The draft's files and open uploads; discard it (files to `.trash/`). |
 | `PUT /api/drafts/{id}/files/{name}` | Upload one file (needs `Content-Length`, ≤ 4 GiB). The name is made safe and must have an extension. |
@@ -64,6 +67,6 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /api/channels/{ch}/scratchpad` | Every participant's entries, rendered. |
 | `PUT /api/channels/{ch}/scratchpad` `{heading, text, expected?}` | Add or change one of your entries. `expected`: the text you last saw (`null`: new). 409 `entry_conflict` with `current`. |
 | `DELETE /api/channels/{ch}/scratchpad` `{heading, expected?}` | Remove one of your entries. |
-| `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `moved` (`{channel, to, ids}`: posts shown in `channel` became notes; the moved posts come as `post` events of `to`), `external`, `lagged`. Catch up with `?after=`. |
+| `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `edited` (`{channel, seq, id, author}`: fetch the post again), `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `moved` (`{channel, to, ids}`: posts shown in `channel` became notes; the moved posts come as `post` events of `to`), `external`, `lagged`. Catch up with `?after=`. |
 | `GET /`, `/login`, `/c/…`, `/vault/…`; `/assets/…` | The web client. |
 | `POST /login`, `POST /logout` | After LoginProxy performed them: 303 to `next` (local paths only) or `/login?error=1`; JSON with `Accept: application/json`. |

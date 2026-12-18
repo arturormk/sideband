@@ -77,6 +77,35 @@ export interface Post {
   moved?: { id: string; channel: string; seq?: number; by: string; at: string } | null
   /** Set on a post that was moved here. */
   moved_from?: { channel: string; seq: number | string; by: string; at: string } | null
+  /** The revision an edit is made against (D17). */
+  revision?: string
+  /** When its author last edited it. */
+  edited?: string | null
+  /** How many earlier versions the vault keeps. */
+  versions?: number
+}
+
+export interface PostEdit {
+  revision: string
+  body: string
+  summary: string | null
+  rationale: string | null
+  tags: string[]
+  mentions: string[]
+}
+
+/** An earlier version of a post, as it was before an edit. */
+export interface PostVersion {
+  path: string
+  missing?: boolean
+  version?: number
+  written?: string
+  superseded?: string
+  rationale?: string | null
+  summary?: string | null
+  tags?: string[]
+  body?: string
+  html?: string
 }
 
 export interface MoveResult {
@@ -212,6 +241,8 @@ export const api = {
   after: (ch: string, after: number) =>
     request<PostList>('GET', `/api/channels/${enc(ch)}/posts?after=${after}&limit=200`),
   post: (id: string) => request<Post>('GET', `/api/posts/${enc(id)}`),
+  editPost: (id: string, e: PostEdit) => request<Post>('PATCH', `/api/posts/${enc(id)}`, e),
+  versions: (id: string) => request<{ id: string; versions: PostVersion[] }>('GET', `/api/posts/${enc(id)}/versions`),
   movePost: (id: string, to: string) => request<MoveResult>('POST', `/api/posts/${enc(id)}/move`, { to }),
   publish: (ch: string, p: Record<string, unknown>) =>
     request<{ id: string; seq: number }>('POST', `/api/channels/${enc(ch)}/posts`, p),

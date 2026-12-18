@@ -1907,3 +1907,192 @@ async fn publish_to(r: &Router, ch: &str) -> String {
     assert_eq!(x.status, 200, "{}", x.json());
     x.json()["id"].as_str().unwrap().to_string()
 }
+
+#[tokio::test]
+async fn authors_edit_their_posts_and_versions_are_kept() {
+    let Some(v) = vault("edit").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let mut ev = app.events.subscribe();
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(
+            json!({ "body": "First draft, with a [[sketch]].", "summary": "A summary",
+                     "tags": ["idea"],
+                     "documents": [{ "name": "sketch.md", "content": "# Sketch" }] }),
+        ),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let id = x.json()["id"].as_str().unwrap().to_string();
+    let get = |uri: String| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(ARTURO), None).await.json() }
+    };
+    let post = get(format!("/api/posts/{id}")).await;
+    assert_eq!(post["versions"], 0);
+    assert!(post["edited"].is_null());
+    let rev = post["revision"].as_str().unwrap().to_string();
+    let path = post["path"].as_str().unwrap().to_string();
+    let edit = |user: &'static str, body: Value| {
+        let r = r.clone();
+        let id = id.clone();
+        async move {
+            call(
+                &r,
+                Method::PATCH,
+                &format!("/api/posts/{id}"),
+                Some(user),
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    // Only the author.
+    let x = edit(AGENT, json!({ "revision": rev, "body": "Mine now." })).await;
+    assert_eq!(x.status, 403, "{}", x.json());
+    assert_eq!(x.json()["error"]["kind"], "not_author");
+    // Against the revision seen.
+    let x = edit(ARTURO, json!({ "revision": "blake3:nope", "body": "x" })).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["current"]["id"], json!(id));
+    // Not empty.
+    let x = edit(ARTURO, json!({ "revision": rev, "body": " " })).await;
+    assert_eq!(x.status, 200, "attachments are enough: {}", x.json());
+    let rev = x.json()["revision"].as_str().unwrap().to_string();
+    assert_eq!(x.json()["versions"], 1);
+
+    let x = edit(
+        ARTURO,
+        json!({ "revision": rev, "body": "Second draft, for @builder.", "tags": ["idea", "#better"],
+                "mentions": ["builder"], "rationale": "clearer" }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    assert_eq!(p["body"], "Second draft, for @builder.\n");
+    assert!(p["summary"].is_null(), "removed: {p}");
+    assert_eq!(p["rationale"], "clearer");
+    assert_eq!(p["tags"], json!(["idea", "better"]));
+    assert_eq!(p["mentions"], json!(["builder"]));
+    assert_eq!(p["versions"], 2);
+    assert!(p["edited"].is_string());
+    assert_eq!(p["path"], json!(path));
+    assert_eq!(p["seq"], 1);
+    assert_eq!(p["attachments"].as_array().unwrap().len(), 1);
+    let rev = p["revision"].as_str().unwrap().to_string();
+
+    // On disk: the post keeps its frontmatter; the earlier versions are copies.
+    let note = app
+        .db
+        .call("read_note", json!({ "path": path }))
+        .await
+        .unwrap();
+    let props = &note["properties"];
+    assert_eq!(props["id"], json!(id));
+    assert_eq!(props["author"], "arturo");
+    assert!(props["published"].is_string());
+    assert!(props["summary"].is_null());
+    let first = format!("Channels/general/Versions/{id}/v1.md");
+    assert_eq!(
+        props["versions"],
+        json!([
+            format!("[[{first}]]"),
+            format!("[[Channels/general/Versions/{id}/v2.md]]")
+        ])
+    );
+    let v1 = app
+        .db
+        .call("read_note", json!({ "path": first }))
+        .await
+        .unwrap();
+    assert_eq!(v1["properties"]["type"], "sideband-post-version");
+    assert_eq!(v1["properties"]["version_of"], json!(id));
+    assert_eq!(v1["properties"]["summary"], "A summary");
+    assert!(
+        v1["content"]
+            .as_str()
+            .unwrap()
+            .contains("First draft, with a [[sketch]]."),
+        "{v1}"
+    );
+
+    let vs = get(format!("/api/posts/{id}/versions")).await;
+    let vs = vs["versions"].as_array().unwrap().clone();
+    assert_eq!(vs.len(), 2);
+    assert_eq!(vs[0]["summary"], "A summary");
+    assert!(vs[0]["html"].as_str().unwrap().contains("First draft"));
+    assert_eq!(vs[0]["written"], post["published"]);
+    assert!(vs[1]["written"].is_string());
+
+    // Nothing changed: nothing written.
+    let x = edit(
+        ARTURO,
+        json!({ "revision": rev, "body": "Second draft, for @builder.", "tags": ["idea", "better"],
+                "mentions": ["builder"], "rationale": "clearer" }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["revision"], json!(rev));
+    assert_eq!(x.json()["versions"], 2);
+
+    // An edited post moves with its versions linked; it can be edited where it is now.
+    call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "ideas" })),
+    )
+    .await;
+    let x = call(
+        &r,
+        Method::POST,
+        &format!("/api/posts/{id}/move"),
+        Some(AGENT),
+        Some(json!({ "to": "ideas" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = edit(ARTURO, json!({ "revision": rev, "body": "Stale." })).await;
+    assert_eq!(x.status, 409, "the move changed it: {}", x.json());
+    let p = get(format!("/api/posts/{id}")).await;
+    assert_eq!(p["channel"], "ideas");
+    let x = edit(
+        ARTURO,
+        json!({ "revision": p["revision"], "body": "Third draft." }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["versions"], 3);
+    let vs = get(format!("/api/posts/{id}/versions")).await;
+    let vs = vs["versions"].as_array().unwrap().clone();
+    assert_eq!(vs.len(), 3);
+    assert_eq!(
+        vs[2]["path"],
+        json!(format!("Channels/ideas/Versions/{id}/v3.md"))
+    );
+    assert!(vs.iter().all(|v| v["missing"].is_null()), "{vs:?}");
+
+    // Edits are Sideband's own writes, never flagged as external; they're announced.
+    let mut edited = 0;
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            match ev.recv().await {
+                Ok(Event::External { path, .. }) => return path,
+                Ok(Event::Edited { .. }) => edited += 1,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+    assert_eq!(edited, 3);
+}

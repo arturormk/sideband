@@ -11,7 +11,8 @@ import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
 import { IconButton } from './Icons'
 import { Author } from './Post'
-import { FileView, NoteView, PostView, ProfileView, type PaneView } from './Pane'
+import { FileView, NoteView, PostView, ProfileView, VersionsView, type PaneView } from './Pane'
+import { PostEditor } from './PostEditor'
 import { Recent, type RecentHandle } from './Recent'
 import { go, type Route } from './route'
 import { Scratchpads } from './Scratchpad'
@@ -109,6 +110,8 @@ export function Workspace({
   const [lastChannel, setLastChannel] = useState<string | null>(null)
   const [external, setExternal] = useState<string | null>(null)
   const [railWidth, setRailWidth] = useRailWidth()
+  const [editing, setEditing] = useState<PostT | null>(null)
+  const [edits, setEdits] = useState(0) // posts edited: views of one post load it again
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
@@ -184,6 +187,12 @@ export function Workspace({
           ),
         )
         break
+      case 'edited':
+        api
+          .post(e.id)
+          .then(showEdited)
+          .catch(() => {})
+        break
       case 'scratchpad':
         if (e.channel === channel) setPadVersion((v) => v + 1)
         break
@@ -214,6 +223,14 @@ export function Workspace({
     }
   })
 
+  // An edited post, wherever it is shown.
+  function showEdited(p: PostT) {
+    stream.current?.update(p)
+    recent.current?.update(p)
+    setEdits((n) => n + 1)
+    setPane((v) => (v.kind === 'versions' && v.post.id === p.id ? { ...v, post: p } : v))
+  }
+
   const ctx = {
     me: me.handle,
     kinds,
@@ -223,6 +240,16 @@ export function Workspace({
       if (p.channel !== channel) go(channelUrl(p.channel))
     },
     move: (p: PostT) => show({ kind: 'move', post: p }),
+    // The newest copy, with the revision the edit is made against.
+    edit: (p: PostT) => {
+      if (channels.find((c) => c.name === p.channel)?.archived)
+        return setProblem(t('This channel is archived: its posts stay readable, and nothing new can be written in it.'))
+      api
+        .post(p.id)
+        .then(setEditing)
+        .catch((e: ApiError) => setProblem(e.message))
+    },
+    versions: (p: PostT) => show({ kind: 'versions', post: p }),
   }
   const recentCtx = { ...ctx, openChannel: (name: string) => go(channelUrl(name)) }
   const current = channels.find((c) => c.name === channel)
@@ -390,6 +417,19 @@ export function Workspace({
             )}
           </>
         )}
+        {editing && (
+          <PostEditor
+            key={editing.id}
+            post={editing}
+            kinds={kinds}
+            open={open}
+            onClose={() => setEditing(null)}
+            onSaved={(p) => {
+              setEditing(null)
+              showEdited(p)
+            }}
+          />
+        )}
       </main>
 
       {paneOpen && (pane.kind !== 'scratchpad' || channel) && (
@@ -423,7 +463,8 @@ export function Workspace({
             {pane.kind === 'note' && <NoteView path={pane.path} open={open} />}
             {pane.kind === 'file' && <FileView url={pane.url} name={pane.name} />}
             {pane.kind === 'profile' && <ProfileView handle={pane.handle} open={open} />}
-            {pane.kind === 'post' && <PostView id={pane.id} ctx={ctx} />}
+            {pane.kind === 'post' && <PostView key={`${pane.id}-${edits}`} id={pane.id} ctx={ctx} />}
+            {pane.kind === 'versions' && <VersionsView post={pane.post} open={open} />}
             {pane.kind === 'channel' &&
               (shownChannel ? (
                 <ChannelAbout
@@ -476,6 +517,8 @@ function paneTitle(v: PaneView): string {
       return t('New channel')
     case 'move':
       return t('Move a post')
+    case 'versions':
+      return t('Earlier versions')
     case 'settings':
       return t('Settings')
   }

@@ -403,6 +403,7 @@ body.resizing {
 }
 
 .channel {
+  position: relative; /* the full editor covers it */
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -877,6 +878,116 @@ body.resizing {
   min-width: 6.5rem;
 }
 
+/* The full editor: over the whole work area (the rail and the side pane stay), the Markdown
+   source beside its preview. Writing a new post expanded, or editing one (D17). */
+.composer.full {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  border-top: 0;
+  padding: 1rem 1.5rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.composer.full > * {
+  max-width: none;
+}
+.composer.full .details {
+  grid-template-columns: 2fr 1fr;
+}
+.editor-head {
+  display: flex;
+  align-items: baseline;
+  gap: 1rem;
+}
+.editor-head h2 {
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+.editor-head .icon-button {
+  align-self: center;
+}
+.split-editor {
+  flex: 1;
+  min-height: 12rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 0.35rem 1rem;
+}
+.split-editor.source,
+.split-editor.preview {
+  grid-template-columns: minmax(0, 1fr);
+}
+.layout-choice {
+  grid-column: 1 / -1;
+  justify-self: end;
+  display: flex;
+  gap: 0.15rem;
+}
+.layout-choice button {
+  font-size: 0.875rem;
+  padding: 0.15rem 0.55rem;
+}
+.layout-choice button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--ink);
+  font-weight: 650;
+}
+.split-editor .source {
+  height: 100%;
+  resize: none;
+  font: 0.9375rem/1.55 var(--mono);
+  padding: 0.6rem 0.75rem;
+}
+.split-editor .shown {
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  padding: 0.6rem 0.9rem;
+}
+.split-editor.preview .shown > * {
+  max-width: var(--measure);
+}
+.composer.full .error p {
+  display: inline;
+  margin-right: 0.75rem;
+}
+
+/* An edited post says so; its earlier versions are a click away. */
+.post .edited {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-style: italic;
+}
+button.edited {
+  text-decoration: underline;
+  text-decoration-color: var(--rule-strong);
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+.versions .version {
+  border-top: 1px solid var(--rule);
+  padding: 0.6rem 0;
+}
+.versions .version > summary {
+  font-weight: 650;
+  cursor: pointer;
+  margin-bottom: 0.4rem;
+}
+.versions .version .hint a {
+  overflow-wrap: anywhere;
+}
+.versions .version time {
+  font-weight: 400;
+  color: var(--muted);
+}
+
 .unseen {
   position: sticky;
   bottom: 1rem;
@@ -1095,8 +1206,16 @@ body.resizing {
     padding-left: 1rem;
     padding-right: 1rem;
   }
-  .details {
+  .details,
+  .composer.full .details {
     grid-template-columns: 1fr;
+  }
+  .composer.full {
+    padding: 0.75rem 1rem;
+  }
+  .split-editor.split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
