@@ -7,6 +7,11 @@ once, then adds one vault, `myproject`, at `https://myproject.sideband.example.c
 further vault is the same short procedure with another name ([Adding a vault](#adding-a-vault)).
 Commands run as root unless they say otherwise.
 
+[`quickstart.sh`](../quickstart.sh) runs these steps from the checkout, asking before each
+change: `./quickstart.sh install` (steps 1–2), then `./quickstart.sh new-service
+myproject.sideband.example.com 8765` for each vault (steps 3–8; it prints the certbot command
+of step 6 and the checks of step 7, to run from another computer). This guide explains what it does.
+
 The files referred to are in [`deploy/`](../deploy/). After a successful install, the
 [first trial](PLAN.md) starts: keep its log in [`trial/OBSERVATIONS.md`](trial/OBSERVATIONS.md).
 
@@ -71,7 +76,7 @@ LoginProxy entries and the cookie.
 | Units | `sideband@myproject`, `sideband-vaultdb@myproject`, `sideband-backup@myproject.timer` |
 | LoginProxy | realm `myproject`; scope, application and route `sideband-myproject` |
 | Cookie | `__Host-lp-sideband-myproject` |
-| NGINX | `/etc/nginx/conf.d/sideband-myproject.conf`, host `myproject.sideband.example.com` |
+| NGINX | a server block for `myproject.sideband.example.com` in `/etc/nginx/sites-available/sideband.example.com` (the host name without its first label: one file for every vault under that domain) |
 
 Shared by every vault:
 
@@ -203,20 +208,34 @@ sudo -u loginproxy loginproxyctl user create --realm $P arturo   # prompts twice
 
 ### 6. Add the site to NGINX
 
-Get a certificate for the host name. Either use an existing wildcard
-`*.sideband.example.com`, which covers every vault, or point the DNS name at the server and
-run `certbot certonly --nginx -d $P.sideband.example.com`. Then install the server block:
+Each vault's server block goes in the file named after its host name without the first
+label, `/etc/nginx/sites-available/sideband.example.com`, which holds the blocks of every
+vault under that domain and is linked from `sites-enabled/`. Add the block of
+[`deploy/nginx/sideband.conf`](../deploy/nginx/sideband.conf), with the host name and route
+set, and enable the file the first time:
 
 ```sh
-sed "s/myproject/$P/g" deploy/nginx/sideband.conf > /etc/nginx/conf.d/sideband-$P.conf
-```
-
-Set `ssl_certificate` and `ssl_certificate_key` in it, and uncomment the
-`Strict-Transport-Security` header if the host is HTTPS-only. Then:
-
-```sh
+S=sideband.example.com
+awk '/^server/ { on = 1 } on' deploy/nginx/sideband.conf \
+  | sed "s/myproject\.sideband\.example\.com/$P.$S/; s/myproject/$P/g" >> /etc/nginx/sites-available/$S
+ln -s /etc/nginx/sites-available/$S /etc/nginx/sites-enabled/$S    # first vault only
 nginx -t && systemctl reload nginx
 ```
+
+The block starts as plain HTTP. Nobody can sign in before the site has HTTPS (LoginProxy's
+`__Host-` cookie needs it), and nobody should try: the password would cross in clear. Point
+the DNS name at the server and let certbot get a certificate and add HTTPS and the redirect
+from HTTP to the block:
+
+```sh
+certbot --nginx -d $P.$S --redirect
+```
+
+Then you may add `http2 on;` and the `Strict-Transport-Security` header to the HTTPS block
+(the template's comments show both), and `nginx -t && systemctl reload nginx` again. With an
+existing wildcard certificate `*.sideband.example.com` instead, which covers every vault,
+switch the block to `listen 443 ssl` with `ssl_certificate` and `ssl_certificate_key`, and
+add a block on port 80 that redirects to HTTPS.
 
 The block relies on LoginProxy's NGINX setup (its `deploy/nginx/`):
 

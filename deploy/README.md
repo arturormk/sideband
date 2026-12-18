@@ -13,5 +13,5 @@ LoginProxy already run. Each vault is an instance named after its project (`PROJ
 | `sideband.env.example` | `/etc/sideband/PROJECT.env`: the vault's VaultDB port |
 | `sideband-backup` | `/usr/local/bin/`: the backup the timer runs (`sideband-backup PROJECT`) |
 | `loginproxy-sideband.yaml` | merged into `/etc/loginproxy/loginproxy.yaml`, once per vault |
-| `nginx/sideband.conf` | `/etc/nginx/conf.d/sideband-PROJECT.conf`, with the host name and certificate set |
+| `nginx/sideband.conf` | its server block appended to `/etc/nginx/sites-available/DOMAIN` (the host name without its first label), as plain HTTP until `certbot --nginx` adds HTTPS |
 | `check-chain` | not installed: run it from any computer against the site |
