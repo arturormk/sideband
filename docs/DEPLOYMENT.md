@@ -10,7 +10,8 @@ Commands run as root unless they say otherwise.
 [`quickstart.sh`](../quickstart.sh) runs these steps from the checkout, asking before each
 change: `./quickstart.sh install` (steps 1–2), then `./quickstart.sh new-service
 myproject.sideband.example.com 8765` for each vault (steps 3–8; it prints the certbot command
-of step 6 and the checks of step 7, to run from another computer). This guide explains what it does.
+of step 6 and the checks of step 7, to run from another computer). `./quickstart.sh remove-service
+myproject.sideband.example.com` retires a vault (see [Running it](#running-it)). This guide explains what it does.
 
 The files referred to are in [`deploy/`](../deploy/). After a successful install, the
 [first trial](PLAN.md) starts: keep its log in [`trial/OBSERVATIONS.md`](trial/OBSERVATIONS.md).
@@ -457,7 +458,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 | Upgrade the web client | Replace `/usr/local/share/sideband/web`. No restart is needed: the page is read on every request. |
 | Upgrade VaultDB | Install the new binary, then `systemctl restart 'sideband-vaultdb@*'`. Sideband checks the version it supports when it starts. |
 | Stop one vault | `systemctl stop sideband@$P sideband-vaultdb@$P`. The vault stays a plain folder for Obsidian (C29). |
-| Retire a vault | Stop and disable its three units, remove its LoginProxy entries and NGINX block, and keep `/srv/sideband/$P` and its backups as long as the project's knowledge matters. |
+| Retire a vault | Stop and disable its three units, remove its LoginProxy entries and NGINX block, and keep `/srv/sideband/$P` and its backups as long as the project's knowledge matters. `quickstart.sh remove-service` does all of that, asking first. |
 
 ## Troubleshooting
 

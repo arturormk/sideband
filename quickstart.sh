@@ -6,6 +6,9 @@
 #   ./quickstart.sh new-service HOST PORT   add a vault served at https://HOST, with VaultDB on
 #                                           127.0.0.1:PORT (steps 3-8). The project name is HOST's
 #                                           first label: deimpacto.sideband.example.com -> deimpacto
+#   ./quickstart.sh remove-service HOST     stop serving that vault: its NGINX block, LoginProxy
+#                                           entries, units and configuration go; the vault itself,
+#                                           its state and its backups stay
 #
 # Run it from the Sideband checkout as your own user: it uses sudo where root is needed. It
 # asks before every change, shows the difference before replacing a file, and keeps what it
@@ -441,10 +444,9 @@ merge_yaml() {
   }'
 }
 
-new_service_args() {
-  (($# == 2)) || usage
+# parse_host HOST: sets DOMAIN, P (the project name: HOST's first label) and SITE (the rest).
+parse_host() {
   DOMAIN=${1,,}
-  PORT=$2
   [[ $DOMAIN =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?$ ]] ||
     die "not a host name: $1"
   P=${DOMAIN%%.*}
@@ -452,6 +454,12 @@ new_service_args() {
   [[ $SITE == *.* ]] || die "the host name needs three labels or more: project.domain.tld"
   [[ $P =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] ||
     die "the project name '$P' (the host name's first label) must be lowercase letters, digits and -"
+}
+
+new_service_args() {
+  (($# == 2)) || usage
+  parse_host "$1"
+  PORT=$2
   if ! [[ $PORT =~ ^[0-9]+$ ]] || ((PORT < 1024 || PORT > 65535)); then
     die "the VaultDB port must be a number from 1024 to 65535"
   fi
@@ -813,6 +821,274 @@ cmd_new_service() {
 EOF
 }
 
+# --- remove-service -------------------------------------------------------------------------
+
+# remove_yaml ENTRIES < LIVE > NEW: removes each "section.key" of ENTRIES (separated by
+# spaces) from LIVE: the entry's line and every line indented deeper below it. Comments and
+# blank lines that follow it at the entry's level or less are kept, as is everything else.
+# Reports on stderr.
+remove_yaml() {
+  awk -v entries="$1" '
+  BEGIN { n = split(entries, e, " "); for (i = 1; i <= n; i++) want[e[i]] = 1 }
+  function lead(s) { match(s, /^ */); return RLENGTH }
+  {
+    line = $0
+    blank = (line ~ /^[ \t]*$/)
+    comment = (line ~ /^[ \t]*#/)
+    if (skipping) {
+      if (blank) { held[++nh] = line; next }
+      if (lead(line) > ind) { nh = 0; next }
+      skipping = 0
+      for (j = 1; j <= nh; j++) print held[j]
+      nh = 0
+    }
+    if (!blank && !comment && line ~ /^[^ \t]/) {
+      sec = line; sub(/:.*/, "", sec); ind = -1
+    } else if (!blank && !comment && sec != "") {
+      l = lead(line)
+      if (ind < 0) ind = l
+      if (l == ind) {
+        k = substr(line, l + 1); sub(/:.*/, "", k)
+        if ((sec "." k) in want) {
+          print "remove " sec "." k > "/dev/stderr"
+          done[sec "." k] = 1; skipping = 1; nh = 0; next
+        }
+      }
+    }
+    print line
+  }
+  END {
+    for (j = 1; j <= nh; j++) print held[j]
+    for (i = 1; i <= n; i++) if (!(e[i] in done)) print "absent " e[i] > "/dev/stderr"
+  }'
+}
+
+# remove_server_blocks HOST P < SITE > NEW: removes the server blocks whose only server_name is
+# HOST (the vault's, and the redirect certbot adds), with the marker comment new-service put
+# before them and the blank lines between. Blocks that name HOST among other names are kept
+# and reported. Reports on stderr.
+remove_server_blocks() {
+  awk -v host="$1" -v marker="# Sideband, vault $2 (" '
+  function flush_out(   j) { for (j = 1; j <= no; j++) print out[j]; no = 0 }
+  function names_only_host(   j, s, m, k, t) {
+    m = 0; k = 0
+    for (j = 1; j <= nb; j++) {
+      s = blk[j]
+      if (s !~ /^[ \t]*server_name[ \t]/) continue
+      sub(/^[ \t]*server_name[ \t]+/, "", s); sub(/;.*/, "", s)
+      t = split(s, nm, /[ \t]+/)
+      for (i = 1; i <= t; i++) if (nm[i] != "") { if (nm[i] == host) m++; else k++ }
+    }
+    if (m > 0 && k > 0) print "kept a server block that also names other hosts: edit it by hand" > "/dev/stderr"
+    return m > 0 && k == 0
+  }
+  function count(s, c,   t) { t = s; return gsub(c, "", t) }
+  {
+    line = $0; code = line; sub(/#.*/, "", code)
+    if (depth == 0 && code ~ /^[ \t]*server[ \t]*\{/) { inblk = 1; nb = 0 }
+    if (inblk) {
+      blk[++nb] = line
+      depth += count(code, "\\{") - count(code, "\\}")
+      if (depth == 0) {
+        inblk = 0
+        if (names_only_host()) {
+          while (no > 0 && (out[no] ~ /^[ \t]*$/ || index(out[no], marker) == 1)) no--
+          removed++
+        } else {
+          for (j = 1; j <= nb; j++) out[++no] = blk[j]
+        }
+      }
+      next
+    }
+    out[++no] = line
+  }
+  END {
+    if (inblk) for (j = 1; j <= nb; j++) out[++no] = blk[j]
+    flush_out()
+    print "removed " removed + 0 " server block(s) for " host > "/dev/stderr"
+  }'
+}
+
+remove_service_checks() {
+  local u found=0
+  for u in "sideband@$P" "sideband-vaultdb@$P" "sideband-backup@$P.timer"; do
+    if unit_enabled "$u" || unit_active "$u"; then found=1; fi
+  done
+  if sudo_ test -e "/etc/sideband/$P.toml" || sudo_ test -e "/etc/sideband/$P.env"; then found=1; fi
+  if ((!found)); then
+    warn "no units or configuration of the vault $P here; looking for LoginProxy and NGINX entries only"
+  fi
+
+  step "Remove the vault $P"
+  cat <<EOF
+   Taken away (each asked for again):
+     NGINX          the server blocks for $DOMAIN in $NGINX_DIR/sites-available/$SITE
+     LoginProxy     scope, application and route sideband-$P (and, if you say so, its realm)
+     units          sideband@$P, sideband-vaultdb@$P, sideband-backup@$P.timer: stopped, disabled
+     configuration  /etc/sideband/$P.toml, /etc/sideband/$P.env: moved to $BACKUP_ROOT/
+   Kept, whatever you answer:
+     vault          /srv/sideband/$P (the project's knowledge; Obsidian opens it)
+     state, backups /var/lib/sideband/$P
+     accounts       the realm's database in LoginProxy
+EOF
+  confirm "Go on? (Each change is asked for again.)" || exit 0
+}
+
+last_backup_step() {
+  step "Last backup"
+  if ! unit_active "sideband@$P" && ! unit_active "sideband-vaultdb@$P"; then
+    info "the vault isn't running: no backup now"
+    return 0
+  fi
+  if confirm "Back up the vault and its state now, before taking it down?"; then
+    if srun systemctl start "sideband-backup@$P"; then
+      sudo_ journalctl -u "sideband-backup@$P" -n 3 --no-pager | indent
+    else
+      warn "the backup failed: journalctl -u sideband-backup@$P"
+      confirm "Go on without it?" || exit 1
+    fi
+  fi
+}
+
+nginx_remove_step() {
+  step "NGINX"
+  local file=$NGINX_DIR/sites-available/$SITE link=$NGINX_DIR/sites-enabled/$SITE gone=0
+  if ! sudo_ test -f "$file"; then
+    info "no $file: nothing to remove"
+    return 0
+  fi
+  sudo_ cat "$file" >"$TMP/site-live"
+  remove_server_blocks "$DOMAIN" "$P" <"$TMP/site-live" >"$TMP/site-new" 2>"$TMP/site-report"
+  indent <"$TMP/site-report"
+  if cmp -s "$TMP/site-live" "$TMP/site-new"; then
+    ok "$file has no server block for $DOMAIN"
+    return 0
+  fi
+
+  if ! grep -qE '^[[:space:]]*server[[:space:]]*\{' "$TMP/site-new"; then
+    info "No other server block is left in $file."
+    if confirm "Remove $file (kept in $BACKUP_ROOT/) and its link in sites-enabled/?"; then
+      if sudo_ test -L "$link" && [[ $(sudo_ readlink -f "$link") == "$(sudo_ readlink -f "$file")" ]]; then
+        srun rm "$link" # a link to the file being retired
+      fi
+      backup "$file" move
+      gone=1
+    fi
+  fi
+  if ((!gone)); then
+    put_file "$TMP/site-new" "$file" 0644 root root
+    [[ $PUT == replaced ]] || return 0
+  fi
+
+  if srun nginx -t; then
+    if confirm "Reload NGINX?"; then srun systemctl reload nginx; fi
+  else
+    warn "NGINX refuses the configuration; it still runs the previous one"
+    if confirm "Put the previous $file back?"; then
+      srun cp -a "$BACKUP_DIR$file" "$file"
+      if ((gone)) && ! sudo_ test -e "$link"; then srun ln -s "$file" "$link"; fi
+    fi
+  fi
+
+  if sudo_ test -d "/etc/letsencrypt/live/$DOMAIN"; then
+    info "The certificate /etc/letsencrypt/live/$DOMAIN is no longer used; certbot would keep renewing it."
+    if have certbot && confirm "Delete it with certbot delete --cert-name $DOMAIN?"; then
+      srun certbot delete --cert-name "$DOMAIN" || warn "certbot did not delete it"
+    fi
+  fi
+}
+
+loginproxy_remove_step() {
+  step "LoginProxy"
+  local cfg=$LOGINPROXY_CONFIG realm entries others
+  if ! id loginproxy &>/dev/null || ! sudo_ test -f "$cfg"; then
+    warn "LoginProxy isn't installed here (no user loginproxy, or no $cfg): nothing to remove"
+    return 0
+  fi
+  sudo_ cat "$cfg" >"$TMP/lp-live.yaml"
+  # The realm is the one this vault's scope names.
+  realm=$(awk -v key="sideband-$P:" '
+    /^[^ \t#]/ { sec = $0; sub(/:.*/, "", sec); inside = 0; next }
+    sec == "session_scopes" && /^[ \t]+[^ \t#]/ {
+      match($0, /^ */); l = RLENGTH; if (ind == "") ind = l
+      if (l == ind) { k = substr($0, l + 1); sub(/[ \t#].*/, "", k); inside = (k == key); next }
+      if (inside && $1 == "realm:") { print $2; exit }
+    }' "$TMP/lp-live.yaml" | tr -d '"'"'")
+  entries="session_scopes.sideband-$P applications.sideband-$P routes.sideband-$P"
+  if [[ -n $realm ]]; then
+    others=$(awk -v r="$realm" '$1 == "realm:" { v = $2; gsub(/["\047]/, "", v); if (v == r) c++ } END { print c + 0 }' "$TMP/lp-live.yaml")
+    if ((others > 1)); then
+      info "the realm $realm is also used by other session scopes: it stays"
+    else
+      info "The realm $realm is used by no other scope. Removing it from the configuration keeps its"
+      info "database (its accounts) in /var/lib/loginproxy; adding it back later restores them."
+      if confirm "Remove the realm $realm from $cfg too?"; then entries="realms.$realm $entries"; fi
+    fi
+  fi
+
+  remove_yaml "$entries" <"$TMP/lp-live.yaml" >"$TMP/lp-new.yaml" 2>"$TMP/lp-report"
+  indent <"$TMP/lp-report"
+  if cmp -s "$TMP/lp-live.yaml" "$TMP/lp-new.yaml"; then
+    ok "$cfg has no entries of this vault"
+    return 0
+  fi
+  diff -u --label "$cfg" --label "$cfg (new)" "$TMP/lp-live.yaml" "$TMP/lp-new.yaml" | indent || true
+  confirm "Remove these entries from $cfg? (It is checked with loginproxy -check first.)" || return 0
+  write_loginproxy "$cfg" "$TMP/lp-new.yaml" || return 0
+  warn "LoginProxy has no reload: restarting it briefly interrupts every application behind it."
+  if confirm "Check the configuration and restart LoginProxy now?"; then
+    as_user loginproxy loginproxy -check -config "$cfg" && srun systemctl restart loginproxy
+  else
+    info "Until LoginProxy restarts it keeps routing $DOMAIN to the vault's socket."
+  fi
+  info "Access tokens issued for sideband-$P stop working; revoke them to tidy up: loginproxyctl token list"
+}
+
+units_remove_step() {
+  step "Units"
+  local u
+  for u in "sideband-backup@$P.timer" "sideband@$P" "sideband-vaultdb@$P"; do
+    if unit_enabled "$u" || unit_active "$u"; then
+      if confirm "Stop and disable $u?"; then srun systemctl disable --now "$u"; fi
+    else
+      ok "$u is neither running nor enabled"
+    fi
+  done
+  systemctl reset-failed "sideband@$P" "sideband-vaultdb@$P" "sideband-backup@$P" 2>/dev/null || true
+}
+
+config_remove_step() {
+  step "Configuration"
+  local f
+  for f in "/etc/sideband/$P.toml" "/etc/sideband/$P.env"; do
+    if ! sudo_ test -e "$f"; then
+      ok "no $f"
+    elif unit_active "sideband@$P" || unit_active "sideband-vaultdb@$P"; then
+      warn "the vault still runs: $f stays"
+    elif confirm "Move $f to $BACKUP_ROOT/? (Its VaultDB port becomes free.)"; then
+      backup "$f" move
+    fi
+  done
+}
+
+cmd_remove_service() {
+  (($# == 1)) || usage
+  parse_host "$1"
+  preflight
+  remove_service_checks
+  last_backup_step
+  nginx_remove_step
+  loginproxy_remove_step
+  units_remove_step
+  config_remove_step
+  step "Done"
+  cat <<EOF
+   Kept: the vault /srv/sideband/$P and /var/lib/sideband/$P (state and backups).
+   Keep them as long as the project's knowledge matters. To serve the vault again:
+     ./quickstart.sh new-service $DOMAIN PORT
+EOF
+}
+
 main() {
   case ${1:-} in
   install)
@@ -823,6 +1099,10 @@ main() {
   new-service)
     shift
     cmd_new_service "$@"
+    ;;
+  remove-service)
+    shift
+    cmd_remove_service "$@"
     ;;
   -h | --help | help) usage 0 ;;
   *) usage ;;
