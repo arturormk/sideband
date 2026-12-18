@@ -11,7 +11,10 @@ Commands run as root unless they say otherwise.
 change: `./quickstart.sh install` (steps 1–2), then `./quickstart.sh new-service
 myproject.sideband.example.com 8765` for each vault (steps 3–8; it prints the certbot command
 of step 6 and the checks of step 7, to run from another computer). `./quickstart.sh remove-service
-myproject.sideband.example.com` retires a vault (see [Running it](#running-it)). This guide explains what it does.
+myproject.sideband.example.com` retires a vault (see [Running it](#running-it)). To update an
+installation, run `./quickstart.sh install --yes` again: it rebuilds and reinstalls without asking,
+still showing each change, keeping what it replaces, and restarting the running vaults when their
+programs changed; it doesn't undo permissions you changed on purpose. This guide explains what it does.
 
 The files referred to are in [`deploy/`](../deploy/). After a successful install, the
 [first trial](PLAN.md) starts: keep its log in [`trial/OBSERVATIONS.md`](trial/OBSERVATIONS.md).

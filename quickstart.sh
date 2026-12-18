@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Sideband quick start: the steps of docs/DEPLOYMENT.md as one script.
 #
-#   ./quickstart.sh install                 build Sideband, VaultDB and the web client, then
-#                                           install programs, folders and unit templates (steps 1-2)
+#   ./quickstart.sh install [--yes]         build Sideband, VaultDB and the web client, then
+#                                           install programs, folders and unit templates (steps 1-2).
+#                                           --yes: answer its questions yes, for reinstalling (it
+#                                           still shows each change and keeps what it replaces)
 #   ./quickstart.sh new-service HOST PORT   add a vault served at https://HOST, with VaultDB on
 #                                           127.0.0.1:PORT (steps 3-8). The project name is HOST's
 #                                           first label: deimpacto.sideband.example.com -> deimpacto
@@ -16,7 +18,7 @@
 #                                           itself, backups, recent warnings. Exits 1 on a problem
 #
 # Run it from the Sideband checkout as your own user: it uses sudo where root is needed. It
-# asks before every change, shows the difference before replacing a file, and keeps what it
+# asks before every change (install --yes: without asking), shows the difference before replacing a file, and keeps what it
 # replaces in /var/backups/sideband-quickstart/<time>/. It never deletes a vault or its state.
 # Running it again is safe: what is already in place is checked and left alone.
 #
@@ -36,6 +38,7 @@ LOGINPROXY_CONFIG=${LOGINPROXY_CONFIG:-/etc/loginproxy/loginproxy.yaml}
 NGINX_DIR=${NGINX_DIR:-/etc/nginx}
 BACKUP_ROOT=/var/backups/sideband-quickstart
 BACKUP_DIR=$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)
+YES=0 # install --yes
 
 if [[ -t 1 ]]; then
   B=$'\e[1m' RED=$'\e[31m' YEL=$'\e[33m' GRN=$'\e[32m' N=$'\e[0m'
@@ -60,9 +63,19 @@ usage() {
   exit "${1:-2}"
 }
 
-# confirm QUESTION: yes or no from the terminal; anything but yes is no.
+# confirm QUESTION [no]: yes or no from the terminal; anything but yes is no. With --yes the
+# answer is yes without asking, or no when the second argument is "no": a question about undoing
+# something that may have been done on purpose.
 confirm() {
   local a
+  if ((YES)); then
+    if [[ ${2:-} == no ]]; then
+      printf '   %s?%s %s %sno (--yes leaves it as it is)%s\n' "$B" "$N" "$1" "$B" "$N"
+      return 1
+    fi
+    printf '   %s?%s %s %syes (--yes)%s\n' "$B" "$N" "$1" "$B" "$N"
+    return 0
+  fi
   read -r -p "   ${B}?${N} $1 [y/N] " a </dev/tty || {
     echo
     return 1
@@ -128,7 +141,7 @@ check_perms() {
   have=$(sudo_ stat -c '%a %U %G' "$p")
   [[ $have == "$want" ]] && return 0
   warn "$p is $have; the guide has ${2} $3:$4"
-  if confirm "Set $p to mode $2, owner $3:$4? (Say no if you changed it on purpose, e.g. for isolated vaults.)"; then
+  if confirm "Set $p to mode $2, owner $3:$4? (Say no if you changed it on purpose, e.g. for isolated vaults.)" no; then
     srun chown "$3:$4" "$p"
     srun chmod "$2" "$p"
   fi
@@ -1641,7 +1654,13 @@ main() {
   case ${1:-} in
   install)
     shift
-    (($# == 0)) || usage
+    while (($#)); do
+      case $1 in
+      -y | --yes) YES=1 ;;
+      *) usage ;;
+      esac
+      shift
+    done
     cmd_install
     ;;
   new-service)
