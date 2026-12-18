@@ -465,6 +465,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 | Upgrade the web client | Replace `/usr/local/share/sideband/web`. No restart is needed: the page is read on every request. |
 | Upgrade VaultDB | Install the new binary, then `systemctl restart 'sideband-vaultdb@*'`. Sideband checks the version it supports when it starts. |
 | Stop one vault | `systemctl stop sideband@$P sideband-vaultdb@$P`. The vault stays a plain folder for Obsidian (C29). |
+| Rename a channel | Stop Sideband, replace the old name with the new in the configuration's `channels` if it is listed, then `sudo -u sideband sideband rename-channel --config /etc/sideband/$P.toml OLD NEW` (`--dry-run` first to see what would change) and start Sideband again. VaultDB stays running: the rename goes through it, moving the folder and rewriting links to it. If it stops part way, run it again to finish. Tell participants and agents the new name. |
 | Retire a vault | Stop and disable its three units, remove its LoginProxy entries and NGINX block, and keep `/srv/sideband/$P` and its backups as long as the project's knowledge matters. `quickstart.sh remove-service` does all of that, asking first. |
 
 ## Troubleshooting

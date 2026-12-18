@@ -8,6 +8,7 @@ socket (D11). Deployment: [`deploy/README.md`](../deploy/README.md).
 cargo build --release -p sideband
 sideband check --config sideband.toml     # parse the configuration, reach VaultDB
 sideband serve --config sideband.toml
+sideband rename-channel --config sideband.toml OLD NEW [--dry-run]   # server stopped (D16)
 cargo test -p sideband                    # integration tests need `vaultdb` on PATH (or VAULTDB=)
 ```
 
@@ -24,6 +25,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `posts` | Publishing (D8: channel lock, gapless seqs, one `batch` as the commit point, recovery) and reading from the sequence log. |
 | `uploads`, `files` | Drafts, `PUT` and tus uploads relayed to VaultDB; downloads with Sideband's type policy and protective headers (D9, D12). |
 | `channels` | Channels from `Channels/*/_channel.md` in the vault, kept current from `changes`; created, changed and archived by participants (D13). |
+| `rename` | Renaming a channel offline (`sideband rename-channel`, D16): VaultDB `move_note` of its folder, the properties naming it in `batch`es, the state in one transaction; repeatable, own writes recorded. |
 | `moves` | Moving a post, with its replies in its channel, to another channel: one `batch` under both channels' locks; the old places keep notes (D14). |
 | `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10). |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
@@ -42,7 +44,7 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `POST /api/me/handle` `{handle}` | Choose the handle, once. 409 `has_handle`, `handle_taken`. |
 | `GET /api/participants`, `GET /api/participants/{handle}` | The directory; a profile with its Markdown rendered. |
 | `GET /api/channels`, `GET /api/channels/{ch}` | Every channel the vault describes, archived ones too (configured ones first, then by name): `name`, `topic`, `description` (Markdown) and `description_html`, `archived`, `created`/`created_by`, `updated`/`updated_by`, `revision`, `last_seq`, `posts` (how many it holds; not the notes left where posts moved away). |
-| `POST /api/channels` `{name, topic?, description?}` | A new channel, by any participant (D13). The name is final: 1–64 of `a-z 0-9 - _`. 409 `channel_exists` (archived ones count). |
+| `POST /api/channels` `{name, topic?, description?}` | A new channel, by any participant (D13). The name is final here (an administrator renames offline, D16): 1–64 of `a-z 0-9 - _`. 409 `channel_exists` (archived ones count). |
 | `PATCH /api/channels/{ch}` `{revision, topic?, description?, archived?}` | Change the topic or description, archive the channel or bring it back. `revision`: the channel's as last seen; 409 `channel_changed` with `current` if it changed since. An archived channel stays readable; posts, drafts and scratchpad edits get 409 `archived`. |
 | `POST /api/posts/{id}/move` `{to}` | Move a post to another open channel, by any participant (D14). Its replies in its channel, and replies to those, go along, in order, at the next seqs of `to`; each keeps its id. Each old place becomes a note (`moved: {id, channel, seq, by, at}` when listed; a moved post has `moved_from`). → `{channel, moved: [{id, from_seq, seq, path}]}`. 409 `changed` if a post of the thread changed meanwhile (nothing moved), `archived`. |
 | `GET /api/posts?before=ID&limit=50&detail=` | Recent posts of every channel, newest first (by publication time); `before`: the id of the last post seen, for the next page. |

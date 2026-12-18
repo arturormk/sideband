@@ -7,8 +7,9 @@
 //!
 //! Any participant may create a channel, change its topic and description, and archive it or
 //! bring it back (D2: no permissions finer than the vault). An archived channel stays readable
-//! but takes no new posts or scratchpad edits. Nothing is deleted, and a name never changes:
-//! it is the folder every post of the channel lives in.
+//! but takes no new posts or scratchpad edits. Nothing is deleted, and participants never
+//! change a name: it is the folder every post of the channel lives in. An administrator can,
+//! with the server stopped (`sideband rename-channel`, D16, `rename`).
 
 use std::collections::BTreeMap;
 
@@ -245,7 +246,7 @@ pub struct NewChannel {
     pub description: String,
 }
 
-/// Create a channel. Its name is final.
+/// Create a channel. Its name is final here (an administrator may rename it offline, D16).
 pub async fn create(app: &App, m: &Member, i: NewChannel) -> ApiResult<Value> {
     let name = i.name.trim();
     check_channel(name).map_err(|_| {

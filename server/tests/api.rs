@@ -1655,3 +1655,255 @@ async fn settings_live_in_the_profile() {
         .json();
     assert_eq!(me["settings"], json!({ "theme": "dark", "language": "en" }));
 }
+
+#[tokio::test]
+async fn channels_are_renamed_offline() {
+    let Some(v) = vault("rename").await else {
+        return;
+    };
+    // A server whose follower doesn't run: its changes are followed after the rename.
+    let (app, _cursor) = sideband::start(config(&v, "state.sqlite")).await.unwrap();
+    let r = sideband::api::router(app.clone());
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "mall-a", "topic": "Mall A", "description": "Its *signage*." })),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let publish = |ch: &'static str, user: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                &format!("/api/channels/{ch}/posts"),
+                Some(user),
+                Some(body),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()["id"].as_str().unwrap().to_string()
+        }
+    };
+    let mv = |id: String, to: &'static str| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                &format!("/api/posts/{id}/move"),
+                Some(ARTURO),
+                Some(json!({ "to": to })),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+        }
+    };
+    // mall-a: 1 with a document, 2 a reply, 3 moved to general; general: 1 moved to mall-a (4).
+    let first = publish(
+        "mall-a",
+        ARTURO,
+        json!({ "body": "Screens.", "documents": [{ "name": "plan.md", "content": "# Plan" }] }),
+    )
+    .await;
+    publish(
+        "mall-a",
+        AGENT,
+        json!({ "body": "Seen.", "reply_to": first }),
+    )
+    .await;
+    let out = publish("mall-a", ARTURO, json!({ "body": "Not here." })).await;
+    let into = publish("general", AGENT, json!({ "body": "Belongs in mall-a." })).await;
+    mv(out.clone(), "general").await;
+    mv(into.clone(), "mall-a").await;
+    let x = call(
+        &r,
+        Method::PUT,
+        "/api/channels/mall-a/scratchpad",
+        Some(ARTURO),
+        Some(json!({ "heading": "Focus", "text": "screens" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let first_path = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{first}"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json()["path"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A note of someone else's linking to a post of the channel.
+    app.db
+        .write(
+            "create_note",
+            json!({ "path": "Notes/Malls.md",
+                    "body": format!("See [[{}]].\n", first_path.trim_end_matches(".md")) }),
+        )
+        .await
+        .unwrap();
+    drop(r);
+    drop(app);
+
+    let cfg = config(&v, "state.sqlite");
+    let opts = sideband::rename::Options::default();
+    let rename = |old: &'static str, new: &'static str, opts| {
+        let cfg = cfg.clone();
+        async move { sideband::rename::rename_channel(&cfg, old, new, opts).await }
+    };
+    // Refused: a taken name, a bad one, a missing channel, a configured one.
+    assert!(rename("mall-a", "general", opts).await.is_err());
+    assert!(rename("mall-a", "Mall B", opts).await.is_err());
+    assert!(rename("nowhere", "mall-b", opts).await.is_err());
+    assert!(rename("general", "lobby", opts).await.is_err());
+    // A dry run changes nothing.
+    let dry = sideband::rename::Options {
+        dry_run: true,
+        ..opts
+    };
+    let lines = rename("mall-a", "mall-b", dry).await.unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("would change properties in")),
+        "{lines:?}"
+    );
+    assert!(v.dir.join("vault/Channels/mall-a/_channel.md").exists());
+
+    let lines = rename("mall-a", "mall-b", opts).await.unwrap();
+    assert!(
+        lines.last().unwrap().contains("renamed mall-a to mall-b"),
+        "{lines:?}"
+    );
+    assert!(!v.dir.join("vault/Channels/mall-a").exists());
+    // Once is enough: nothing names mall-a any more.
+    assert!(rename("mall-a", "mall-b", opts).await.is_err());
+
+    // The server again, now following the changes made meanwhile.
+    let (app, r) = server(&v, "state.sqlite").await;
+    let mut ev = app.events.subscribe();
+    let get = |uri: String| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(ARTURO), None).await.json() }
+    };
+    let chans: Vec<String> = get("/api/channels".into()).await["channels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["name"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(chans, ["general", "mall-b"]);
+    let c = get("/api/channels/mall-b".into()).await;
+    assert_eq!(
+        (c["topic"].as_str(), c["description"].as_str()),
+        (Some("Mall A"), Some("Its *signage*."))
+    );
+    assert_eq!(c["last_seq"], 4);
+    assert_eq!(c["posts"], 3);
+
+    let posts = get("/api/channels/mall-b/posts".into()).await;
+    let seqs: Vec<(i64, bool)> = posts["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            assert_eq!(p["channel"], "mall-b");
+            (
+                p["seq"].as_i64().unwrap(),
+                p.get("moved").is_some_and(|m| !m.is_null()),
+            )
+        })
+        .collect();
+    assert_eq!(seqs, [(1, false), (2, false), (3, true), (4, false)]);
+    let p = get(format!("/api/posts/{first}")).await;
+    assert!(
+        p["path"]
+            .as_str()
+            .unwrap()
+            .starts_with("Channels/mall-b/Posts/"),
+        "{p}"
+    );
+    let att = p["attachments"][0]["path"].as_str().unwrap();
+    assert!(att.starts_with("Channels/mall-b/Documents/"), "{att}");
+    let f = call(
+        &r,
+        Method::GET,
+        &format!("/files/{att}"),
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(f.status, 200);
+    // Where posts came from and went.
+    assert_eq!(
+        get(format!("/api/posts/{into}")).await["moved_from"]["channel"],
+        "general"
+    );
+    assert_eq!(
+        get(format!("/api/posts/{out}")).await["moved_from"]["channel"],
+        "mall-b"
+    );
+    let g = get("/api/channels/general/posts".into()).await;
+    let stub = g["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p.get("moved").is_some_and(|m| !m.is_null()))
+        .unwrap()
+        .clone();
+    assert_eq!(stub["moved"]["channel"], "mall-b", "{stub}");
+    // The scratchpad, and the link from elsewhere.
+    let s = get("/api/channels/mall-b/scratchpad".into()).await;
+    assert_eq!(s["scratchpads"][0]["entries"][0]["heading"], "Focus", "{s}");
+    let note = app
+        .db
+        .call(
+            "read_note",
+            json!({ "path": "Notes/Malls.md", "part": "all" }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        note["content"]
+            .as_str()
+            .unwrap()
+            .contains("[[Channels/mall-b/Posts/"),
+        "{note}"
+    );
+    // Posts go on from the last seq.
+    let n = publish_to(&r, "mall-b").await;
+    assert_eq!(get(format!("/api/posts/{n}")).await["seq"], 5);
+
+    // The rename's own writes are not taken for edits made outside Sideband.
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(Event::External { path, .. }) = ev.recv().await {
+                return path;
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+}
+
+async fn publish_to(r: &Router, ch: &str) -> String {
+    let x = call(
+        r,
+        Method::POST,
+        &format!("/api/channels/{ch}/posts"),
+        Some(ARTURO),
+        Some(json!({ "body": "After the rename." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    x.json()["id"].as_str().unwrap().to_string()
+}

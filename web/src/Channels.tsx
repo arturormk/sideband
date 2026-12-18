@@ -1,5 +1,6 @@
 // Channels (D13): any participant makes one, changes its topic and description, archives it or
-// brings it back. A name is final: it is the folder the channel's posts live in. A change made
+// brings it back. A name is final here: it is the folder the channel's posts live in (an administrator can
+// rename it offline, D16). A change made
 // elsewhere since you opened the form is shown, never overwritten.
 import { useState, type FormEvent } from 'react'
 import { api, ApiError, type Channel, type Kind } from './api'

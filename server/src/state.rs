@@ -492,6 +492,16 @@ impl State {
         Ok(())
     }
 
+    /// A write already made, with the revision it returned (one not marked in flight first:
+    /// `sideband rename-channel`, with the server stopped).
+    pub fn own_write(&self, path: &str, revision: &str, at: &str) -> anyhow::Result<()> {
+        self.c().execute(
+            "INSERT INTO own_writes(path, revision, at) VALUES (?1, ?2, ?3)",
+            params![path, revision, at],
+        )?;
+        Ok(())
+    }
+
     /// The write failed for certain: forget it.
     pub fn write_abandoned(&self, path: &str) -> anyhow::Result<()> {
         self.c().execute(
@@ -545,6 +555,69 @@ impl State {
         let mut st = c.prepare("SELECT path FROM own_writes WHERE revision IS NULL")?;
         let rows = st.query_map([], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    // --- renaming a channel (offline) ---------------------------------------
+
+    /// Uploads still open (bytes on their way) to a path under `prefix`.
+    pub fn open_uploads_under(&self, prefix: &str) -> anyhow::Result<i64> {
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM uploads
+             WHERE status = 'open' AND substr(path, 1, length(?1)) = ?1",
+            [prefix],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// What `rename_channel` would change: posts in the log, drafts, their files and uploads.
+    pub fn channel_rows(&self, channel: &str, prefix: &str) -> anyhow::Result<[i64; 4]> {
+        let c = self.c();
+        let n = |sql: &str, v: &str| c.query_row(sql, [v], |r| r.get::<_, i64>(0));
+        Ok([
+            n("SELECT COUNT(*) FROM posts WHERE channel = ?1", channel)?,
+            n("SELECT COUNT(*) FROM drafts WHERE channel = ?1", channel)?,
+            n(
+                "SELECT COUNT(*) FROM draft_files WHERE substr(path, 1, length(?1)) = ?1",
+                prefix,
+            )?,
+            n(
+                "SELECT COUNT(*) FROM uploads WHERE substr(path, 1, length(?1)) = ?1",
+                prefix,
+            )?,
+        ])
+    }
+
+    /// A channel renamed in the sequence log, drafts, draft files and uploads: its name, and
+    /// `old_prefix` → `new_prefix` at the start of paths. One transaction. Returns the rows
+    /// changed, as `channel_rows`.
+    pub fn rename_channel(
+        &self,
+        old: &str,
+        new: &str,
+        old_prefix: &str,
+        new_prefix: &str,
+    ) -> anyhow::Result<[usize; 4]> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let path = |table: &str| {
+            format!(
+                "UPDATE {table} SET path = ?2 || substr(path, length(?1) + 1)
+                 WHERE substr(path, 1, length(?1)) = ?1"
+            )
+        };
+        let posts = tx.execute(
+            "UPDATE posts SET channel = ?2, path = ?4 || substr(path, length(?3) + 1)
+             WHERE channel = ?1",
+            params![old, new, old_prefix, new_prefix],
+        )?;
+        let drafts = tx.execute(
+            "UPDATE drafts SET channel = ?2 WHERE channel = ?1",
+            params![old, new],
+        )?;
+        let files = tx.execute(&path("draft_files"), params![old_prefix, new_prefix])?;
+        let uploads = tx.execute(&path("uploads"), params![old_prefix, new_prefix])?;
+        tx.commit()?;
+        Ok([posts, drafts, files, uploads])
     }
 
     // --- meta -------------------------------------------------------------

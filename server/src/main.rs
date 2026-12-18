@@ -39,6 +39,22 @@ enum Cmd {
         #[arg(long)]
         to: PathBuf,
     },
+    /// Rename a channel, with the server stopped: its folder, links to its files, the
+    /// properties naming it, and Sideband's state. Run it again to finish one cut short.
+    RenameChannel {
+        #[arg(long, short)]
+        config: PathBuf,
+        /// The channel's name now.
+        old: String,
+        /// Its new name.
+        new: String,
+        /// Report what would change; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Move even if some links to the channel's files can't be rewritten exactly.
+        #[arg(long)]
+        allow_unfixed_links: bool,
+    },
 }
 
 #[tokio::main]
@@ -68,6 +84,29 @@ async fn main() -> anyhow::Result<()> {
             let cfg = Config::load(&config)?;
             sideband::state::State::backup(&cfg.server.state, &to)?;
             println!("{}", to.display());
+            Ok(())
+        }
+        Cmd::RenameChannel {
+            config,
+            old,
+            new,
+            dry_run,
+            allow_unfixed_links,
+        } => {
+            let cfg = Config::load(&config)?;
+            // The server's lock: no Sideband may be running on this state.
+            let _lock = lock_state(&cfg.server.state).map_err(|e| {
+                e.context(
+                    "stop the server before renaming a channel (systemctl stop sideband@PROJECT)",
+                )
+            })?;
+            let opts = sideband::rename::Options {
+                dry_run,
+                allow_unfixed_links,
+            };
+            for line in sideband::rename::rename_channel(&cfg, &old, &new, opts).await? {
+                println!("{line}");
+            }
             Ok(())
         }
     }
