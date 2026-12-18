@@ -454,7 +454,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 |---|---|
 | Logs of one vault | `journalctl -u sideband@$P -u sideband-vaultdb@$P`. VaultDB reports crash recovery there. |
 | All vaults at a glance | `./quickstart.sh list-services`: host, port, HTTPS, units, last backup, realm, and what is missing. Or `systemctl list-units 'sideband*'`. |
-| Check one vault | `./quickstart.sh status-service $P.sideband.example.com`: configuration, folders and modes, services, socket, LoginProxy entries, NGINX and certificate, the site from the server, backups, warnings of the last 24 hours. Exits 1 on a problem. |
+| Check one vault | `./quickstart.sh status-service $P.sideband.example.com`: configuration, folders and modes, services, socket, LoginProxy entries, NGINX (that its `upstream loginproxy` is where LoginProxy listens) and certificate, the site from the server, backups, warnings of the last 24 hours. Exits 1 on a problem. |
 | Upgrade Sideband | Install the new binary, then `systemctl restart 'sideband@*'`. At startup each finishes any publication a crash interrupted. |
 | Upgrade the web client | Replace `/usr/local/share/sideband/web`. No restart is needed: the page is read on every request. |
 | Upgrade VaultDB | Install the new binary, then `systemctl restart 'sideband-vaultdb@*'`. Sideband checks the version it supports when it starts. |
@@ -465,6 +465,7 @@ from the vault. Unpublished drafts and unfinished uploads are not backed up.
 
 | Symptom | Likely cause |
 |---|---|
+| `502 Bad Gateway` from NGINX, whose `error.log` says `connect() to unix:/run/loginproxy/proxy.sock failed` | NGINX's `upstream loginproxy` isn't where LoginProxy listens: compare it with `server.listen` in `loginproxy.yaml` (LoginProxy's example listens on `127.0.0.1:9000`). Either set `listen: "unix:/run/loginproxy/proxy.sock"` and `socket_mode: "0660"` (removing `trusted_ingress`), add NGINX's user to the `loginproxy` group and restart LoginProxy, then reload NGINX; or point the upstream at LoginProxy's TCP address. With `connect() … failed (13: Permission denied)`, NGINX's user isn't in the `loginproxy` group. `status-service` checks both. |
 | `502 Bad Gateway` from LoginProxy | That vault's Sideband isn't running, or LoginProxy can't open the socket. Check that `loginproxy` is in the `sideband` group (`id loginproxy`), that LoginProxy was restarted after `usermod`, and that the route's upstream names the right project. |
 | Signing in or out answers 400 "login (or logout) is handled by LoginProxy" | The `endpoints` of the application are missing from LoginProxy's configuration, so it forwards the form without signing in. |
 | Every page redirects to `/login`, even after signing in | The scope's cookie doesn't stick. The site must be HTTPS, and the cookie is host-only: use exactly the host name NGINX serves. |

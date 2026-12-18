@@ -1383,6 +1383,97 @@ status_loginproxy() {
   fi
 }
 
+# loginproxy_listen < CONFIG: LoginProxy's server.listen ("unix:/path" or "host:port").
+loginproxy_listen() {
+  awk '
+  /^[^ \t#]/ { sec = $0; sub(/:.*/, "", sec); next }
+  sec == "server" && $1 == "listen:" { v = $2; gsub(/^["\047]|["\047]$/, "", v); print v; exit }'
+}
+
+# nginx_upstream NAME < NGINX'S CONFIGURATION (nginx -T): the servers of upstream NAME.
+nginx_upstream() {
+  awk -v name="$1" '
+  { code = $0; sub(/#.*/, "", code) }
+  !inup && code ~ ("^[ \t]*upstream[ \t]+" name "[ \t]*[{]") { inup = 1; next }
+  inup && code ~ /[}]/ { inup = 0; next }
+  inup && code ~ /^[ \t]*server[ \t]/ { s = code; sub(/^[ \t]*server[ \t]+/, "", s); sub(/[ \t;].*/, "", s); print s }'
+}
+
+# group_ids PID: the supplementary group ids of a process.
+group_ids() { sed -n 's/^Groups:[[:space:]]*//p' "/proc/$1/status" 2>/dev/null | tr -s ' \t' '\n'; }
+
+# Does NGINX send requests where LoginProxy listens, and can it open LoginProxy's socket?
+status_upstream() {
+  local conf=$TMP/nginx-T name listen target ok_target=0 dir gid group wuser pid
+  local -a targets
+  if ! sudo_ nginx -T >"$conf" 2>/dev/null; then
+    bad "nginx -T fails: can't see which upstream NGINX sends requests to"
+    return 0
+  fi
+  # The upstream that LoginProxy's snippet proxies to (proxy_pass http://NAME;).
+  name=$(sed -n 's/^[[:space:]]*proxy_pass[[:space:]]\{1,\}https\{0,1\}:\/\/\([A-Za-z0-9_.-]*\)[[:space:]]*;.*/\1/p' \
+    "$NGINX_DIR/snippets/loginproxy-common.conf" 2>/dev/null | head -n1)
+  name=${name:-loginproxy}
+  mapfile -t targets < <(nginx_upstream "$name" <"$conf")
+  if ((${#targets[@]} == 0)); then
+    bad "NGINX has no 'upstream $name' (LoginProxy's deploy/nginx/loginproxy.conf defines it)"
+    return 0
+  fi
+  if ! sudo_ test -f "$LOGINPROXY_CONFIG"; then
+    info "NGINX's upstream $name: ${targets[*]} (no $LOGINPROXY_CONFIG to compare with)"
+    return 0
+  fi
+  listen=$(sudo_ cat "$LOGINPROXY_CONFIG" | loginproxy_listen)
+  if [[ -z $listen ]]; then
+    bad "no server.listen in $LOGINPROXY_CONFIG"
+    return 0
+  fi
+  for target in "${targets[@]}"; do
+    if [[ $target == "$listen" ]]; then
+      ok_target=1
+    elif [[ $listen != unix:* && $target != unix:* && ${target##*:} == "${listen##*:}" &&
+      ${listen%:*} =~ ^(|0\.0\.0\.0|\[::\])$ ]]; then
+      ok_target=1 # LoginProxy listens on every address, so on this one too
+    else
+      bad "NGINX's upstream $name sends to $target, but LoginProxy listens on $listen: every request is a 502"
+    fi
+  done
+  ((ok_target)) || return 0
+  if [[ ${targets[*]} == "$listen" ]]; then
+    good "NGINX's upstream $name sends to $listen, where LoginProxy listens"
+  else
+    good "NGINX's upstream $name sends to ${targets[*]}; LoginProxy listens on $listen"
+  fi
+
+  if [[ $listen != unix:* ]]; then
+    if [[ ${listen%:*} =~ ^(|0\.0\.0\.0|\[::\])$ ]]; then
+      info "LoginProxy listens on every address: only its trusted_ingress keeps other machines out"
+    fi
+    info "LoginProxy listens on TCP: any local user can connect to it; a socket is safer (DEPLOYMENT.md)"
+    return 0
+  fi
+  if ! sudo_ test -S "${listen#unix:}"; then
+    bad "LoginProxy's socket ${listen#unix:} doesn't exist: is LoginProxy running with this configuration?"
+    return 0
+  fi
+  # The workers open the socket: they need the group of its folder (and of the socket).
+  dir=$(dirname "${listen#unix:}")
+  gid=$(sudo_ stat -c '%g' "$dir")
+  group=$(getent group "$gid" | cut -d: -f1)
+  wuser=$(sed -n 's/^[[:space:]]*user[[:space:]]\{1,\}\([^[:space:];]*\).*/\1/p' "$conf" | head -n1)
+  wuser=${wuser:-www-data}
+  if ! id -nG "$wuser" 2>/dev/null | tr ' ' '\n' | grep -qx "${group:-$gid}"; then
+    bad "NGINX's user $wuser isn't in the group ${group:-$gid} of $dir: sudo usermod -aG ${group:-$gid} $wuser, then reload NGINX"
+    return 0
+  fi
+  pid=$(pgrep -u "$wuser" -f 'nginx: worker process' | head -n1 || true)
+  if [[ -n $pid ]] && ! group_ids "$pid" | grep -qx "$gid"; then
+    bad "NGINX's workers started before $wuser joined the group ${group:-$gid}: reload NGINX"
+  else
+    good "NGINX's workers ($wuser) can open ${listen#unix:} (group ${group:-$gid})"
+  fi
+}
+
 status_nginx() {
   step "NGINX"
   local -a files
@@ -1393,6 +1484,7 @@ status_nginx() {
   fi
   if unit_active nginx; then good "nginx is active"; else bad "nginx is not running"; fi
   if sudo_ nginx -t -q 2>/dev/null; then good "nginx -t passes"; else bad "nginx -t fails: run sudo nginx -t"; fi
+  status_upstream
   mapfile -t files < <(sudo_ find "$NGINX_DIR/sites-available" "$NGINX_DIR/conf.d" -maxdepth 1 -type f 2>/dev/null)
   TLS=http
   for f in "${files[@]}"; do
