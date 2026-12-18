@@ -1366,6 +1366,141 @@ button.edited {
   margin: 0;
 }
 
+/* A channel's own properties and its map (D23). */
+.properties {
+  grid-template-columns: minmax(5rem, max-content) 1fr;
+}
+.properties .prop {
+  display: contents;
+}
+.properties dt {
+  overflow-wrap: anywhere;
+}
+.properties dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prop-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.prop-value button.find {
+  margin-left: 0.25rem;
+  padding: 0 0.3rem;
+  opacity: 0;
+}
+.prop-value:hover button.find,
+.prop-value button.find:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .prop-value button.find {
+    opacity: 1;
+  }
+}
+.prop-fixed {
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.prop-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) auto minmax(8rem, 2fr) auto;
+  gap: 0.4rem;
+  align-items: start;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.prop-row select,
+.channel-find input,
+.map-find input {
+  font: inherit;
+  font-size: 0.875rem;
+}
+.prop-row select {
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 4px;
+  padding: 0.45rem 0.3rem;
+}
+.prop-row .remove {
+  font-size: 1.1rem;
+  padding: 0.3rem 0.5rem;
+}
+.prop-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+.prop-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+button.chip,
+.chip {
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+}
+.channel-map {
+  display: grid;
+  gap: 0.5rem;
+}
+.map-view {
+  aspect-ratio: 1;
+  width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+  background: var(--wash);
+  z-index: 0;
+}
+.map-view .map-marker {
+  stroke: #fff;
+  fill: var(--person);
+  fill-opacity: 1;
+}
+.map-where {
+  font-size: 0.875rem;
+  color: var(--muted);
+}
+.map-where .coords {
+  font-variant-numeric: tabular-nums;
+}
+.map-find {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+}
+.map-find input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+}
+.channel-find {
+  display: grid;
+  gap: 0.3rem;
+  margin-bottom: 0.2rem;
+}
+.channel-find input {
+  padding: 0.25rem 0.5rem;
+}
+.channel-find .chip {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.8125rem;
+  padding: 0 0 0 0.5rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rail-none {
+  font-size: 0.875rem;
+}
+
 /* Moved posts: the note where one was, and where one came from. */
 .post.moved-note .post-main {
   color: var(--muted);

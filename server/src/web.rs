@@ -21,10 +21,13 @@ fn nonce() -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
 }
 
-pub fn page_csp(nonce: &str) -> String {
+/// The page's CSP. `tiles`: the origin of channel maps' tiles (D23), the only other place
+/// the page may load from.
+pub fn page_csp(nonce: &str, tiles: Option<&str>) -> String {
+    let tiles = tiles.map(|t| format!(" {t}")).unwrap_or_default();
     format!(
         "default-src 'self'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self'; \
-         img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; \
+         img-src 'self' data: blob:{tiles}; media-src 'self' blob:; frame-src 'self'; object-src 'none'; \
          base-uri 'none'; form-action 'self'; frame-ancestors 'none'; worker-src 'none'"
     )
 }
@@ -75,7 +78,7 @@ pub async fn index(State(app): State<Shared>) -> Response {
         HeaderValue::from_static("same-origin"),
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
-    if let Ok(v) = HeaderValue::from_str(&page_csp(&n)) {
+    if let Ok(v) = HeaderValue::from_str(&page_csp(&n, app.cfg.maps.origin().as_deref())) {
         h.insert(header::CONTENT_SECURITY_POLICY, v);
     }
     r

@@ -12,9 +12,79 @@ pub struct Config {
     pub server: ServerConfig,
     #[serde(default)]
     pub limits: Limits,
+    /// Channel maps (D23).
+    #[serde(default)]
+    pub maps: MapsConfig,
     /// Development only: also listen on loopback TCP, with every request given this identity.
     #[serde(default)]
     pub dev: Option<DevConfig>,
+}
+
+/// Where channel maps (`geo`, D23) get their tiles. Viewers' browsers fetch them directly, so
+/// the tile server learns which places they look at.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MapsConfig {
+    /// A tile URL with `{z}`, `{x}` and `{y}`; empty turns maps off. The page's CSP allows
+    /// images from its origin.
+    pub tiles: String,
+    /// Shown on every map, as the tile server's terms ask.
+    pub attribution: String,
+    /// Where the attribution links to; empty for none.
+    pub attribution_url: String,
+    /// The tile server's highest zoom level (at most 19).
+    pub max_zoom: u8,
+}
+
+impl Default for MapsConfig {
+    fn default() -> Self {
+        MapsConfig {
+            tiles: "https://tile.openstreetmap.org/{z}/{x}/{y}.png".into(),
+            attribution: "© OpenStreetMap contributors".into(),
+            attribution_url: "https://www.openstreetmap.org/copyright".into(),
+            max_zoom: 19,
+        }
+    }
+}
+
+impl MapsConfig {
+    /// The tiles' origin (`https://tile.openstreetmap.org`), None when maps are off.
+    pub fn origin(&self) -> Option<String> {
+        if self.tiles.is_empty() {
+            return None;
+        }
+        let u = url::Url::parse(&self.tiles).ok()?;
+        Some(u.origin().ascii_serialization())
+    }
+
+    fn check(&self) -> anyhow::Result<()> {
+        if self.max_zoom > 19 {
+            bail!("[maps] max_zoom: at most 19");
+        }
+        if self.tiles.is_empty() {
+            return Ok(());
+        }
+        let u = url::Url::parse(&self.tiles).context("[maps] tiles: a URL")?;
+        if !matches!(u.scheme(), "https" | "http") || u.host_str().is_none() {
+            bail!("[maps] tiles: an http(s) URL");
+        }
+        for p in ["{z}", "{x}", "{y}"] {
+            if !self.tiles.contains(p) {
+                bail!("[maps] tiles: needs {p}");
+            }
+        }
+        let bad = |c: char| c.is_control() || c.is_whitespace() || "'\";\"".contains(c);
+        if self.tiles.chars().any(bad) || self.tiles.contains("{s}") {
+            bail!("[maps] tiles: one host (no {{s}}), no spaces or quotes");
+        }
+        if !self.attribution_url.is_empty() {
+            let a = url::Url::parse(&self.attribution_url).context("[maps] attribution_url")?;
+            if !matches!(a.scheme(), "https" | "http") {
+                bail!("[maps] attribution_url: an http(s) URL");
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Where VaultDB is and how to get its token (D5, PLAN.md §2.4).
@@ -110,6 +180,7 @@ impl Config {
             _ => bail!("[vaultdb] needs exactly one of token_file and token_command"),
         }
         self.socket_mode()?;
+        self.maps.check()?;
         if self.server.channels.is_empty() {
             bail!("[server] channels: at least one");
         }
@@ -156,6 +227,36 @@ mod tests {
         cfg.check().unwrap();
         assert_eq!(cfg.socket_mode().unwrap(), 0o660);
         assert!(cfg.dev.is_none());
+        assert_eq!(
+            cfg.maps.origin().as_deref(),
+            Some("https://tile.openstreetmap.org")
+        );
+    }
+
+    #[test]
+    fn map_tiles_are_checked() {
+        let t = |maps: &str| {
+            let text = format!(
+                "[vaultdb]\nurl = \"http://127.0.0.1:1\"\ntoken_file = \"t\"\n\
+                 [server]\nsocket = \"s\"\nstate = \"st\"\n[maps]\n{maps}\n"
+            );
+            toml::from_str::<Config>(&text).unwrap()
+        };
+        let off = t("tiles = \"\"");
+        assert!(off.check().is_ok());
+        assert_eq!(off.maps.origin(), None);
+        let own = t("tiles = \"http://127.0.0.1:8080/tiles/{z}/{x}/{y}.png\"");
+        assert!(own.check().is_ok());
+        assert_eq!(own.maps.origin().as_deref(), Some("http://127.0.0.1:8080"));
+        for bad in [
+            "tiles = \"https://tile.example/{z}/{x}.png\"",
+            "tiles = \"https://{s}.tile.example/{z}/{x}/{y}.png\"",
+            "tiles = \"ftp://tile.example/{z}/{x}/{y}.png\"",
+            "tiles = \"https://tile.example/{z}/{x}/{y}.png; img-src *\"",
+            "max_zoom = 22",
+        ] {
+            assert!(t(bad).check().is_err(), "{bad}");
+        }
     }
 
     #[test]

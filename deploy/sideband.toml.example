@@ -30,6 +30,15 @@ draft_hours = 24
 max_body_bytes = 1048576
 channel_changes_per_minute = 10
 
+# Channel maps (D23): viewers' browsers fetch tiles from here, so the tile server learns which
+# places they look at. The page's CSP allows images from this origin only. tiles = "" turns
+# maps off; a private vault may point at its own tile server.
+[maps]
+tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+attribution = "© OpenStreetMap contributors"
+attribution_url = "https://www.openstreetmap.org/copyright"
+max_zoom = 19
+
 # Development only, never on the Internet-facing host:
 # [dev]
 # listen = "127.0.0.1:8822"

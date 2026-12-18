@@ -162,6 +162,11 @@ The port must differ from every other vault's, and appears in both files: as
   channel.
 - `[limits]`: posts, scratchpad edits and channel changes per minute and participant, how
   many hours an unpublished draft keeps its uploads, and the largest post body.
+- `[maps]`: where channel maps get their tiles (D23), OpenStreetMap's by default. Each
+  viewer's browser fetches them directly, so the tile server sees their address and the places
+  they look at, and OpenStreetMap's tile policy asks for light use (a Sideband vault is). For a
+  private vault, set `tiles` to your own tile server (one host, `{z}`, `{x}`, `{y}`; the
+  page's CSP allows images from it) or to `""` to turn maps off.
 
 Never add a `[dev]` section on this server: a dev listener makes every request on it act as
 one user, with no sign-in.

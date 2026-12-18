@@ -10,6 +10,10 @@
 //! but takes no new posts or scratchpad edits. Nothing is deleted, and participants never
 //! change a name: it is the folder every post of the channel lives in. An administrator can,
 //! with the server stopped (`sideband rename-channel`, D16, `rename`).
+//!
+//! Its other frontmatter properties are the channel's own (D23): any participant sets and
+//! removes them, and Sideband gives them no meaning beyond showing and finding them. `geo:
+//! [lat, lon, zoom]` is the one Sideband reads: the channel's map.
 
 use std::collections::BTreeMap;
 
@@ -26,6 +30,30 @@ pub const TYPE: &str = "sideband-channel";
 const TOPIC_MAX: usize = 200;
 /// A description is at most this many bytes of Markdown.
 const DESCRIPTION_MAX: usize = 16 * 1024;
+/// Sideband's own properties of `_channel.md`: never a channel's own (D23).
+pub const OWN_KEYS: &[&str] = &[
+    "type",
+    "name",
+    "topic",
+    "archived",
+    "created",
+    "created_by",
+    "updated",
+    "updated_by",
+    "renamed_from",
+    "renamed",
+    "geo",
+];
+/// A property's key is at most this many characters.
+const KEY_MAX: usize = 64;
+/// A text value is one line of at most this many characters.
+const VALUE_MAX: usize = 1000;
+/// A list has at most this many items.
+const LIST_MAX: usize = 100;
+/// A channel has at most this many properties of its own.
+const PROPERTIES_MAX: usize = 100;
+/// Zoom levels of a map.
+const ZOOM_MAX: u8 = 19;
 
 #[derive(Debug, Clone)]
 pub struct Channel {
@@ -38,6 +66,63 @@ pub struct Channel {
     pub updated: Option<String>,
     pub updated_by: Option<String>,
     pub revision: String,
+    /// The channel's own properties (D23), as VaultDB returns them: text as written, lists as
+    /// arrays, maps as objects.
+    pub properties: serde_json::Map<String, Value>,
+    /// Its map, when `geo` is well formed (otherwise `geo` is among `properties`, to be seen).
+    pub geo: Option<Geo>,
+}
+
+/// A channel's map (D23): where its centre is and how near.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Geo {
+    pub lat: f64,
+    pub lon: f64,
+    pub zoom: u8,
+}
+
+impl Geo {
+    /// Checked and normalised: latitude −90…90, longitude wrapped into −180…180, at most 6
+    /// decimals (about 10 cm), zoom 0…19.
+    pub fn new(lat: f64, lon: f64, zoom: f64) -> Option<Geo> {
+        if !(lat.is_finite() && lon.is_finite() && zoom.is_finite()) {
+            return None;
+        }
+        if !(-90.0..=90.0).contains(&lat) || zoom.fract() != 0.0 || !(0.0..=19.0).contains(&zoom) {
+            return None;
+        }
+        let mut lon = (lon + 180.0).rem_euclid(360.0) - 180.0;
+        let round = |v: f64| (v * 1e6).round() / 1e6;
+        lon = round(lon);
+        if lon == 180.0 {
+            lon = -180.0;
+        }
+        Some(Geo {
+            lat: round(lat),
+            lon: if lon == 0.0 { 0.0 } else { lon },
+            zoom: (zoom as u8).min(ZOOM_MAX),
+        })
+    }
+
+    /// From the property as VaultDB returns it: a list of three numbers written as text.
+    fn from_property(v: &Value) -> Option<Geo> {
+        let a = v.as_array().filter(|a| a.len() == 3)?;
+        let n = |v: &Value| match v {
+            Value::String(s) => s.trim().parse::<f64>().ok(),
+            Value::Number(n) => n.as_f64(),
+            _ => None,
+        };
+        let (lat, lon, zoom) = (n(&a[0])?, n(&a[1])?, n(&a[2])?);
+        // As written, or it isn't a map: a longitude of 190 is a mistake, not −170.
+        if !(-180.0..=180.0).contains(&lon) {
+            return None;
+        }
+        Geo::new(lat, lon, zoom)
+    }
+
+    pub fn to_json(self) -> Value {
+        json!([self.lat, self.lon, self.zoom])
+    }
 }
 
 /// The channels described in the vault, by name.
@@ -90,6 +175,16 @@ fn from_note(n: &Value) -> Option<Channel> {
         tracing::warn!("{path}: name {other:?} differs from its folder; the folder's name counts");
     }
     let s = |k: &str| p[k].as_str().map(str::to_string).filter(|v| !v.is_empty());
+    let geo = Geo::from_property(&p["geo"]);
+    let properties = p
+        .as_object()
+        .map(|o| {
+            o.iter()
+                .filter(|(k, _)| !OWN_KEYS.contains(&k.as_str()) || (*k == "geo" && geo.is_none()))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
     // Properties come back as text as written: `archived: true` is "true".
     let archived = match &p["archived"] {
         Value::Bool(b) => *b,
@@ -106,6 +201,8 @@ fn from_note(n: &Value) -> Option<Channel> {
         updated: s("updated"),
         updated_by: s("updated_by"),
         revision: n["revision"].as_str().unwrap_or_default().to_string(),
+        properties,
+        geo,
     })
 }
 
@@ -181,14 +278,100 @@ fn to_json(app: &App, c: &Channel) -> ApiResult<Value> {
         "updated": c.updated,
         "updated_by": c.updated_by,
         "revision": c.revision,
+        "properties": c.properties,
+        "geo": c.geo.map(Geo::to_json),
         "last_seq": app.st.last_seq(&c.name)?,
         "posts": app.st.post_count(&c.name)?,
     }))
 }
 
-/// Every channel, archived ones too: the configured ones in their order, then the rest by name.
-pub fn list(app: &App) -> ApiResult<Value> {
+/// What `GET /api/channels` looks for (D23): `q`, words that must each be in the name, topic,
+/// description or a property's value (any case); `prop=key:value`, a property with that value
+/// (any case; for a list, one of its items), or `prop=key`, one that is set. All must match.
+#[derive(Debug, Default)]
+pub struct Search {
+    pub words: Vec<String>,
+    pub props: Vec<(String, Option<String>)>,
+}
+
+impl Search {
+    pub fn parse(query: Option<&str>) -> Search {
+        let mut s = Search::default();
+        for (k, v) in url::form_urlencoded::parse(query.unwrap_or("").as_bytes()) {
+            match &*k {
+                "q" => s
+                    .words
+                    .extend(v.split_whitespace().map(|w| w.to_lowercase())),
+                "prop" => {
+                    let (key, value) = match v.split_once(':') {
+                        Some((k, v)) => (k.trim(), Some(v.trim().to_lowercase())),
+                        None => (v.trim(), None),
+                    };
+                    if !key.is_empty() {
+                        s.props.push((key.to_string(), value));
+                    }
+                }
+                _ => {}
+            }
+        }
+        s
+    }
+
+    fn matches(&self, c: &Channel) -> bool {
+        let texts = |v: &Value| -> Vec<String> {
+            let mut out = Vec::new();
+            texts_of(v, &mut out);
+            out.iter().map(|t| t.to_lowercase()).collect()
+        };
+        let props = Value::Object(c.properties.clone());
+        let hay = [
+            c.name.to_lowercase(),
+            c.topic.to_lowercase(),
+            c.description.to_lowercase(),
+        ]
+        .into_iter()
+        .chain(texts(&props))
+        .collect::<Vec<_>>();
+        self.words
+            .iter()
+            .all(|w| hay.iter().any(|h| h.contains(w.as_str())))
+            && self
+                .props
+                .iter()
+                .all(|(k, want)| match c.properties.get(k) {
+                    None => false,
+                    Some(v) => match want {
+                        None => true,
+                        Some(w) => texts(v).iter().any(|t| t.trim() == w),
+                    },
+                })
+    }
+}
+
+/// The text in a property's value: itself, or a list's or map's items.
+fn texts_of(v: &Value, out: &mut Vec<String>) {
+    match v {
+        Value::String(s) => out.push(s.clone()),
+        Value::Number(n) => out.push(n.to_string()),
+        Value::Bool(b) => out.push(b.to_string()),
+        Value::Array(a) => a.iter().for_each(|v| texts_of(v, out)),
+        Value::Object(o) => o.values().for_each(|v| texts_of(v, out)),
+        Value::Null => {}
+    }
+}
+
+/// How the web client draws channel maps (D23); `tiles` is empty when maps are off.
+fn maps(app: &App) -> Value {
+    let m = &app.cfg.maps;
+    json!({ "tiles": m.tiles, "attribution": m.attribution,
+            "attribution_url": m.attribution_url, "max_zoom": m.max_zoom })
+}
+
+/// Every channel, archived ones too: the configured ones in their order, then the rest by
+/// name; those that match `search`.
+pub fn list(app: &App, search: &Search) -> ApiResult<Value> {
     let mut all = app.channels.read().unwrap().all();
+    all.retain(|c| search.matches(c));
     let rank = |c: &Channel| {
         app.cfg
             .server
@@ -202,7 +385,7 @@ pub fn list(app: &App) -> ApiResult<Value> {
         .iter()
         .map(|c| to_json(app, c))
         .collect::<ApiResult<_>>()?;
-    Ok(json!({ "channels": out }))
+    Ok(json!({ "channels": out, "maps": maps(app) }))
 }
 
 pub fn get(app: &App, name: &str) -> ApiResult<Value> {
@@ -234,6 +417,89 @@ fn check_description(d: &str) -> ApiResult<()> {
         ));
     }
     Ok(())
+}
+
+/// A key a participant may give a property: 1–64 letters, digits, spaces, `_` or `-`, not
+/// starting or ending with a space, and none of Sideband's own (in any case).
+fn check_key(k: &str) -> ApiResult<()> {
+    let n = k.chars().count();
+    let ok = (1..=KEY_MAX).contains(&n)
+        && k == k.trim()
+        && k.chars()
+            .all(|c| c.is_alphanumeric() || c == ' ' || c == '_' || c == '-');
+    if !ok {
+        return Err(ApiError::bad(format!(
+            "a property's name is 1 to {KEY_MAX} letters, digits, spaces, '_' or '-'"
+        )));
+    }
+    check_not_own(k)
+}
+
+fn check_not_own(k: &str) -> ApiResult<()> {
+    if OWN_KEYS.iter().any(|o| o.eq_ignore_ascii_case(k)) {
+        return Err(ApiError::bad(format!(
+            "{k} is Sideband's own property; it can't be set as one of the channel's"
+        )));
+    }
+    Ok(())
+}
+
+/// A value a participant may give a property: text (one line), a number, true or false, or a
+/// list of these. Nothing else: no maps, no empty lists inside lists.
+fn check_value(v: &Value, in_list: bool) -> ApiResult<()> {
+    let bad = |m: String| Err(ApiError::bad(m));
+    match v {
+        Value::String(s) => {
+            if s.chars().count() > VALUE_MAX || s.chars().any(char::is_control) {
+                return bad(format!(
+                    "a property's text is one line of at most {VALUE_MAX} characters"
+                ));
+            }
+            Ok(())
+        }
+        Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => Ok(()),
+        Value::Bool(_) => Ok(()),
+        Value::Array(a) if !in_list => {
+            if a.len() > LIST_MAX {
+                return bad(format!("a list has at most {LIST_MAX} items"));
+            }
+            a.iter().try_for_each(|v| check_value(v, true))
+        }
+        _ => bad("a property's value is text, a number, true or false, or a list of these".into()),
+    }
+}
+
+/// The text VaultDB gives back for a value written as `v`, to tell whether it changes anything.
+fn as_written(v: &Value) -> Value {
+    match v {
+        Value::Number(n) => Value::String(n.to_string()),
+        Value::Bool(b) => Value::String(b.to_string()),
+        Value::Array(a) => Value::Array(a.iter().map(as_written).collect()),
+        v => v.clone(),
+    }
+}
+
+/// Properties to set and remove (D23).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PropertyChange {
+    #[serde(default)]
+    pub set: serde_json::Map<String, Value>,
+    #[serde(default)]
+    pub remove: Vec<String>,
+}
+
+/// A map's centre and zoom: `[lat, lon, zoom]`.
+#[derive(Debug, Deserialize)]
+pub struct GeoIn(pub f64, pub f64, pub f64);
+
+/// Present (even as `null`) or absent: `null` removes.
+fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
@@ -296,6 +562,8 @@ pub async fn create(app: &App, m: &Member, i: NewChannel) -> ApiResult<Value> {
         updated: None,
         updated_by: None,
         revision: r["revision"].as_str().unwrap_or_default().to_string(),
+        properties: Default::default(),
+        geo: None,
     };
     app.channels.write().unwrap().insert(c.clone());
     tracing::info!("{} created channel {name}", m.handle);
@@ -312,13 +580,37 @@ pub struct ChannelChange {
     pub topic: Option<String>,
     pub description: Option<String>,
     pub archived: Option<bool>,
+    /// The channel's own properties to set and remove (D23).
+    pub properties: Option<PropertyChange>,
+    /// Its map: `[lat, lon, zoom]`, or `null` to remove it.
+    #[serde(default, deserialize_with = "present")]
+    pub geo: Option<Option<GeoIn>>,
 }
 
-/// Change a channel's topic or description, or archive it or bring it back.
+/// Change a channel's topic, description, properties or map, or archive it or bring it back.
 pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiResult<Value> {
     if !app.has_channel(name) {
         return Err(ApiError::not_found("no such channel"));
     }
+    let props = i.properties.unwrap_or_default();
+    for k in &props.remove {
+        check_not_own(k)?;
+        if props.set.contains_key(k) {
+            return Err(ApiError::bad(format!("{k} is both set and removed")));
+        }
+    }
+    for v in props.set.values() {
+        check_value(v, false)?;
+    }
+    let geo = match i.geo {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(GeoIn(lat, lon, zoom))) => {
+            Some(Some(Geo::new(lat, lon, zoom).ok_or_else(|| {
+                ApiError::bad("geo is [latitude −90…90, longitude, zoom 0…19 (a whole number)]")
+            })?))
+        }
+    };
     let topic = i.topic.as_deref().map(str::trim);
     let description = i.description.as_deref().map(str::trim);
     if let Some(t) = topic {
@@ -363,8 +655,50 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
     {
         set.insert("archived".into(), json!(a));
     }
+    // The channel's own properties: keys already there may keep their form (written in
+    // Obsidian); new ones are checked. Only what changes is written.
+    let mut remove: Vec<String> = Vec::new();
+    let mut what_props = 0;
+    for (k, v) in &props.set {
+        match now_.properties.get(k) {
+            Some(cur) if *cur == as_written(v) => continue,
+            Some(_) => check_not_own(k)?,
+            None => check_key(k)?,
+        }
+        set.insert(k.clone(), v.clone());
+        what_props += 1;
+    }
+    for k in &props.remove {
+        if now_.properties.contains_key(k) {
+            remove.push(k.clone());
+            what_props += 1;
+        }
+    }
+    let count = now_.properties.len()
+        + props
+            .set
+            .keys()
+            .filter(|k| !now_.properties.contains_key(*k))
+            .count();
+    if count.saturating_sub(remove.len()) > PROPERTIES_MAX {
+        return Err(ApiError::bad(format!(
+            "a channel has at most {PROPERTIES_MAX} properties of its own"
+        )));
+    }
+    let mut what_geo = None;
+    match geo {
+        Some(Some(g)) if now_.geo != Some(g) => {
+            set.insert("geo".into(), g.to_json());
+            what_geo = Some("map");
+        }
+        Some(None) if now_.geo.is_some() || now_.properties.contains_key("geo") => {
+            remove.push("geo".into());
+            what_geo = Some("map removed");
+        }
+        _ => {}
+    }
     let new_description = description.filter(|d| *d != now_.description);
-    if set.is_empty() && new_description.is_none() {
+    if set.is_empty() && remove.is_empty() && new_description.is_none() {
         let mut v = to_json(app, &now_)?;
         v["changed"] = json!(false);
         return Ok(v);
@@ -373,7 +707,10 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
     set.insert("updated_by".into(), json!(m.handle));
 
     // The properties first: the rest of the frontmatter stays byte for byte.
-    let args = json!({ "path": path, "expected_revision": now_.revision, "set": set });
+    let mut args = json!({ "path": path, "expected_revision": now_.revision, "set": set });
+    if !remove.is_empty() {
+        args["remove"] = json!(remove);
+    }
     let Some(r) = crate::scratchpad::write(app, &path, "update_properties", args).await? else {
         return Err(changed(reload(app, name).await?)?);
     };
@@ -414,6 +751,8 @@ pub async fn change(app: &App, m: &Member, name: &str, i: ChannelChange) -> ApiR
         i.archived
             .filter(|_| set.contains_key("archived"))
             .map(|a| if a { "archived" } else { "unarchived" }),
+        (what_props > 0).then_some("properties"),
+        what_geo,
     ]
     .into_iter()
     .flatten()
@@ -460,5 +799,119 @@ mod tests {
         let mut open = n.clone();
         open["properties"]["archived"] = json!("false");
         assert!(!from_note(&open).unwrap().archived);
+    }
+
+    #[test]
+    fn own_properties_and_maps() {
+        let n = json!({
+            "path": "Channels/plaza/_channel.md", "revision": "blake3:1",
+            "properties": { "type": "sideband-channel", "topic": "Plaza Norte",
+                            "holding": "Grupo Andes", "gla_m2": "48000",
+                            "phones": ["+34 1", "+34 2"],
+                            "geo": ["40.4168", "-3.7038", "15"] },
+            "body": ""
+        });
+        let c = from_note(&n).unwrap();
+        assert_eq!(
+            c.geo,
+            Some(Geo {
+                lat: 40.4168,
+                lon: -3.7038,
+                zoom: 15
+            })
+        );
+        let keys: Vec<&str> = c.properties.keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            ["holding", "gla_m2", "phones"],
+            "in the order written"
+        );
+
+        // A geo that isn't a map stays a property, to be seen and fixed.
+        for bad in [
+            json!(["95", "0", "3"]),
+            json!(["0", "190", "3"]),
+            json!(["0", "0", "3.5"]),
+            json!(["0", "0"]),
+            json!("40, -3"),
+        ] {
+            let mut b = n.clone();
+            b["properties"]["geo"] = bad.clone();
+            let c = from_note(&b).unwrap();
+            assert_eq!(c.geo, None, "{bad}");
+            assert_eq!(c.properties["geo"], bad);
+        }
+    }
+
+    #[test]
+    fn geo_is_checked_and_normalised() {
+        let g = Geo::new(40.41680049, 183.5, 12.0).unwrap();
+        assert_eq!((g.lat, g.lon, g.zoom), (40.4168, -176.5, 12));
+        assert_eq!(Geo::new(0.0, 180.0, 0.0).unwrap().lon, -180.0);
+        assert_eq!(Geo::new(0.0, -540.0, 0.0).unwrap().lon, -180.0);
+        assert!(Geo::new(90.5, 0.0, 3.0).is_none());
+        assert!(Geo::new(0.0, 0.0, 20.0).is_none());
+        assert!(Geo::new(0.0, 0.0, 2.5).is_none());
+        assert!(Geo::new(f64::NAN, 0.0, 2.0).is_none());
+        assert_eq!(g.to_json(), json!([40.4168, -176.5, 12]));
+    }
+
+    #[test]
+    fn keys_and_values() {
+        for ok in ["holding", "Contact email", "gla_m2", "teléfono", "a-b"] {
+            assert!(check_key(ok).is_ok(), "{ok}");
+        }
+        let long = "k".repeat(65);
+        for bad in [
+            "",
+            " x",
+            "x ",
+            "a.b",
+            "a:b",
+            "Topic",
+            "GEO",
+            "created_by",
+            &long,
+        ] {
+            assert!(check_key(bad).is_err(), "{bad}");
+        }
+        for ok in [
+            json!("x"),
+            json!(48000),
+            json!(1.5),
+            json!(true),
+            json!(["a", 2, false]),
+        ] {
+            assert!(check_value(&ok, false).is_ok(), "{ok}");
+        }
+        for bad in [json!(null), json!({"a": 1}), json!([["a"]]), json!("a\nb")] {
+            assert!(check_value(&bad, false).is_err(), "{bad}");
+        }
+        assert_eq!(as_written(&json!([48000, true])), json!(["48000", "true"]));
+    }
+
+    #[test]
+    fn search() {
+        let n = json!({
+            "path": "Channels/plaza-norte/_channel.md", "revision": "blake3:1",
+            "properties": { "type": "sideband-channel", "topic": "Weekly operations",
+                            "holding": "Grupo Andes", "brands": ["Zara", "Mango"] },
+            "body": "The mall in the north."
+        });
+        let c = from_note(&n).unwrap();
+        let m = |q: &str| Search::parse(Some(q)).matches(&c);
+        assert!(m(""));
+        assert!(m("q=andes"));
+        assert!(m("q=north+weekly"));
+        assert!(m("q=plaza"));
+        assert!(!m("q=andes+south"));
+        assert!(m("prop=holding:grupo%20andes"));
+        assert!(m("prop=brands:mango&prop=holding"));
+        assert!(!m("prop=holding:andes"));
+        assert!(!m("prop=owner"));
+        assert!(
+            !m("prop=topic"),
+            "Sideband's own properties aren't the channel's"
+        );
     }
 }

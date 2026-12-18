@@ -1,7 +1,7 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
 // of every channel), and a side pane for the scratchpad or whatever was opened.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
-import { api, ApiError, encodePath, type Channel, type Doc, type Me, type Kind, type Participant, type Post as PostT } from './api'
+import { api, ApiError, encodePath, type Channel, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
 import { Documents } from './Documents'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
@@ -132,6 +132,10 @@ export function Workspace({
   onMeChanged: () => void
 }) {
   const [channels, setChannels] = useState<Channel[]>([])
+  const [maps, setMaps] = useState<Maps | null>(null)
+  // Finding channels by their words and properties (D23); `found` is null when not looking.
+  const [find, setFind] = useState<{ q: string; prop: [string, string] | null }>({ q: '', prop: null })
+  const [found, setFound] = useState<Set<string> | null>(null)
   const [people, setPeople] = useState<Participant[]>([])
   const [problem, setProblem] = useState<string | null>(null)
   const [pane, setPane] = useState<PaneView>({ kind: 'scratchpad' })
@@ -149,8 +153,9 @@ export function Workspace({
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
-  const active = channels.filter((c) => !c.archived)
-  const archived = channels.filter((c) => c.archived)
+  const listed = found ? channels.filter((c) => found.has(c.name)) : channels
+  const active = listed.filter((c) => !c.archived)
+  const archived = listed.filter((c) => c.archived)
   const onRecent = route.page === 'recent'
   const onDocuments = route.page === 'channel' && route.documents
   const firstActive = active[0]?.name
@@ -160,9 +165,32 @@ export function Workspace({
   const loadChannels = useCallback(() => {
     api
       .channels()
-      .then((r) => setChannels(r.channels))
+      .then((r) => {
+        setChannels(r.channels)
+        setMaps(r.maps)
+      })
       .catch((e: ApiError) => setProblem(e.message))
   }, [])
+
+  const looking = find.q.trim() !== '' || find.prop !== null
+  useEffect(() => {
+    if (!looking) {
+      setFound(null)
+      return
+    }
+    let gone = false
+    const timer = setTimeout(() => {
+      api
+        .channels({ q: find.q, props: find.prop ? [find.prop] : [] })
+        .then((r) => !gone && setFound(new Set(r.channels.map((c) => c.name))))
+        .catch((e: ApiError) => !gone && setProblem(e.message))
+    }, 200)
+    return () => {
+      gone = true
+      clearTimeout(timer)
+    }
+    // Again when channels change: a new property value may now match.
+  }, [looking, find, channels])
 
   useEffect(() => {
     loadChannels()
@@ -381,6 +409,28 @@ export function Workspace({
               +
             </button>
           </div>
+          <div className="channel-find" role="search">
+            <input
+              type="search"
+              value={find.q}
+              onChange={(e) => setFind({ ...find, q: e.target.value })}
+              placeholder={t('Find channels')}
+              aria-label={t('Find channels by name, topic, description or properties')}
+            />
+            {find.prop && (
+              <span className="chip">
+                {find.prop[0]}: {find.prop[1]}
+                <button
+                  className="quiet"
+                  aria-label={t('Stop finding by {key}', { key: find.prop[0] })}
+                  onClick={() => setFind({ ...find, prop: null })}
+                >
+                  ×
+                </button>
+              </span>
+            )}
+          </div>
+          {found && listed.length === 0 && <p className="hint rail-none">{t('No channel matches.')}</p>}
           <ul>{active.map(channelLink)}</ul>
           {archived.length > 0 && (
             <details className="archived" open={!!current?.archived || undefined}>
@@ -605,6 +655,9 @@ export function Workspace({
                 <ChannelAbout
                   key={shownChannel.name}
                   channel={shownChannel}
+                  peers={channels}
+                  maps={maps}
+                  onFind={(key, value) => setFind({ q: '', prop: [key, value] })}
                   kinds={kinds}
                   open={open}
                   openProfile={(h) => show({ kind: 'profile', handle: h })}

@@ -6,7 +6,7 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Path, Query, RawQuery, State};
 use axum::http::{HeaderValue, header};
 use axum::response::Response;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -189,8 +189,13 @@ fn strip_frontmatter(s: &str) -> String {
     s.trim().to_string()
 }
 
-async fn list_channels(State(app): State<Shared>, _c: Caller) -> ApiResult<Json<Value>> {
-    Ok(Json(channels::list(&app)?))
+async fn list_channels(
+    State(app): State<Shared>,
+    _c: Caller,
+    RawQuery(q): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let search = channels::Search::parse(q.as_deref());
+    Ok(Json(channels::list(&app, &search)?))
 }
 
 async fn get_channel(

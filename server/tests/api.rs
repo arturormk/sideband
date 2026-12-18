@@ -1255,6 +1255,228 @@ async fn channels_are_made_by_participants() {
 }
 
 #[tokio::test]
+async fn channels_have_properties_and_maps() {
+    let Some(v) = vault("channel-props").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let path = "Channels/general/_channel.md";
+    let rev = |r: &Router| {
+        let r = r.clone();
+        async move {
+            call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+                .await
+                .json()["revision"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+    let patch = |r: &Router, user: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::PATCH,
+                "/api/channels/general",
+                Some(user),
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    // Properties beside Sideband's own; the rest of the frontmatter stays as it was.
+    let x = patch(
+        &r,
+        AGENT,
+        json!({ "revision": rev(&r).await, "properties": { "set": {
+        "holding": "Grupo Andes", "gla_m2": 48000, "open": true,
+        "contact email": "ops@plaza.example", "brands": ["Zara", "Mango"] } } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let c = x.json();
+    assert_eq!(c["changed"], true);
+    assert_eq!(c["updated_by"], "builder");
+    assert_eq!(c["properties"]["holding"], "Grupo Andes");
+    assert_eq!(c["properties"]["gla_m2"], "48000", "text as written");
+    assert_eq!(c["properties"]["brands"], json!(["Zara", "Mango"]));
+    assert_eq!(c["geo"], Value::Null);
+    let note = app
+        .db
+        .call("read_note", json!({ "path": path }))
+        .await
+        .unwrap();
+    let content = note["content"].as_str().unwrap();
+    assert!(content.contains("gla_m2: 48000\n"), "a number: {content}");
+    assert!(content.contains("open: true\n"), "{content}");
+    assert!(content.contains("type: sideband-channel"), "{content}");
+
+    // Setting what is already there writes nothing.
+    let x = patch(
+        &r,
+        AGENT,
+        json!({ "revision": rev(&r).await,
+        "properties": { "set": { "gla_m2": 48000, "holding": "Grupo Andes" } } }),
+    )
+    .await;
+    assert_eq!(x.json()["changed"], false, "{}", x.json());
+
+    // Sideband's own keys, badly formed keys and values are refused.
+    for bad in [
+        json!({ "set": { "topic": "x" } }),
+        json!({ "set": { "Archived": true } }),
+        json!({ "set": { "geo": [1, 2, 3] } }),
+        json!({ "set": { "a.b": "x" } }),
+        json!({ "set": { "x": { "nested": 1 } } }),
+        json!({ "set": { "x": null } }),
+        json!({ "set": { "x": "two\nlines" } }),
+        json!({ "remove": ["created_by"] }),
+        json!({ "set": { "x": 1 }, "remove": ["x"] }),
+    ] {
+        let x = patch(
+            &r,
+            ARTURO,
+            json!({ "revision": rev(&r).await, "properties": bad }),
+        )
+        .await;
+        assert_eq!(x.status, 400, "{bad}: {}", x.json());
+    }
+
+    // A map: checked, normalised, removed with null.
+    for bad in [
+        json!([95, 0, 3]),
+        json!([0, 0, 20]),
+        json!([0, 0, 2.5]),
+        json!([0, 0]),
+        json!("x"),
+    ] {
+        let x = patch(&r, ARTURO, json!({ "revision": rev(&r).await, "geo": bad })).await;
+        assert!(x.status == 400 || x.status == 422, "{bad}: {}", x.status);
+    }
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await,
+        "geo": [40.41680049, -3.7038, 15], "properties": { "remove": ["open", "nope"] } }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let c = x.json();
+    assert_eq!(c["geo"], json!([40.4168, -3.7038, 15]));
+    assert!(c["properties"].get("open").is_none());
+    assert!(
+        c["properties"].get("geo").is_none(),
+        "geo isn't one of the channel's own"
+    );
+    let note = app.db.read_note(path).await.unwrap().unwrap();
+    assert_eq!(
+        note["properties"]["geo"],
+        json!(["40.4168", "-3.7038", "15"])
+    );
+
+    // A stale revision is a conflict, as for the topic.
+    let x = patch(&r, AGENT, json!({ "revision": "blake3:old", "geo": null })).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(
+        x.json()["error"]["current"]["geo"],
+        json!([40.4168, -3.7038, 15])
+    );
+
+    // Search: words anywhere, properties by value.
+    let names = |q: &'static str| {
+        let r = r.clone();
+        async move {
+            let l = call(
+                &r,
+                Method::GET,
+                &format!("/api/channels{q}"),
+                Some(ARTURO),
+                None,
+            )
+            .await
+            .json();
+            assert_eq!(
+                l["maps"]["tiles"],
+                "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            );
+            l["channels"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["name"].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        }
+    };
+    call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "other", "topic": "Nothing to see" })),
+    )
+    .await;
+    assert_eq!(names("").await, ["general", "other"]);
+    assert_eq!(names("?q=andes").await, ["general"]);
+    assert_eq!(names("?q=mango+48000").await, ["general"]);
+    assert_eq!(names("?q=see").await, ["other"]);
+    assert_eq!(names("?prop=holding:grupo%20andes").await, ["general"]);
+    assert_eq!(names("?prop=holding:andes").await, Vec::<String>::new());
+    assert_eq!(names("?prop=brands:zara&prop=gla_m2").await, ["general"]);
+
+    // Edited in Obsidian: a property with a key Sideband wouldn't make, and a map that isn't
+    // one. Both are shown; the key may still be changed, the map replaced.
+    let note = app.db.read_note(path).await.unwrap().unwrap();
+    let mut ev = app.events.subscribe();
+    app.db
+        .write(
+            "update_properties",
+            json!({ "path": path,
+            "expected_revision": note["revision"],
+            "set": { "web.site": "https://plaza.example", "geo": "north of Madrid" } }),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !matches!(ev.recv().await, Ok(Event::Channel { .. })) {}
+    })
+    .await
+    .expect("channel event");
+    let c = call(&r, Method::GET, "/api/channels/general", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(c["geo"], Value::Null);
+    assert_eq!(c["properties"]["geo"], "north of Madrid");
+    assert_eq!(c["properties"]["web.site"], "https://plaza.example");
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": c["revision"],
+        "properties": { "set": { "web.site": "https://plaza-norte.example" } },
+        "geo": [40.5, -3.7, 12] }),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(
+        x.json()["properties"]["web.site"],
+        "https://plaza-norte.example"
+    );
+    assert_eq!(x.json()["geo"], json!([40.5, -3.7, 12]));
+    let x = patch(
+        &r,
+        ARTURO,
+        json!({ "revision": rev(&r).await, "geo": null }),
+    )
+    .await;
+    assert_eq!(x.json()["geo"], Value::Null);
+    let note = app.db.read_note(path).await.unwrap().unwrap();
+    assert!(note["properties"].get("geo").is_none());
+}
+
+#[tokio::test]
 async fn posts_move_with_their_replies() {
     let Some(v) = vault("move").await else {
         return;

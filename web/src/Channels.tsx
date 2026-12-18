@@ -1,14 +1,19 @@
 // Channels (D13): any participant makes one, changes its topic and description, archives it or
 // brings it back. A name is final here: it is the folder the channel's posts live in (an administrator can
 // rename it offline, D16). A change made
-// elsewhere since you opened the form is shown, never overwritten.
-import { useState, type FormEvent } from 'react'
-import { api, ApiError, type Channel, type Kind } from './api'
+// elsewhere since you opened the form is shown, never overwritten. Its own properties and its
+// map (D23) are shown and changed here too.
+import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { api, ApiError, type Channel, type Geo, type Kind, type Maps } from './api'
+import { Properties, PropertiesEditor } from './ChannelProperties'
 import { Html, type Opener } from './Html'
 import { channelName, nameProblem } from './names'
 import { Author } from './Post'
 import { t } from './i18n'
 import { full, when } from './time'
+
+// Leaflet comes only with the first map shown.
+const ChannelMap = lazy(() => import('./ChannelMap'))
 
 export function NewChannel({ taken, onCreated }: { taken: string[]; onCreated: (c: Channel) => void }) {
   const [typed, setTyped] = useState('')
@@ -78,18 +83,45 @@ export function NewChannel({ taken, onCreated }: { taken: string[]; onCreated: (
 /** A channel's topic and description, who made it, and the forms to change or archive it. */
 export function ChannelAbout({
   channel,
+  peers,
+  maps,
   kinds,
   open,
   openProfile,
   onChanged,
+  onFind,
 }: {
   channel: Channel
+  /** The channels whose properties the editor suggests (D23): all of them, for now. */
+  peers: Channel[]
+  maps: Maps | null
   kinds: Map<string, Kind>
   open: Opener
   openProfile: (h: string) => void
   onChanged: (c: Channel) => void
+  /** Show the channels with this property value. */
+  onFind: (key: string, value: string) => void
 }) {
   const [editing, setEditing] = useState(false)
+  const [editingProps, setEditingProps] = useState(false)
+  const [addingMap, setAddingMap] = useState(false)
+  const [mapError, setMapError] = useState<string | null>(null)
+  const [mapBusy, setMapBusy] = useState(false)
+
+  const saveGeo = async (geo: Geo | null) => {
+    setMapError(null)
+    setMapBusy(true)
+    try {
+      onChanged(await api.changeChannel(channel.name, channel.revision, { geo }))
+      setAddingMap(false)
+    } catch (err) {
+      const x = err as ApiError
+      if (x.kind === 'channel_changed' && x.extra.current) onChanged(x.extra.current as Channel)
+      setMapError(x.kind === 'channel_changed' ? t('The channel was changed meanwhile; look at it again, then retry.') : x.message)
+    } finally {
+      setMapBusy(false)
+    }
+  }
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -107,6 +139,18 @@ export function ChannelAbout({
     }
   }
 
+  if (editingProps) {
+    return (
+      <PropertiesEditor
+        channel={channel}
+        peers={peers}
+        onDone={(c) => {
+          if (c) onChanged(c)
+          setEditingProps(false)
+        }}
+      />
+    )
+  }
   if (editing) {
     return (
       <EditChannel
@@ -130,6 +174,21 @@ export function ChannelAbout({
       ) : (
         <p className="hint">{t('No description yet: what belongs here, and what doesn’t?')}</p>
       )}
+      {maps && (channel.geo || addingMap) && (
+        <Suspense fallback={<div className="map-view" />}>
+          <ChannelMap
+            key={channel.name}
+            geo={channel.geo}
+            maps={maps}
+            canEdit
+            busy={mapBusy}
+            onSave={saveGeo}
+            onCancel={() => setAddingMap(false)}
+          />
+        </Suspense>
+      )}
+      {mapError && <p role="alert" className="error">{mapError}</p>}
+      <Properties channel={channel} onFind={onFind} />
       <dl className="facts">
         {channel.created && (
           <>
@@ -171,6 +230,14 @@ export function ChannelAbout({
         <button className="quiet" onClick={() => setEditing(true)} disabled={busy}>
           {t('Edit the topic and description')}
         </button>
+        <button className="quiet" onClick={() => setEditingProps(true)} disabled={busy}>
+          {Object.keys(channel.properties ?? {}).length ? t('Edit the properties') : t('Add properties')}
+        </button>
+        {maps && !channel.geo && !addingMap && (
+          <button className="quiet" onClick={() => setAddingMap(true)} disabled={busy}>
+            {t('Add a map')}
+          </button>
+        )}
         {channel.archived ? (
           <button className="quiet" onClick={() => setArchived(false)} disabled={busy}>
             {t('Bring it back')}

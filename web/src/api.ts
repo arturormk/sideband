@@ -40,12 +40,38 @@ export interface Channel {
   last_seq: number
   /** How many posts it holds (the notes left where posts moved away aren't counted). */
   posts: number
+  /** Its own properties (D23), in the order written: text as written, lists as arrays, maps as
+   * objects (made in Obsidian; shown, not edited here). */
+  properties: Record<string, PropertyValue>
+  /** Its map: latitude, longitude, zoom. */
+  geo: Geo | null
+}
+
+export type PropertyValue = string | PropertyValue[] | { [k: string]: PropertyValue } | null
+/** What a property is set to: text, a number, true or false, or a list of these. */
+export type PropertyInput = string | number | boolean | (string | number | boolean)[]
+export type Geo = [number, number, number]
+
+/** How channel maps are drawn; `tiles` is empty when they are off. */
+export interface Maps {
+  tiles: string
+  attribution: string
+  attribution_url: string
+  max_zoom: number
 }
 
 export interface ChannelChange {
   topic?: string
   description?: string
   archived?: boolean
+  properties?: { set?: Record<string, PropertyInput>; remove?: string[] }
+  geo?: Geo | null
+}
+
+/** Channels to find: words anywhere (`q`), and properties with a value (`prop`). */
+export interface ChannelSearch {
+  q?: string
+  props?: [string, string][]
 }
 
 export type FileKind = 'image' | 'video' | 'audio' | 'pdf' | 'markdown' | 'file'
@@ -299,7 +325,13 @@ export const api = {
   chooseHandle: (handle: string) => request<{ handle: string }>('POST', '/api/me/handle', { handle }),
   participants: () => request<{ participants: Participant[] }>('GET', '/api/participants'),
   profile: (h: string) => request<Profile>('GET', `/api/participants/${enc(h)}`),
-  channels: () => request<{ channels: Channel[] }>('GET', '/api/channels'),
+  channels: (find?: ChannelSearch) => {
+    const q = new URLSearchParams()
+    if (find?.q?.trim()) q.set('q', find.q.trim())
+    for (const [k, v] of find?.props ?? []) q.append('prop', `${k}:${v}`)
+    const s = q.toString()
+    return request<{ channels: Channel[]; maps: Maps }>('GET', `/api/channels${s ? `?${s}` : ''}`)
+  },
   channel: (ch: string) => request<Channel>('GET', `/api/channels/${enc(ch)}`),
   createChannel: (name: string, topic: string, description: string) =>
     request<Channel>('POST', '/api/channels', { name, topic, description }),

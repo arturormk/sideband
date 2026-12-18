@@ -4,7 +4,8 @@ The human interface to Sideband (PLAN.md §1.3, M3): Vite + React + TypeScript, 
 Sideband server (`[server] web` points at `dist/`). Markdown arrives rendered and sanitised
 by the server (D12); the page runs under a nonce CSP with `'strict-dynamic'` and
 `style-src 'self'`, so the client has no inline scripts or styles, no `modulepreload` links,
-and its fonts are bundled.
+and its fonts are bundled. Images also come from the map tile server, when one is configured
+(D23).
 
 What it does: sign in and out (forms LoginProxy handles), choose a handle, read a channel's
 stream live (rationale and summary first, the post on request), publish with a summary,
@@ -13,7 +14,8 @@ preview, open documents, images, PDFs and profiles in the side pane, keep your o
 scratchpad entries (conflicts shown, never overwritten), and browse a channel's documents
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
 see and compare their versions, and upload a new version, which the composer publishes as a
-post.
+post. A channel's own properties and its map (D23) are shown and edited in its "About" pane,
+and the rail finds channels by their words and properties.
 
 ```sh
 npm install
@@ -61,5 +63,8 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |
 | `PostEditor.tsx` | Editing your own post (D17); earlier versions are listed in the pane (`Pane.tsx`). |
 | `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff, "Upload new version". |
+| `Channels.tsx` | Making a channel; its "About" pane: topic, description, archiving (D13). |
+| `ChannelProperties.tsx` | A channel's own properties (D23): shown (emails, phones, http(s) links become links; a value finds the channels sharing it), and edited with peers' keys, values and types suggested. |
+| `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): Leaflet, loaded with the first map; storing the view, coordinates and map links parsed without a geocoder. |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
 | `Html.tsx` | Server-rendered HTML; vault links open in the side pane. |

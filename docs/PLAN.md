@@ -406,7 +406,9 @@ becoming a document editor (§25).
 
 ### 2.7 Channel properties and maps (D23)
 
-_Decided 2026-12-18; not yet implemented._
+_Implemented in the server (`server/src/channels.rs`, `[maps]` in the configuration) and the
+web client (`ChannelProperties.tsx`, `ChannelMap.tsx`) (2026-12-18); agents' MCP tools come
+with MCP._
 
 Channels often stand for something (a shopping center, a client installation) that has
 facts worth keeping beside it: who owns it, contacts, where it is. They are properties in
@@ -433,7 +435,9 @@ geo: [40.4168, -3.7038, 15]   # latitude, longitude, zoom
   or a list of these.
 - **Descriptive only.** No property makes Sideband do anything (C5, C37). Values are shown as
   text; email addresses, phone numbers and http(s) URLs become links (C39).
-- **Search.** `GET /api/channels?q=&prop=key:value`, through VaultDB SQL with `params`.
+- **Search.** `GET /api/channels?q=&prop=key:value`, over the server's list of channels (kept
+  from the vault, properties included), so no query text is built from input. The rail's
+  "Find channels" uses it; a property's value in the "About" pane finds the channels sharing it.
 - **No relations.** Links to other channels or notes go in the description.
 - **Map.** `geo: [lat, lon, zoom]` shows a square map (Leaflet, bundled) in the channel's
   info pane. Pan and zoom freely; **Update location** stores the current view, **Reset**
