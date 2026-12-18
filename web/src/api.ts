@@ -38,6 +38,8 @@ export interface Channel {
   /** The description's revision: changes are made against it, never over someone else's. */
   revision: string
   last_seq: number
+  /** How many posts it holds (the notes left where posts moved away aren't counted). */
+  posts: number
 }
 
 export interface ChannelChange {

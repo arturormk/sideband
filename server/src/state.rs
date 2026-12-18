@@ -389,6 +389,16 @@ impl State {
         )?)
     }
 
+    /// How many posts a channel holds: published ones, not the notes left where posts moved away.
+    pub fn post_count(&self, channel: &str) -> anyhow::Result<i64> {
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM posts
+             WHERE channel = ?1 AND status = 'published' AND moved_to IS NULL",
+            [channel],
+            |r| r.get(0),
+        )?)
+    }
+
     /// A post is moving out of its place: the place becomes the note that says where it went
     /// (`stub`, with its own id), its revision unknown (NULL) until the move is settled.
     pub fn begin_move(

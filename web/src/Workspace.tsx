@@ -1,6 +1,6 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
 // of every channel), and a side pane for the scratchpad or whatever was opened.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { api, ApiError, encodePath, type Channel, type Me, type Kind, type Participant, type Post as PostT } from './api'
 import { ChannelAbout, NewChannel } from './Channels'
 import { Composer } from './Composer'
@@ -17,6 +17,73 @@ import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
 
 const channelUrl = (name: string) => `/c/${encodeURIComponent(name)}`
+
+// The rail's width, in pixels, dragged by its edge and kept on this device.
+const RAIL_KEY = 'sideband.rail-width'
+const RAIL_DEFAULT = 216
+const RAIL_MIN = 160
+const RAIL_MAX = 480
+const clampRail = (w: number) => Math.round(Math.min(RAIL_MAX, Math.max(RAIL_MIN, w)))
+
+function useRailWidth() {
+  const [width, setWidth] = useState(() => {
+    const w = Number(localStorage.getItem(RAIL_KEY))
+    return w ? clampRail(w) : RAIL_DEFAULT
+  })
+  const set = useCallback((w: number) => {
+    const c = clampRail(w)
+    setWidth(c)
+    if (c === RAIL_DEFAULT) localStorage.removeItem(RAIL_KEY)
+    else localStorage.setItem(RAIL_KEY, String(c))
+  }, [])
+  return [width, set] as const
+}
+
+/** The rail's right edge: drag it, or focus it and use the arrow keys; a double click resets. */
+function RailResize({ width, onWidth }: { width: number; onWidth: (w: number) => void }) {
+  const start = useRef<{ x: number; w: number } | null>(null)
+  const down = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    start.current = { x: e.clientX, w: width }
+    document.body.classList.add('resizing')
+  }
+  const move = (e: PointerEvent<HTMLDivElement>) => {
+    if (start.current) onWidth(start.current.w + e.clientX - start.current.x)
+  }
+  const up = () => {
+    start.current = null
+    document.body.classList.remove('resizing')
+  }
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 64 : 16
+    if (e.key === 'ArrowLeft') onWidth(width - step)
+    else if (e.key === 'ArrowRight') onWidth(width + step)
+    else if (e.key === 'Home') onWidth(RAIL_MIN)
+    else if (e.key === 'End') onWidth(RAIL_MAX)
+    else return
+    e.preventDefault()
+  }
+  return (
+    <div
+      className="rail-resize"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t('Width of the side bar')}
+      aria-valuemin={RAIL_MIN}
+      aria-valuemax={RAIL_MAX}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={up}
+      onKeyDown={key}
+      onDoubleClick={() => onWidth(RAIL_DEFAULT)}
+    />
+  )
+}
 
 export function Workspace({
   me,
@@ -40,6 +107,7 @@ export function Workspace({
   const [replyTo, setReplyTo] = useState<PostT | null>(null)
   const [lastChannel, setLastChannel] = useState<string | null>(null)
   const [external, setExternal] = useState<string | null>(null)
+  const [railWidth, setRailWidth] = useRailWidth()
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
@@ -109,7 +177,11 @@ export function Workspace({
       case 'post':
         if (e.channel === channel) stream.current?.catchUp(e.seq)
         recent.current?.refresh()
-        setChannels((cs) => cs.map((c) => (c.name === e.channel ? { ...c, last_seq: Math.max(c.last_seq, e.seq) } : c)))
+        setChannels((cs) =>
+          cs.map((c) =>
+            c.name === e.channel && e.seq > c.last_seq ? { ...c, last_seq: e.seq, posts: c.posts + 1 } : c,
+          ),
+        )
         break
       case 'scratchpad':
         if (e.channel === channel) setPadVersion((v) => v + 1)
@@ -126,6 +198,7 @@ export function Workspace({
         // The old places now hold notes; the new ones come as post events.
         if (e.channel === channel || e.to === channel) stream.current?.reload()
         recent.current?.refresh()
+        loadChannels()
         break
       case 'lagged':
         if (channel) stream.current?.catchUp(Number.MAX_SAFE_INTEGER)
@@ -164,57 +237,67 @@ export function Workspace({
           go(channelUrl(c.name))
         }}
       >
-        {c.name}
+        <span className="name">{c.name}</span>
+        {c.posts > 0 && (
+          <span className="count" title={t(c.posts === 1 ? '{n} post' : '{n} posts', { n: c.posts })}>
+            {c.posts}
+          </span>
+        )}
       </a>
     </li>
   )
 
   return (
-    <div className={`workspace${paneOpen ? ' with-pane' : ''}`}>
+    <div
+      className={`workspace${paneOpen ? ' with-pane' : ''}`}
+      style={{ '--rail-width': `${railWidth}px` } as CSSProperties}
+    >
       <nav className="rail" aria-label={t('Channels and people')}>
-        <p className="wordmark">Sideband</p>
-        <ul>
-          <li>
-            <a
-              href="/recent"
-              className="recent-link"
-              aria-current={onRecent ? 'page' : undefined}
-              onClick={(e) => {
-                e.preventDefault()
-                go('/recent')
-              }}
-            >
-              {t('Recent')}
-            </a>
-          </li>
-        </ul>
-        <div className="rail-head">
-          <h2>{t('Channels')}</h2>
-          <button
-            className="quiet add"
-            aria-label={t('New channel')}
-            title={t('New channel')}
-            aria-pressed={paneOpen && pane.kind === 'new-channel'}
-            onClick={() => show({ kind: 'new-channel' })}
-          >
-            +
-          </button>
-        </div>
-        <ul>{active.map(channelLink)}</ul>
-        {archived.length > 0 && (
-          <details className="archived" open={!!current?.archived || undefined}>
-            <summary>{t('Archived ({n})', { n: archived.length })}</summary>
-            <ul>{archived.map(channelLink)}</ul>
-          </details>
-        )}
-        <h2>{t('People and agents')}</h2>
-        <ul className="people">
-          {people.map((p) => (
-            <li key={p.handle}>
-              <Author handle={p.handle} kind={p.kind} onOpen={() => show({ kind: 'profile', handle: p.handle })} />
+        <div className="rail-scroll">
+          <p className="wordmark">Sideband</p>
+          <ul>
+            <li>
+              <a
+                href="/recent"
+                className="recent-link"
+                aria-current={onRecent ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault()
+                  go('/recent')
+                }}
+              >
+                {t('Recent')}
+              </a>
             </li>
-          ))}
-        </ul>
+          </ul>
+          <div className="rail-head">
+            <h2>{t('Channels')}</h2>
+            <button
+              className="quiet add"
+              aria-label={t('New channel')}
+              title={t('New channel')}
+              aria-pressed={paneOpen && pane.kind === 'new-channel'}
+              onClick={() => show({ kind: 'new-channel' })}
+            >
+              +
+            </button>
+          </div>
+          <ul>{active.map(channelLink)}</ul>
+          {archived.length > 0 && (
+            <details className="archived" open={!!current?.archived || undefined}>
+              <summary>{t('Archived ({n})', { n: archived.length })}</summary>
+              <ul>{archived.map(channelLink)}</ul>
+            </details>
+          )}
+          <h2>{t('People and agents')}</h2>
+          <ul className="people">
+            {people.map((p) => (
+              <li key={p.handle}>
+                <Author handle={p.handle} kind={p.kind} onOpen={() => show({ kind: 'profile', handle: p.handle })} />
+              </li>
+            ))}
+          </ul>
+        </div>
         <div className="me">
           <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
           <button
@@ -226,6 +309,7 @@ export function Workspace({
           </button>
           <SignOut />
         </div>
+        <RailResize width={railWidth} onWidth={setRailWidth} />
       </nav>
 
       <main className="channel" aria-label={onRecent ? t('Recent posts') : (channel ?? t('Channel'))}>

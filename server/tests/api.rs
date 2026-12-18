@@ -1416,6 +1416,9 @@ async fn posts_move_with_their_replies() {
         seqs,
         [(1, false), (2, true), (3, true), (4, false), (5, true)]
     );
+    // A channel's count is of the posts it holds, not of the notes left behind.
+    assert_eq!(get("/api/channels/general".into()).await["posts"], 2);
+    assert_eq!(get("/api/channels/ideas".into()).await["posts"], 4);
     let stub = &g["posts"][1];
     assert_eq!(stub["moved"]["id"], root.as_str());
     assert_eq!(stub["moved"]["channel"], "ideas");

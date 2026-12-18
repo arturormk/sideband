@@ -181,6 +181,7 @@ fn to_json(app: &App, c: &Channel) -> ApiResult<Value> {
         "updated_by": c.updated_by,
         "revision": c.revision,
         "last_seq": app.st.last_seq(&c.name)?,
+        "posts": app.st.post_count(&c.name)?,
     }))
 }
 

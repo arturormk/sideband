@@ -244,19 +244,49 @@ label.check input {
 .workspace {
   height: 100%;
   display: grid;
-  grid-template-columns: 13.5rem minmax(0, 1fr);
+  grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr);
 }
 .workspace.with-pane {
-  grid-template-columns: 13.5rem minmax(0, 1fr) minmax(20rem, 27rem);
+  grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr) minmax(20rem, 27rem);
 }
 
+/* The rail: what scrolls above, you (and signing out) fixed below, its right edge draggable. */
 .rail {
+  position: relative;
   border-right: 1px solid var(--rule);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.rail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   padding: 1.1rem 0.75rem 1rem 1.1rem;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  overflow-y: auto;
+}
+.rail-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -4px;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 5;
+}
+.rail-resize:hover,
+.rail-resize:focus-visible,
+body.resizing .rail-resize {
+  background: linear-gradient(to right, transparent 2px, var(--rule-strong) 2px, var(--rule-strong) 5px, transparent 5px);
+  outline: none;
+}
+body.resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .rail .wordmark {
   margin-bottom: 1rem;
@@ -275,11 +305,27 @@ label.check input {
   gap: 0.1rem;
 }
 .rail li > a {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
   padding: 0.2rem 0.5rem;
   margin-left: -0.5rem;
   border-radius: 4px;
   text-decoration: none;
+}
+.rail li > a .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rail li > a .count {
+  flex: none;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 .rail li > a:hover {
   background: var(--wash);
@@ -289,8 +335,8 @@ label.check input {
   background: var(--wash);
 }
 .rail .me {
-  margin-top: auto;
-  padding-top: 1rem;
+  flex: none;
+  padding: 0.75rem 0.75rem 1rem 1.1rem;
   border-top: 1px solid var(--rule);
   display: flex;
   align-items: center;
@@ -955,7 +1001,7 @@ label.check input {
 
 @media (max-width: 1100px) {
   .workspace.with-pane {
-    grid-template-columns: 13.5rem minmax(0, 1fr);
+    grid-template-columns: var(--rail-width, 13.5rem) minmax(0, 1fr);
   }
   .pane {
     position: fixed;
@@ -975,14 +1021,25 @@ label.check input {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
-  .rail {
+  .rail,
+  .rail-scroll {
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
     gap: 0.25rem 1rem;
+  }
+  .rail {
     border-right: 0;
     border-bottom: 1px solid var(--rule);
     padding: 0.6rem 1rem;
+  }
+  .rail-scroll {
+    padding: 0;
+    overflow: visible;
+  }
+  .rail-resize,
+  .rail li > a .count {
+    display: none;
   }
   .rail .wordmark {
     margin: 0;
