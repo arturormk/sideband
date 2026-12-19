@@ -352,9 +352,9 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | ~~`size=` on a file that isn't a scalable image returns the whole file (spike 1).~~ Done: VaultDB D34 (V5), 415 for non-images. | — | Sideband still asks for `size` only for PNG, JPEG, GIF and WebP; SVG and HEIC come back unscaled. |
 | ~~Every write costs more as the vault grows (spike 2).~~ Done: VaultDB D35 (V6). | — | Measured: `create_note` 8 ms at 10,000 notes (was 70 ms); loading 10,000 posts stays flat at ~8 ms each; with D37 (checkpoints off the write path) p95 13 ms. A write that creates a folder still costs one full sync (~430 ms at 100,000 notes, per VaultDB). |
 | ~~A conflict copy can appear without any write reporting it (spike 2).~~ Done: VaultDB D36 (V7). | — | Sideband reads `preserved_external_copy`/`preserved_external_copies` on success and `error.conflict_copies` on failure, and tells the file's owner. Copies made during VaultDB's crash recovery appear only in its log (V4). |
-| Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19, D20). | A Markdown attachment, or a post's text and earlier versions, deleted for good may still be readable in `.vaultdb/index.sqlite` (free pages, WAL) until SQLite reuses them. | With VaultDB stopped, remove `.vaultdb/index.sqlite*`; VaultDB rebuilds it and Sideband reloads on the `reset` (DEPLOYMENT.md). Ask VaultDB for `PRAGMA secure_delete` (or `fast`) on its index. |
+| ~~Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19, D20).~~ Done: VaultDB D41. | — | A permanent delete leaves no readable copy in `.vaultdb/` (`secure_delete`, FTS5 secure-delete, a `TRUNCATE` checkpoint). Index version 6: VaultDB rebuilds its index on upgrade, and Sideband reloads on the `reset`. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
-| `[[Name]]` resolves by name across the whole vault; a name found in several folders is `ambiguous` (VaultDB README, "How links are resolved"). Obsidian resolves it in the linking note's own folder first (owner checked, 2026-12-19: in `Wiki1/{Home,Other}` and `Wiki2/{Home,Other}`, `[[Home]]` from each `Other` opens its own `Home`). Ask: **same folder first, as Obsidian does**, in resolution, backlinks and `unresolved_links`; and `move_note` should write the shortest link that reaches the note *from the linking note* (`[[New]]` from a page in the same folder, not `[[Channels/…/New]]`). | Every channel's wiki has a `Home`, and pages with the same name in several channels are likely (D26). To VaultDB, the wiki's own links are ambiguous: `move_note` won't rewrite them when a page is retitled, the backlink query misses them before a delete, and VaultDB's view of the vault differs from Obsidian's (C29). | Retitle is not offered until this is fixed: moves can't go in a `batch`, so Sideband rewriting the links itself can't share the move's transaction. For the delete warning, Sideband reads the wiki's own pages for `[[Name]]` links and queries `links` for path links. |
+| ~~`[[Name]]` resolves by name across the whole vault; a name in several folders is `ambiguous`.~~ Done: VaultDB D40 (asked 2026-12-19 for per-channel wikis, D26). Corrected since by the owner: Obsidian resolves a bare `[[Home]]` to a root `Home.md` first, and reaches a page beside the note with `[[./Home]]`. VaultDB follows (root, then the note's own folder, then anywhere; `./` and `../` relative to the note; `move_note` keeps relative links relative): in its working tree on 2026-12-19, not yet committed. | A bare link from a wiki page could go to a root note of the same name. | Sideband writes links between wiki pages as `[[./Page]]` (D26(2)). Retitle waits for the root-first change to land in VaultDB. |
 
 ### 2.6 Channel documents (D22)
 
@@ -490,7 +490,7 @@ channel_layout:
 
 ### 2.9 Channel wiki (D26)
 
-_Not built yet. Retitle waits for VaultDB's same-folder link resolution (§2.5)._
+_Not built yet. Retitle waits for VaultDB's root-first link resolution to land (§2.5)._
 
 Posts and documents carry information as it arrives; the channel page keeps a few curated
 facts (description, properties, map). A channel's **wiki** holds hand-curated documents of
@@ -506,10 +506,14 @@ Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
 - **Pages and names.** The file name is the title. Names are checked like handles (no
   `[ ] # ^ | \ / :`, no leading dot, a length limit) and are unique ignoring case. No images
   or other uploads; a page may link to a channel's documents by path.
-- **Links.** `[[Page]]` within the wiki, resolved in the same folder first as Obsidian does;
-  links from elsewhere carry the path (`[[Channels/<ch>/Wiki/Page]]`). The server's renderer
-  (D12) marks links to missing pages; the web client offers to create the page when one is
-  followed. Links to missing pages are fine.
+- **Links.** Between pages, `[[./Page]]`: relative to the page's folder in Obsidian and
+  VaultDB alike, untouched by a channel rename, kept relative by `move_note`. Not a bare
+  `[[Page]]`, which Obsidian (and VaultDB) resolve to a root `Page.md` first. The web client
+  writes the `./` form and shows the name without it; other forms (Obsidian's completion
+  writes full paths) render where Obsidian would take them. Links from elsewhere carry the
+  path (`[[Channels/<ch>/Wiki/Page]]`). The server's renderer (D12) marks links to missing
+  pages; the web client offers to create the page when one is followed. Links to missing
+  pages are fine.
 - **Saving.** Anyone (D2), rate-limited; the whole page at the revision last seen, 409
   `page_changed` with the current text otherwise. Before each save the earlier file is copied
   byte for byte to `Wiki Versions/<Page>/v<n>.md` (who saved it and when, kept beside it).
