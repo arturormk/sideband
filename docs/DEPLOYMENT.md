@@ -329,6 +329,34 @@ LoginProxy's cookies are host-only (`__Host-lp-<scope>`), so:
 NGINX must pass the real host (`proxy_set_header Host $host`, in LoginProxy's snippet): the
 cross-origin check on sign-in compares `Origin` with it.
 
+### Multi-factor authentication
+
+LoginProxy can require a code from an authenticator app after the password (its ADR 0020).
+It applies to everyone in the realm, not to one person. To switch it on for a vault:
+
+1. Create LoginProxy's MFA key once, if it has none, and back it up apart from the databases
+   (LoginProxy's OPERATIONS.md, "Multi-factor authentication"); set `mfa.key_file`.
+2. Uncomment the MFA lines in the vault's entries (see
+   [`deploy/loginproxy-sideband.yaml`](../deploy/loginproxy-sideband.yaml)): the realm's
+   `authentication: password+totp` and `totp`, and the application's
+   `mfa_setup: "GET /mfa/setup"`. LoginProxy answers `/mfa/setup` itself; Sideband never
+   sees the secret.
+3. Check the configuration and restart LoginProxy. Sessions that already exist go on until
+   they end.
+
+Sideband's `/login` then has the steps LoginProxy asks for:
+
+- **The first sign-in** after the password shows a QR code to scan, with the key as text for
+  those who cannot scan, then asks for the first code. Then it shows 10 recovery codes,
+  once: each signs in once if the phone is lost, and leads to setting up a new app.
+- **Later sign-ins** ask for the code after the password.
+- **A setup link** from an administrator, for someone without recovery codes: give them
+  `https://myproject.sideband.example.com/login#invitation=TOKEN`, with the token that
+  `loginproxyctl user mfa invite --realm $P NAME` (or `user mfa reset --invitation`)
+  prints. It is in the fragment, so it never reaches a server log.
+
+Agents use access tokens, which need no code.
+
 ## Who can reach what
 
 - **A realm is a vault's membership.** Everyone with an account in the realm can sign in to

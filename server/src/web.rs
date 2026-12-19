@@ -2,7 +2,8 @@
 //!
 //! `index.html` is served per request with a fresh script nonce in its CSP (D12). The login
 //! page is Sideband's, since LoginProxy's cookies are host-only; LoginProxy performs the login
-//! before forwarding `POST /login`, and Sideband only answers with a redirect.
+//! before forwarding `POST /login`, and Sideband only answers with a redirect: to `next`, or,
+//! in a realm with multi-factor authentication, to the step of `/login` that comes next.
 
 use std::path::PathBuf;
 
@@ -170,33 +171,91 @@ fn wants_json(h: &HeaderMap) -> bool {
         .is_some_and(|a| a.contains("application/json"))
 }
 
-/// `POST /login`, after LoginProxy has tried the credentials.
+fn header_str<'a>(h: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    h.get(name).and_then(|v| v.to_str().ok())
+}
+
+/// Where the browser goes after a login step, by LoginProxy's answer (its PROTOCOL.md,
+/// "Multi-factor authentication"). A path on `/login` carries the step to show and the error;
+/// `next` is appended by the caller.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// Signed in. With MFA, after an enrollment, the recovery codes are to be shown first.
+    SignedIn { recovery_codes: bool },
+    /// A code from the authenticator app is needed (`code`) or one is to be set up (`enroll`).
+    Pending(&'static str),
+    /// Back to a step of `/login`, with an error: (step, error).
+    Failed(Option<&'static str>, &'static str),
+}
+
+fn outcome(h: &HeaderMap, step: Option<&str>) -> Outcome {
+    match header_str(h, "x-auth-result") {
+        Some("success") => Outcome::SignedIn {
+            recovery_codes: header_str(h, "x-auth-recovery-codes") == Some("available"),
+        },
+        Some("pending") => match header_str(h, "x-auth-pending") {
+            Some("totp_enrollment") => Outcome::Pending("enroll"),
+            _ => Outcome::Pending("code"),
+        },
+        _ => match header_str(h, "x-auth-result-reason") {
+            // A wrong code: the same step again. LoginProxy's answer does not name the step,
+            // so the form says which one it was.
+            Some("invalid_code") => Outcome::Failed(
+                Some(if step == Some("enroll") {
+                    "enroll"
+                } else {
+                    "code"
+                }),
+                "code",
+            ),
+            Some("pending_expired") => Outcome::Failed(None, "expired"),
+            Some("enrollment_closed") => Outcome::Failed(None, "closed"),
+            Some("invalid_invitation") => Outcome::Failed(Some("invitation"), "invitation"),
+            _ => Outcome::Failed(None, "1"),
+        },
+    }
+}
+
+/// `POST /login`, after LoginProxy has tried the credentials, or a code (multi-factor
+/// authentication). LoginProxy removes the credentials; `next` and `step` are the form's own.
 pub async fn login(h: HeaderMap, body: Bytes) -> Response {
     if operation(&h) != Some("login") {
         // Didn't pass LoginProxy's endpoint handling: misconfigured.
         tracing::error!("POST /login without X-Auth-Operation: check LoginProxy's endpoints");
         return (StatusCode::BAD_REQUEST, "login is handled by LoginProxy").into_response();
     }
-    let ok = h.get("x-auth-result").and_then(|v| v.to_str().ok()) == Some("success");
     let next = form_field(&h, &body, "next");
     let next = next.as_deref().and_then(local_path).unwrap_or("/");
+    let step = form_field(&h, &body, "step");
+    let out = outcome(&h, step.as_deref());
     if wants_json(&h) {
-        let status = if ok {
-            StatusCode::OK
-        } else {
-            StatusCode::UNAUTHORIZED
+        let (status, v) = match out {
+            Outcome::SignedIn { recovery_codes } => (
+                StatusCode::OK,
+                serde_json::json!({ "ok": true, "next": next, "recovery_codes": recovery_codes }),
+            ),
+            Outcome::Pending(p) => (
+                StatusCode::OK,
+                serde_json::json!({ "ok": false, "next": next, "pending": p }),
+            ),
+            Outcome::Failed(_, e) => (
+                StatusCode::UNAUTHORIZED,
+                serde_json::json!({ "ok": false, "next": next, "error": e }),
+            ),
         };
-        return (
-            status,
-            axum::Json(serde_json::json!({ "ok": ok, "next": next })),
-        )
-            .into_response();
+        return (status, axum::Json(v)).into_response();
     }
-    if ok {
-        see_other(next)
-    } else {
-        let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
-        see_other(&format!("/login?error=1&next={enc}"))
+    let enc: String = url::form_urlencoded::byte_serialize(next.as_bytes()).collect();
+    match out {
+        Outcome::SignedIn {
+            recovery_codes: false,
+        } => see_other(next),
+        Outcome::SignedIn {
+            recovery_codes: true,
+        } => see_other(&format!("/login?step=recovery-codes&next={enc}")),
+        Outcome::Pending(p) => see_other(&format!("/login?step={p}&next={enc}")),
+        Outcome::Failed(Some(p), e) => see_other(&format!("/login?step={p}&error={e}&next={enc}")),
+        Outcome::Failed(None, e) => see_other(&format!("/login?error={e}&next={enc}")),
     }
 }
 
@@ -215,6 +274,93 @@ pub async fn logout(h: HeaderMap) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for (k, v) in pairs {
+            h.insert(*k, HeaderValue::from_static(v));
+        }
+        h
+    }
+
+    #[test]
+    fn login_outcomes() {
+        let o = |pairs: &[(&'static str, &'static str)], step| outcome(&headers(pairs), step);
+        assert_eq!(
+            o(&[("x-auth-result", "success")], None),
+            Outcome::SignedIn {
+                recovery_codes: false
+            }
+        );
+        assert_eq!(
+            o(
+                &[
+                    ("x-auth-result", "success"),
+                    ("x-auth-recovery-codes", "available")
+                ],
+                Some("enroll")
+            ),
+            Outcome::SignedIn {
+                recovery_codes: true
+            }
+        );
+        assert_eq!(
+            o(
+                &[("x-auth-result", "pending"), ("x-auth-pending", "totp")],
+                None
+            ),
+            Outcome::Pending("code")
+        );
+        assert_eq!(
+            o(
+                &[
+                    ("x-auth-result", "pending"),
+                    ("x-auth-pending", "totp_enrollment")
+                ],
+                Some("code")
+            ),
+            Outcome::Pending("enroll")
+        );
+        let fail = |reason: &'static str, step| {
+            o(
+                &[
+                    ("x-auth-result", "failure"),
+                    ("x-auth-result-reason", reason),
+                ],
+                step,
+            )
+        };
+        assert_eq!(
+            fail("invalid_code", Some("code")),
+            Outcome::Failed(Some("code"), "code")
+        );
+        assert_eq!(
+            fail("invalid_code", Some("enroll")),
+            Outcome::Failed(Some("enroll"), "code")
+        );
+        // A step the form made up is not repeated.
+        assert_eq!(
+            fail("invalid_code", Some("<x>")),
+            Outcome::Failed(Some("code"), "code")
+        );
+        assert_eq!(
+            fail("pending_expired", Some("code")),
+            Outcome::Failed(None, "expired")
+        );
+        assert_eq!(
+            fail("enrollment_closed", None),
+            Outcome::Failed(None, "closed")
+        );
+        assert_eq!(
+            fail("invalid_invitation", Some("invitation")),
+            Outcome::Failed(Some("invitation"), "invitation")
+        );
+        assert_eq!(
+            fail("invalid_credentials", None),
+            Outcome::Failed(None, "1")
+        );
+        assert_eq!(o(&[], None), Outcome::Failed(None, "1"));
+    }
 
     #[test]
     fn next_is_a_local_path() {

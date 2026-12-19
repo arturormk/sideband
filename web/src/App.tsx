@@ -64,7 +64,7 @@ export default function App() {
       </main>
     )
   }
-  if (route.page === 'login') return <SignIn next={route.next} failed={route.error} me={me} />
+  if (route.page === 'login') return <SignIn route={route} me={me} />
   if (me === null || me === 'signed-out') return <main className="gate" aria-busy="true" />
   if (!me.handle) return <ChooseHandle me={me} onChosen={load} />
   return (

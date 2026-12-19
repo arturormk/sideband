@@ -285,6 +285,30 @@ label.check input {
   justify-self: start;
 }
 
+/* multi-factor authentication: the QR code (an SVG from LoginProxy, dark on light whatever the
+   theme, as scanners expect) and the recovery codes */
+.gate .qr {
+  width: 12rem;
+  height: 12rem;
+  padding: 0.5rem;
+  background: #fff;
+  border-radius: 0.25rem;
+}
+.setup-key,
+.recovery-codes {
+  font-family: ui-monospace, monospace;
+  user-select: all;
+  word-break: break-all;
+}
+.recovery-codes {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 0.25rem;
+  line-height: 1.6;
+}
+
 /* --- the workspace --------------------------------------------------------------------- */
 
 .workspace {

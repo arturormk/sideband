@@ -982,6 +982,96 @@ async fn pages_and_login() {
         fail.header("location"),
         "/login?error=1&next=%2Fc%2Fgeneral"
     );
+
+    // Multi-factor authentication: each answer of LoginProxy leads to a step of /login.
+    let mfa = |extra: &'static [(&'static str, &'static str)], body: &'static str| {
+        let r = r.clone();
+        async move {
+            let mut h = vec![
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("x-auth-operation", "login"),
+            ];
+            h.extend_from_slice(extra);
+            send(&r, Method::POST, "/login", None, &h, Body::from(body))
+                .await
+                .header("location")
+                .to_string()
+        }
+    };
+    let n = "next=%2Fc%2Fgeneral";
+    assert_eq!(
+        mfa(
+            &[("x-auth-result", "pending"), ("x-auth-pending", "totp")],
+            n
+        )
+        .await,
+        "/login?step=code&next=%2Fc%2Fgeneral"
+    );
+    assert_eq!(
+        mfa(
+            &[
+                ("x-auth-result", "pending"),
+                ("x-auth-pending", "totp_enrollment")
+            ],
+            n
+        )
+        .await,
+        "/login?step=enroll&next=%2Fc%2Fgeneral"
+    );
+    assert_eq!(
+        mfa(
+            &[
+                ("x-auth-result", "failure"),
+                ("x-auth-result-reason", "invalid_code")
+            ],
+            "step=enroll&next=%2Fc%2Fgeneral"
+        )
+        .await,
+        "/login?step=enroll&error=code&next=%2Fc%2Fgeneral"
+    );
+    assert_eq!(
+        mfa(
+            &[
+                ("x-auth-result", "failure"),
+                ("x-auth-result-reason", "pending_expired")
+            ],
+            "step=code&next=%2Fc%2Fgeneral"
+        )
+        .await,
+        "/login?error=expired&next=%2Fc%2Fgeneral"
+    );
+    assert_eq!(
+        mfa(
+            &[
+                ("x-auth-result", "success"),
+                ("x-auth-recovery-codes", "available")
+            ],
+            "step=enroll&next=%2Fc%2Fgeneral"
+        )
+        .await,
+        "/login?step=recovery-codes&next=%2Fc%2Fgeneral"
+    );
+    let json = send(
+        &r,
+        Method::POST,
+        "/login",
+        None,
+        &[
+            ("content-type", "application/json"),
+            ("accept", "application/json"),
+            ("x-auth-operation", "login"),
+            ("x-auth-result", "pending"),
+            ("x-auth-pending", "totp"),
+        ],
+        Body::from(r#"{"next":"/c/general"}"#),
+    )
+    .await;
+    assert_eq!(json.status, 200);
+    let v = json.json();
+    assert_eq!(
+        (v["ok"].clone(), v["pending"].clone()),
+        (json!(false), json!("code"))
+    );
 }
 
 #[tokio::test]

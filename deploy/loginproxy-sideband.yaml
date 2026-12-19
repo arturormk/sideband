@@ -6,6 +6,11 @@
 realms:
   myproject:
     database: "/var/lib/loginproxy/realms/myproject.sqlite"
+    # Multi-factor authentication (LoginProxy ADR 0020): a code from an authenticator app after
+    # the password, for everyone in the realm. Needs LoginProxy's mfa.key_file, and mfa_setup
+    # below. Sideband's /login shows the setup, code and recovery-code pages.
+    # authentication: password+totp
+    # totp: {issuer: "myproject"}   # the name shown in the authenticator app
 
 session_scopes:
   sideband-myproject:            # cookie __Host-lp-sideband-myproject
@@ -22,6 +27,8 @@ applications:
     endpoints:
       login: "POST /login"
       logout: "POST /logout"
+      # With authentication: password+totp in the realm (LoginProxy answers it itself):
+      # mfa_setup: "GET /mfa/setup"
     # Agents: loginproxyctl token create … --app sideband-myproject (sent as Authorization: Bearer).
     access_tokens: true
 
