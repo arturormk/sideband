@@ -10,7 +10,9 @@ It is **not** an agent orchestrator (§5).
 Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
 done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12.
 M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client (human part)
-done: `web/`. Next: deploying the first trial (PLAN.md §1.3, "Path to the first trial").
+done: `web/`. Deployment for the first trial prepared (`deploy/`, `docs/DEPLOYMENT.md`).
+Next: the trial and its observation log (`docs/trial/OBSERVATIONS.md`), then spike 3 and MCP,
+which bring agents in (PLAN.md §1.3, "Path to the first trial").
 Decisions D1–D27.
 
 ## Design documents
@@ -56,7 +58,8 @@ Check proposals against `BLUEPRINT_REQUIREMENTS.md` §1. Most often relevant:
   (C29); secrets and live state never do (C30).
 - The server is the authoritative publisher; publish → persist → notify is well defined (C34, C35).
 - One Sideband server per vault; whoever reaches it sees everything in it. No channel ACLs (D2).
-- VaultDB only through `vaultdb serve`'s JSON API, never as a library or crate (D1).
+- VaultDB only through `vaultdb serve`'s JSON API, never as a library or crate (D1); 1.x, at
+  least 1.1.0-rc1 (`MIN_VERSION` in `server/src/vaultdb.rs`, checked at startup).
   Only Sideband holds VaultDB tokens; clients and agents never see them or VaultDB's `/mcp`.
   A post is committed by one VaultDB `batch` (post + Markdown attachments); Sideband's
   sequence log orders posts (PLAN.md §2.1).

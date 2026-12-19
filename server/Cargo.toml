@@ -20,6 +20,7 @@ pulldown-cmark-escape = "0.11"
 rand = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "rustls"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

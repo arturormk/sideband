@@ -65,7 +65,7 @@ pub enum Error {
     Transport(String),
     #[error("vaultdb token: {0}")]
     Token(String),
-    #[error("vaultdb version {0} is not 1.x")]
+    #[error("vaultdb version {0} is not supported: Sideband needs 1.x, at least {MIN_VERSION}")]
     Version(String),
 }
 
@@ -98,6 +98,18 @@ impl Error {
     }
 }
 
+/// The oldest VaultDB Sideband works with: relative wikilinks (VaultDB D40), which the
+/// wiki writes (D26), and text deleted for good scrubbed from the index (VaultDB D41),
+/// which D19–D21 promise. Earlier builds report `1.0.0-rc1`, or `1.0.0` from before
+/// VaultDB D39 (VaultDB D42).
+pub const MIN_VERSION: &str = "1.1.0-rc1";
+
+/// True for a 1.x VaultDB at least [`MIN_VERSION`]; prereleases count (semver order).
+pub fn supported_version(v: &str) -> bool {
+    let min = semver::Version::parse(MIN_VERSION).unwrap();
+    semver::Version::parse(v).is_ok_and(|v| v.major == 1 && v >= min)
+}
+
 /// VaultDB's hard upload limit (`MAX_UPLOAD`, 4 GiB), which is also Sideband's (D7).
 /// Checked before sending; a 413 from VaultDB is final and never retried.
 pub const MAX_UPLOAD: u64 = 4 << 30;
@@ -111,7 +123,7 @@ pub struct VaultDb {
 }
 
 impl VaultDb {
-    /// Read the token, then check `GET /api` reports a 1.x server.
+    /// Read the token, then check `GET /api` reports a supported server ([`MIN_VERSION`]).
     pub async fn connect(base: &str, source: TokenSource) -> Result<Self, Error> {
         let base = Url::parse(base.trim_end_matches('/'))
             .and_then(|u| u.join("/"))
@@ -131,7 +143,7 @@ impl VaultDb {
         };
         let info = db.get_api().await?;
         let v = info["version"].as_str().unwrap_or("").to_string();
-        if !v.starts_with("1.") {
+        if !supported_version(&v) {
             return Err(Error::Version(v));
         }
         db.version = v;
@@ -346,5 +358,21 @@ fn send_err(e: reqwest::Error) -> Error {
         Error::Unsent(e.to_string())
     } else {
         Error::Transport(e.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_version;
+
+    #[test]
+    fn versions_before_relative_links_are_refused() {
+        for v in ["1.1.0-rc1", "1.1.0", "1.1.1", "1.2.0-rc1", "1.9.3"] {
+            assert!(supported_version(v), "{v}");
+        }
+        // 1.0.0-rc1: D39 to D41; 1.0.0: builds from before D39; others: not 1.x or not semver.
+        for v in ["1.0.0-rc1", "1.0.0", "1.0.9", "0.1.0", "2.0.0", "", "1.1"] {
+            assert!(!supported_version(v), "{v}");
+        }
     }
 }

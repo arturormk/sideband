@@ -2,7 +2,8 @@
 
 _Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
 revised 2026-12-15 with the owner's answers (§1.2), 2026-12-17 for the first trial (§1.3),
-and 2026-12-18 for channel documents (§2.6) and channel properties (§2.7).
+2026-12-18 for channel documents (§2.6) and channel properties (§2.7),
+and 2026-12-19 for the minimum VaultDB version (§2.5).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
@@ -345,7 +346,7 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 |---|---|---|
 | ~~`query` takes no bound parameters.~~ Done: VaultDB D26. | Sideband builds SQL from user input (channel names, authors, `seq`). | Pass every outside value in `params` (`?` or `:name` placeholders; also the `where` of `search` and `grep`), never in the SQL text. |
 | ~~No change notifications.~~ Done: VaultDB D31, `changes` with a cursor and `wait`. | Only matters for external edits. Sideband knows its own writes by the revisions they returned; `origin: vaultdb` also covers other VaultDB clients. | Follow `changes`; keep the cursor; reconcile on `reset`. |
-| ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1. |
+| ~~API is 0.1.0 and unstable.~~ Done: VaultDB 1.0 (D30), additions only within a major version. | A major version can still break Sideband. | One thin client module that ignores unknown result fields; check `"version"` from `GET /api` at startup and refuse a major version other than 1, or one older than 1.1.0-rc1 (D40, D41). |
 | ~~Raise the 4 GiB upload limit (V2).~~ Declined: a hard limit (`MAX_UPLOAD`), not configurable. | D7 is 4 GiB. | Not a gap any more: Sideband's limit matches; a 413 is final. |
 | ~~An upload's commit holds the vault write lock about 1.5 s per GB (spike 1).~~ Done: VaultDB D32 (V1). | — | Measured: posts during a 4 GiB commit wait at most 0.38 s (was 6.0 s). Replacing a large file still holds the lock for a while; Sideband never replaces attachments. |
 | ~~`create_note` sorts properties alphabetically (spike 1).~~ Done: VaultDB D33 (V3). | — | Posts now start with `type`, `id`, `channel`, `seq`. |
@@ -354,7 +355,7 @@ file transfers at the link's rate. On a LAN that is invisible; at 60 ms a publis
 | ~~A conflict copy can appear without any write reporting it (spike 2).~~ Done: VaultDB D36 (V7). | — | Sideband reads `preserved_external_copy`/`preserved_external_copies` on success and `error.conflict_copies` on failure, and tells the file's owner. Copies made during VaultDB's crash recovery appear only in its log (V4). |
 | ~~Deleted notes' text can stay in the index file: full-text search, no `secure_delete` (V8, D19, D20).~~ Done: VaultDB D41. | — | A permanent delete leaves no readable copy in `.vaultdb/` (`secure_delete`, FTS5 secure-delete, a `TRUNCATE` checkpoint). Index version 6: VaultDB rebuilds its index on upgrade, and Sideband reloads on the `reset`. |
 | ~~Recovery of an interrupted transaction isn't logged (V4).~~ It is, on stderr. | — | `vaultdb serve` prints `vaultdb: finished N and undid M interrupted change(s)` on stderr at startup (not in `--log`). The deployment must capture that stream (e.g. systemd's journal). |
-| ~~`[[Name]]` resolves by name across the whole vault; a name in several folders is `ambiguous`.~~ Done: VaultDB D40 (asked 2026-12-19 for per-channel wikis, D26). Corrected since by the owner: Obsidian resolves a bare `[[Home]]` to a root `Home.md` first, and reaches a page beside the note with `[[./Home]]`. VaultDB follows (root, then the note's own folder, then anywhere; `./` and `../` relative to the note; `move_note` keeps relative links relative): in its working tree on 2026-12-19, not yet committed. | A bare link from a wiki page could go to a root note of the same name. | Sideband writes links between wiki pages as `[[./Page]]` (D26(2)). Retitle waits for the root-first change to land in VaultDB. |
+| ~~`[[Name]]` resolves by name across the whole vault; a name in several folders is `ambiguous`.~~ Done: VaultDB D40 (asked 2026-12-19 for per-channel wikis, D26). Corrected since by the owner: Obsidian resolves a bare `[[Home]]` to a root `Home.md` first, and reaches a page beside the note with `[[./Home]]`. VaultDB follows (root, then the note's own folder, then anywhere; `./` and `../` relative to the note; `move_note` keeps relative links relative), committed 2026-12-19 and released with D41 as 1.1.0-rc1 (VaultDB D42). | A bare link from a wiki page could go to a root note of the same name. | Sideband writes links between wiki pages as `[[./Page]]` (D26(2)); retitle relies on `move_note` keeping them relative. Sideband refuses a VaultDB older than 1.1.0-rc1 at startup, which would leave those links unresolved and deleted text in its index. |
 
 ### 2.6 Channel documents (D22)
 
