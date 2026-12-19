@@ -22,6 +22,11 @@ export function Html({ html, open, className }: { html: string; open: Opener; cl
     const a = (e.target as HTMLElement).closest('a')
     const href = a?.getAttribute('href')
     if (!a || !href) return
+    if (a.classList.contains('missing')) {
+      // A wiki page not written yet: nothing to open here.
+      e.preventDefault()
+      return
+    }
     const note = vaultPathOf(href.split('#')[0])
     if (note) {
       e.preventDefault()

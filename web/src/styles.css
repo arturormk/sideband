@@ -822,7 +822,8 @@ body.resizing {
   border: 0;
   border-top: 1px solid var(--rule);
 }
-.prose .unresolved {
+.prose .unresolved,
+.prose a.missing {
   color: var(--muted);
   text-decoration: underline dotted;
 }

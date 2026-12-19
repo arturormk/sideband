@@ -503,8 +503,9 @@ Channels/<ch>/Wiki/Opening hours.md           flat: no subfolders, Markdown only
 Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
 ```
 
-- **Pages and names.** The file name is the title. Names are checked like handles (no
-  `[ ] # ^ | \ / :`, no leading dot, a length limit) and are unique ignoring case. No images
+- **Pages and names.** The file name is the title. Names: 1–100 characters, none of
+  `[ ] # ^ | \ / :`, no leading dot, no trailing dot or space, unique ignoring case;
+  `Home` reserved. No images
   or other uploads; a page may link to a channel's documents by path.
 - **Links.** Between pages, `[[./Page]]`: relative to the page's folder in Obsidian and
   VaultDB alike, untouched by a channel rename, kept relative by `move_note`. Not a bare
@@ -516,13 +517,16 @@ Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
   pages are fine.
 - **Saving.** Anyone (D2), rate-limited; the whole page at the revision last seen, 409
   `page_changed` with the current text otherwise. Before each save the earlier file is copied
-  byte for byte to `Wiki Versions/<Page>/v<n>.md` (who saved it and when, kept beside it).
+  byte for byte to `Wiki Versions/<Page>/v<n>.md`, and `Wiki Versions/<Page>/history.md` gets
+  a line (who, when, which version) in the same `batch`; retitles and deletes add lines too.
 - **Retitle.** One `move_note` at the page's revision rewrites every link to it in one
   transaction, path links in posts included (where something is filed, as D16); then the
-  page's versions folder moves. Not for `Home` or a name already taken. Sideband records the
+  page's versions folder moves (a retitle cut short is finished from `history.md`). Not for
+  `Home`, a name already taken, or a name with kept history. Sideband records the
   revisions returned as its own writes.
 - **Delete.** Warn with what links to it; `keep` (default) leaves the versions, last text
-  included, so the page can be made again; `erase` deletes page and versions for good.
+  included, so the page can be made again (a new page of that name continues the history);
+  `erase` deletes page and versions for good.
 - **Notifying and finding.** SSE `wiki` `{channel, page, action, to?}`; no automatic post.
   D25 search gains kind `wiki`.
 - **API sketch.** `GET /api/channels/{ch}/wiki` (pages: name, modified, by) ·

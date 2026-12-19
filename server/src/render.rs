@@ -23,6 +23,8 @@ use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd};
 #[derive(Default)]
 pub struct Vault {
     paths: BTreeSet<String>,
+    /// Lowercased path → paths (that differ only in case).
+    by_path: HashMap<String, Vec<String>>,
     /// Lowercased file name → paths with that name.
     by_name: HashMap<String, Vec<String>>,
 }
@@ -42,6 +44,10 @@ impl Vault {
         }
         let name = path.rsplit('/').next().unwrap_or(&path).to_lowercase();
         self.by_name.entry(name).or_default().push(path.clone());
+        self.by_path
+            .entry(path.to_lowercase())
+            .or_default()
+            .push(path.clone());
         self.paths.insert(path);
     }
 
@@ -49,6 +55,9 @@ impl Vault {
         if self.paths.remove(path) {
             let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
             if let Some(v) = self.by_name.get_mut(&name) {
+                v.retain(|p| p != path);
+            }
+            if let Some(v) = self.by_path.get_mut(&path.to_lowercase()) {
                 v.retain(|p| p != path);
             }
         }
@@ -66,13 +75,38 @@ impl Vault {
         self.paths.is_empty()
     }
 
-    /// Obsidian-like, case-insensitive: the exact path (or with `.md`); a name alone by
-    /// name anywhere; `Folder/Name` by path suffix. The shortest path wins. Hidden files
-    /// are never in the index, so never resolved.
-    pub fn resolve(&self, target: &str) -> Option<&str> {
-        let t = target.trim().trim_start_matches('/');
+    /// The file at this vault path (or with `.md`), case ignored.
+    fn exact(&self, path: &str) -> Option<&str> {
+        let l = path.to_lowercase();
+        [self.by_path.get(&l), self.by_path.get(&format!("{l}.md"))]
+            .into_iter()
+            .flatten()
+            .find_map(|v| shortest(v.iter()))
+    }
+
+    /// A wikilink's target from a note in `dir`, as Obsidian and VaultDB (its D40)
+    /// resolve it, case ignored: `./Name` and `../Folder/Name` relative to the note's
+    /// folder; otherwise the vault path itself (for a bare name, a file at the root),
+    /// then a bare name beside the note, then the name anywhere, or `Folder/Name` as a
+    /// path suffix. Where VaultDB calls several matches ambiguous, the shortest path is
+    /// taken. Hidden files are never in the index, so never resolved.
+    pub fn resolve(&self, dir: &str, target: &str) -> Option<&str> {
+        let t = target.trim();
+        if is_relative(t) {
+            return normalize(&format!("{dir}/{t}")).and_then(|n| self.exact(&n));
+        }
+        let t = t.trim_start_matches('/');
         if t.is_empty() {
             return None;
+        }
+        if let Some(p) = self.exact(t) {
+            return Some(p);
+        }
+        if !t.contains('/')
+            && !dir.is_empty()
+            && let Some(p) = self.exact(&format!("{dir}/{t}"))
+        {
+            return Some(p);
         }
         let lower = t.to_lowercase();
         let wants = [lower.clone(), format!("{lower}.md")];
@@ -94,10 +128,7 @@ impl Vault {
                 .get(&n)
                 .map(|v| {
                     v.iter()
-                        .filter(|p| {
-                            let l = p.to_lowercase();
-                            l == *w || l.ends_with(&suffix)
-                        })
+                        .filter(|p| p.to_lowercase().ends_with(&suffix))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -107,6 +138,51 @@ impl Vault {
         }
         None
     }
+
+    /// A Markdown link's destination from a note in `dir`: relative to the note's folder
+    /// (or the vault root with a leading `/`); failing that, one without a `/` as a
+    /// wikilink would find it, as VaultDB does.
+    pub fn resolve_markdown(&self, dir: &str, dest: &str) -> Option<&str> {
+        let rel = percent_decode(dest.split(['?', '#']).next().unwrap_or(""))?;
+        if let Some(p) = join(dir, &rel).and_then(|j| self.exact(&j)) {
+            return Some(p);
+        }
+        if rel.contains('/') {
+            None
+        } else {
+            self.resolve(dir, &rel)
+        }
+    }
+}
+
+/// A wikilink written relative to the note's folder: `./Name`, `../Name`.
+fn is_relative(target: &str) -> bool {
+    target.starts_with("./") || target.starts_with("../")
+}
+
+/// `a/./b/../c` → `a/c`; None if it climbs out of the vault.
+fn normalize(path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in path.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+/// Where a relative wikilink that resolves nowhere would put its note, for a link that
+/// offers to create it: inside the vault, a safe path, `.md` added unless written.
+fn missing_note(dir: &str, target: &str) -> Option<String> {
+    let mut p = normalize(&format!("{dir}/{}", target.trim()))?;
+    if !p.to_lowercase().ends_with(".md") {
+        p.push_str(".md");
+    }
+    crate::names::safe_vault_path(&p).then_some(p)
 }
 
 fn shortest<'a>(cands: impl Iterator<Item = &'a String>) -> Option<&'a str> {
@@ -179,24 +255,13 @@ fn has_scheme(dest: &str) -> bool {
     }
 }
 
-/// A relative Markdown path, from the note's folder, kept inside the vault.
+/// A relative Markdown path (decoded), from the note's folder, kept inside the vault.
 fn join(base_dir: &str, rel: &str) -> Option<String> {
-    let rel = percent_decode(rel.split(['?', '#']).next().unwrap_or(""))?;
-    let mut parts: Vec<&str> = if rel.starts_with('/') {
-        vec![]
+    if rel.starts_with('/') {
+        normalize(rel)
     } else {
-        base_dir.split('/').filter(|s| !s.is_empty()).collect()
-    };
-    for seg in rel.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s => parts.push(s),
-        }
+        normalize(&format!("{base_dir}/{rel}"))
     }
-    Some(parts.join("/"))
 }
 
 fn attr(s: &str) -> String {
@@ -227,6 +292,8 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
     let mut out: Vec<Event> = Vec::new();
     let mut stack: Vec<Opened> = Vec::new();
     let mut skip = 0usize;
+    // A `[[./Name]]` without display text shows `Name`.
+    let mut strip_dot = false;
 
     for ev in Parser::new_ext(md, opts) {
         if skip > 0 {
@@ -242,6 +309,15 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
             }
             continue;
         }
+        if strip_dot {
+            strip_dot = false;
+            if let Event::Text(t) = &ev
+                && let Some(rest) = t.strip_prefix("./")
+            {
+                out.push(Event::Text(CowStr::from(rest.to_string())));
+                continue;
+            }
+        }
         match ev {
             Event::Start(Tag::Link {
                 link_type,
@@ -250,6 +326,8 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
                 id,
             }) => {
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
+                strip_dot = matches!(link_type, LinkType::WikiLink { has_pothole: false })
+                    && dest_url.starts_with("./");
                 let local = wiki || !(has_scheme(&dest_url) || dest_url.starts_with('#'));
                 if !local || dest_url.starts_with("//") {
                     // A scheme (ammonia judges it), a fragment, or `//host` (ammonia drops it).
@@ -262,12 +340,26 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
                     stack.push(Opened::Same);
                     continue;
                 }
-                let target = if wiki {
-                    dest_url.split('#').next().map(str::to_string)
+                let wiki_target = dest_url.split('#').next().unwrap_or("");
+                let found = if wiki {
+                    vault.resolve(note_dir, wiki_target)
                 } else {
-                    join(note_dir, &dest_url)
+                    vault.resolve_markdown(note_dir, &dest_url)
                 };
-                match target.as_deref().and_then(|t| vault.resolve(t)) {
+                let missing = match found {
+                    None if wiki && is_relative(wiki_target.trim()) => {
+                        missing_note(note_dir, wiki_target)
+                    }
+                    _ => None,
+                };
+                if let Some(m) = missing {
+                    out.push(Event::InlineHtml(
+                        format!(r#"<a class="missing" href="/vault/{}">"#, encode_path(&m)).into(),
+                    ));
+                    stack.push(Opened::Html("</a>"));
+                    continue;
+                }
+                match found {
                     Some(p) => {
                         let route = if p.ends_with(".md") { "vault" } else { "files" };
                         out.push(Event::Start(Tag::Link {
@@ -309,14 +401,14 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
                     }
                     continue;
                 }
-                let target = if wiki {
-                    Some(dest_url.to_string())
+                let found = if wiki {
+                    vault.resolve(note_dir, &dest_url)
                 } else if dest_url.starts_with("//") {
                     None
                 } else {
-                    join(note_dir, &dest_url)
+                    vault.resolve_markdown(note_dir, &dest_url)
                 };
-                let Some(p) = target.as_deref().and_then(|t| vault.resolve(t)) else {
+                let Some(p) = found else {
                     out.push(Event::InlineHtml(r#"<span class="unresolved">"#.into()));
                     stack.push(Opened::Html("</span>"));
                     continue;
@@ -395,6 +487,7 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
 
 const CLASSES: &[&str] = &[
     "unresolved",
+    "missing",
     "external-image",
     "embed",
     "task",
@@ -492,17 +585,116 @@ mod tests {
     #[test]
     fn resolution() {
         let v = vault();
-        assert_eq!(v.resolve("note"), Some("Other/note.md"));
+        assert_eq!(v.resolve("", "note"), Some("Other/note.md"));
         assert_eq!(
-            v.resolve("2026-12/NOTE"),
+            v.resolve("", "2026-12/NOTE"),
             Some("Channels/lab/Posts/2026-12/note.md")
         );
         assert_eq!(
-            v.resolve("my file.pdf"),
+            v.resolve("", "my file.pdf"),
             Some("Channels/lab/Documents/01LAB/My File.pdf")
         );
-        assert_eq!(v.resolve(".vaultdb/server.token"), None);
-        assert_eq!(v.resolve("server.token"), None);
+        assert_eq!(v.resolve("", ".vaultdb/server.token"), None);
+        assert_eq!(v.resolve("", "server.token"), None);
+        assert_eq!(
+            v.resolve("Channels/lab", "./../../.vaultdb/server.token"),
+            None
+        );
+    }
+
+    /// The rules VaultDB D40 follows, as checked in Obsidian: the root first, then the
+    /// note's own folder, then anywhere; `./` and `../` relative to the note.
+    #[test]
+    fn resolution_as_obsidian() {
+        let with_root = Vault::new(
+            [
+                "Home.md",
+                "Channels/a/Wiki/Home.md",
+                "Channels/a/Wiki/Other.md",
+                "Channels/b/Wiki/Home.md",
+                "Channels/b/Wiki/Other.md",
+                "Channels/b/Wiki/Only b.md",
+            ]
+            .map(String::from),
+        );
+        let a = "Channels/a/Wiki";
+        let b = "Channels/b/Wiki";
+        assert_eq!(with_root.resolve(a, "Home"), Some("Home.md"));
+        assert_eq!(
+            with_root.resolve(a, "./Home"),
+            Some("Channels/a/Wiki/Home.md")
+        );
+        assert_eq!(
+            with_root.resolve(b, "./home"),
+            Some("Channels/b/Wiki/Home.md")
+        );
+        assert_eq!(
+            with_root.resolve(b, "./Home.md"),
+            Some("Channels/b/Wiki/Home.md")
+        );
+        assert_eq!(
+            with_root.resolve(a, "Other"),
+            Some("Channels/a/Wiki/Other.md")
+        );
+        assert_eq!(
+            with_root.resolve(b, "Other"),
+            Some("Channels/b/Wiki/Other.md")
+        );
+        assert_eq!(
+            with_root.resolve(a, "Only b"),
+            Some("Channels/b/Wiki/Only b.md")
+        );
+        assert_eq!(with_root.resolve(a, "./Only b"), None);
+        assert_eq!(
+            with_root.resolve(a, "../../b/Wiki/Other"),
+            Some("Channels/b/Wiki/Other.md")
+        );
+        assert_eq!(with_root.resolve(a, "../../../../Home"), None);
+        assert_eq!(
+            with_root.resolve(a, "Channels/b/Wiki/Home"),
+            Some("Channels/b/Wiki/Home.md")
+        );
+        assert_eq!(
+            with_root.resolve(a, "b/Wiki/Home"),
+            Some("Channels/b/Wiki/Home.md")
+        );
+        // Markdown links: relative to the note, else a bare name as a wikilink would.
+        assert_eq!(
+            with_root.resolve_markdown(a, "Only%20b.md"),
+            Some("Channels/b/Wiki/Only b.md")
+        );
+        assert_eq!(
+            with_root.resolve_markdown(a, "Other.md"),
+            Some("Channels/a/Wiki/Other.md")
+        );
+        assert_eq!(with_root.resolve_markdown(a, "/Home.md"), Some("Home.md"));
+        assert_eq!(with_root.resolve_markdown(a, "x/Other.md"), None);
+    }
+
+    #[test]
+    fn wiki_links_between_pages() {
+        let v = Vault::new(["Home.md", "Channels/a/Wiki/Home.md"].map(String::from));
+        let r = |md| render(md, "Channels/a/Wiki", &v, &cleaner());
+        let h = r("[[./Home]] [[./Home|start]] [[Home]]");
+        assert!(
+            h.contains(r#"<a href="/vault/Channels/a/Wiki/Home.md" rel="noopener noreferrer nofollow">Home</a>"#),
+            "{h}"
+        );
+        assert!(h.contains(">start</a>"), "{h}");
+        assert!(h.contains(r#"<a href="/vault/Home.md""#), "{h}");
+        assert!(!h.contains("./Home"), "{h}");
+        // A page not written yet: a link to where it would be, to offer creating it.
+        let h = r("[[./Opening hours]] [[./Opening hours|when]]");
+        assert!(
+            h.contains(r#"<a class="missing" href="/vault/Channels/a/Wiki/Opening%20hours.md" rel="noopener noreferrer nofollow">Opening hours</a>"#),
+            "{h}"
+        );
+        assert!(h.contains(">when</a>"), "{h}");
+        // Not out of the vault, nor to a hidden file.
+        assert!(!r("[[../../../../x]]").contains("href"));
+        assert!(!r("[[./.hidden]]").contains("href"));
+        // A bare name that resolves nowhere stays unresolved, with no link.
+        assert!(r("[[Nowhere]]").contains(r#"<span class="unresolved">Nowhere</span>"#));
     }
 
     fn r(md: &str) -> String {

@@ -38,7 +38,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `scratchpad` | Entries as `##` sections of one file per author; entry conflicts (D10); removed entries kept as one note each, or deleted for good (D21). |
 | `documents` | A channel's documents (D22): chains of post attachments, each new version naming the one it replaces (`replaces`), checked under the channel's lock; an index rebuilt from posts' frontmatter at startup and kept current; listing and search (VaultDB `search` over Markdown versions). |
 | `search` | One search for the vault (D25): posts, scratchpad entries, channel descriptions and Markdown documents in one VaultDB ranked `search`, each hit checked against the log, the channels and the document index; then every document by its files' names. |
-| `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved (D12). |
+| `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved as Obsidian and VaultDB (D40) do: the root first, then the note's folder, `./` and `../` relative; a missing `[[./Page]]` is a `missing` link to where it would be (D12, D26). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
 | `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
 
