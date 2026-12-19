@@ -34,6 +34,11 @@ enum Found {
         channel: String,
         author: String,
     },
+    /// A wiki page (D26); its title is its name, which participants chose.
+    Wiki {
+        channel: String,
+        page: String,
+    },
     /// A post, or a document's version: Sideband's state says which, if either.
     Other,
 }
@@ -52,6 +57,12 @@ fn found(path: &str) -> Found {
         return Found::Scratchpad {
             channel: ch.to_string(),
             author: author.to_string(),
+        };
+    }
+    if let Some((ch, page)) = crate::wiki::page_of(path) {
+        return Found::Wiki {
+            channel: ch.to_string(),
+            page: page.to_string(),
         };
     }
     Found::Other
@@ -177,6 +188,13 @@ pub async fn search(app: &App, q: SearchQuery) -> ApiResult<Value> {
                     slots.push(Slot::Ready(
                         json!({ "kind": "scratchpad", "channel": channel,
                                                    "author": author, "match": m }),
+                    ));
+                }
+            }
+            Found::Wiki { channel: ch, page } => {
+                if app.has_channel(&ch) && channel.is_none_or(|c| c == ch) {
+                    slots.push(Slot::Ready(
+                        json!({ "kind": "wiki", "channel": ch, "page": page, "match": m }),
                     ));
                 }
             }

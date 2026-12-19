@@ -31,6 +31,7 @@ pub mod tiles;
 pub mod uploads;
 pub mod vaultdb;
 pub mod web;
+pub mod wiki;
 
 use std::sync::Arc;
 

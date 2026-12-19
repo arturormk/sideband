@@ -3998,3 +3998,404 @@ async fn one_search_finds_posts_entries_documents_and_file_names() {
     let s = get("/api/search?q=feeding".into()).await;
     assert_eq!(s["total"], 0, "{s}");
 }
+
+/// `/api/channels/general/wiki/<page>`, the name percent-encoded.
+fn wiki_url(page: &str, rest: &str) -> String {
+    let enc: String = page
+        .bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect();
+    format!("/api/channels/general/wiki/{enc}{rest}")
+}
+
+#[tokio::test]
+async fn wiki_pages_are_saved_retitled_and_deleted() {
+    let Some(v) = vault("wiki").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "agent").await;
+    let vault_file = |p: &str| std::fs::read_to_string(v.dir.join("vault").join(p));
+    let put = |page: &'static str, text: &'static str, revision: Value| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::PUT,
+                &wiki_url(page, ""),
+                Some(ARTURO),
+                Some(json!({ "text": text, "revision": revision })),
+            )
+            .await
+        }
+    };
+
+    let x = call(
+        &r,
+        Method::GET,
+        "/api/channels/general/wiki",
+        Some(ARTURO),
+        None,
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["home"], false);
+    let x = call(&r, Method::GET, &wiki_url("Home", ""), Some(ARTURO), None).await;
+    assert_eq!(x.status, 404);
+    // A name from the URL never reaches outside the wiki's folder.
+    let x = call(
+        &r,
+        Method::PUT,
+        "/api/channels/general/wiki/..%2FScratchpad%2Farturo",
+        Some(ARTURO),
+        Some(json!({ "text": "x", "revision": "r" })),
+    )
+    .await;
+    assert_eq!(x.status, 404, "{}", x.json());
+
+    // Home, linking a page not written yet: a link that offers to make it.
+    let x = put("Home", "# Plaza\n\nSee [[./Opening hours]].", Value::Null).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let home = x.json();
+    assert_eq!(home["version"], 1);
+    assert!(
+        home["html"].as_str().unwrap().contains(
+            r#"<a class="missing" href="/vault/Channels/general/Wiki/Opening%20hours.md""#
+        ),
+        "{home}"
+    );
+    assert_eq!(
+        vault_file("Channels/general/Wiki/Home.md").unwrap(),
+        "# Plaza\n\nSee [[./Opening hours]].\n"
+    );
+    // Made twice: the second is told the page is there.
+    let x = put("Home", "again", Value::Null).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "page_exists");
+
+    let x = put("Opening hours", "9 to 5.", Value::Null).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let hours_rev = x.json()["revision"].clone();
+    let home = call(&r, Method::GET, &wiki_url("Home", ""), Some(ARTURO), None)
+        .await
+        .json();
+    assert!(
+        home["html"]
+            .as_str()
+            .unwrap()
+            .contains(r#"<a href="/vault/Channels/general/Wiki/Opening%20hours.md" rel="noopener noreferrer nofollow">Opening hours</a>"#),
+        "{home}"
+    );
+
+    // Names: checked, and unique ignoring case.
+    assert_eq!(put("a:b", "x", Value::Null).await.status, 400);
+    let x = put("opening HOURS", "x", Value::Null).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "name_taken");
+
+    // Saved at a stale revision: refused, with the page as it is.
+    let x = put("Home", "mine", json!("blake3:stale")).await;
+    assert_eq!(x.status, 409);
+    assert_eq!(x.json()["error"]["kind"], "page_changed");
+    assert_eq!(x.json()["error"]["current"]["text"], home["text"]);
+    // Saved: the page as it was is kept byte for byte, and the history says who.
+    let x = call(
+        &r,
+        Method::PUT,
+        &wiki_url("Home", ""),
+        Some(AGENT),
+        Some(json!({ "text": "# Plaza\n\nHours: [[./Opening hours]].\n", "revision": home["revision"] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["version"], 2);
+    assert_eq!(x.json()["changed"], true);
+    assert_eq!(
+        vault_file("Channels/general/Wiki Versions/Home/v1.md").unwrap(),
+        "# Plaza\n\nSee [[./Opening hours]].\n"
+    );
+    let same = call(
+        &r,
+        Method::PUT,
+        &wiki_url("Home", ""),
+        Some(AGENT),
+        Some(json!({ "text": "# Plaza\n\nHours: [[./Opening hours]].", "revision": x.json()["revision"] })),
+    )
+    .await;
+    assert_eq!(same.json()["changed"], false, "{}", same.json());
+    let h = call(
+        &r,
+        Method::GET,
+        &wiki_url("Home", "/versions"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(h["versions"][0]["version"], 1, "{h}");
+    let who: Vec<&str> = h["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["by"].as_str().unwrap())
+        .collect();
+    assert_eq!(who, ["agent", "arturo"], "{h}");
+    assert_eq!(h["history"][0]["what"], "saved v2");
+    let v1 = call(
+        &r,
+        Method::GET,
+        &wiki_url("Home", "/versions/1"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(v1["text"], "# Plaza\n\nSee [[./Opening hours]].\n");
+
+    // A post links the page by its path.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "Updated [[Channels/general/Wiki/Opening hours]]." })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let post_path = x.json()["path"].as_str().unwrap().to_string();
+    let x = call(
+        &r,
+        Method::GET,
+        &wiki_url("Opening hours", "/links"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    let from = x["linked_from"].as_array().unwrap();
+    assert!(
+        from.contains(&json!("Channels/general/Wiki/Home.md")),
+        "{x}"
+    );
+    assert!(from.contains(&json!(post_path)), "{x}");
+
+    // Retitled: every link follows, relative ones stay relative; so does the history.
+    let x = put("Opening hours", "9 to 6.", hours_rev).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let hours_rev = x.json()["revision"].clone();
+    let x = call(
+        &r,
+        Method::POST,
+        &wiki_url("Home", "/retitle"),
+        Some(ARTURO),
+        Some(json!({ "to": "Start", "revision": "x" })),
+    )
+    .await;
+    assert_eq!(x.status, 400);
+    let mut ev = app.events.subscribe();
+    let x = call(
+        &r,
+        Method::POST,
+        &wiki_url("Opening hours", "/retitle"),
+        Some(ARTURO),
+        Some(json!({ "to": "Hours", "revision": hours_rev })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["name"], "Hours");
+    assert!(x.json()["warning"].is_null(), "{}", x.json());
+    assert_eq!(x.json()["version"], 2, "{}", x.json());
+    assert_eq!(
+        vault_file("Channels/general/Wiki/Home.md").unwrap(),
+        "# Plaza\n\nHours: [[./Hours]].\n"
+    );
+    assert!(
+        vault_file(&post_path)
+            .unwrap()
+            .contains("[[Channels/general/Wiki/Hours]]")
+    );
+    assert!(vault_file("Channels/general/Wiki Versions/Hours/v1.md").is_ok());
+    assert!(
+        !v.dir
+            .join("vault/Channels/general/Wiki Versions/Opening hours")
+            .exists()
+    );
+    let h = call(
+        &r,
+        Method::GET,
+        &wiki_url("Hours", "/versions"),
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(
+        h["history"][0]["what"], "retitled \"Opening hours\" to \"Hours\"",
+        "{h}"
+    );
+    // The post's rewritten link is Sideband's own write: not flagged as an edit elsewhere.
+    let flagged = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            match ev.recv().await {
+                Ok(Event::External { path, .. }) if path == post_path => return true,
+                Err(_) => return false,
+                _ => {}
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "the post was flagged");
+
+    // Deleted, its history kept; a page of that name later continues it.
+    let hours = call(&r, Method::GET, &wiki_url("Hours", ""), Some(ARTURO), None)
+        .await
+        .json();
+    let x = call(
+        &r,
+        Method::DELETE,
+        &wiki_url("Hours", ""),
+        Some(AGENT),
+        Some(json!({ "revision": hours["revision"] })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["kept"], true);
+    assert!(!v.dir.join("vault/Channels/general/Wiki/Hours.md").exists());
+    assert_eq!(
+        vault_file("Channels/general/Wiki Versions/Hours/v2.md").unwrap(),
+        "9 to 6.\n"
+    );
+    let list = call(
+        &r,
+        Method::GET,
+        "/api/channels/general/wiki",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(list["deleted"], json!(["Hours"]), "{list}");
+    assert_eq!(list["pages"].as_array().unwrap().len(), 1, "{list}");
+    let x = put("hours", "x", Value::Null).await;
+    assert_eq!(x.json()["error"]["kind"], "name_taken");
+    let x = put("Hours", "10 to 6.", Value::Null).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["version"], 3);
+
+    // Deleted for good: the page and every version and line of its history.
+    let x = put("Scratch", "secret", Value::Null).await;
+    let x = put("Scratch", "still secret", x.json()["revision"].clone()).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = call(
+        &r,
+        Method::DELETE,
+        &wiki_url("Scratch", ""),
+        Some(ARTURO),
+        Some(json!({ "revision": x.json()["revision"], "history": "erase" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["kept"], false);
+    assert!(
+        !v.dir
+            .join("vault/Channels/general/Wiki/Scratch.md")
+            .exists()
+    );
+    assert!(files_under(&v.dir.join("vault/Channels/general/Wiki Versions/Scratch")).is_empty());
+    assert!(
+        !files_under(&v.dir.join("vault/.trash"))
+            .iter()
+            .any(|p| p.to_string_lossy().contains("Scratch"))
+    );
+
+    // Found by search, as a wiki page.
+    let x = call(&r, Method::GET, "/api/search?q=Plaza", Some(ARTURO), None)
+        .await
+        .json();
+    let hit = x["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "wiki")
+        .cloned()
+        .unwrap_or_else(|| panic!("{x}"));
+    assert_eq!(hit["page"], "Home");
+
+    // Edited outside Sideband: clients hear of it; no version is kept.
+    let mut ev = app.events.subscribe();
+    let n = app
+        .db
+        .read_note("Channels/general/Wiki/Hours.md")
+        .await
+        .unwrap()
+        .unwrap();
+    app.db
+        .write(
+            "replace_note",
+            json!({ "path": "Channels/general/Wiki/Hours.md", "content": "Closed.\n",
+                    "expected_revision": n["revision"] }),
+        )
+        .await
+        .unwrap();
+    let got = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(Event::Wiki { page, action, .. }) = ev.recv().await {
+                return (page, action);
+            }
+        }
+    })
+    .await
+    .expect("wiki event");
+    assert_eq!(got, ("Hours".to_string(), "saved".to_string()));
+
+    // A retitle cut short after the page moved and the history said so: the versions folder
+    // follows when the wiki is next listed.
+    let x = put("Map", "north", Value::Null).await;
+    let x = put("Map", "north side", x.json()["revision"].clone()).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let hist = "Channels/general/Wiki Versions/Map/history.md";
+    let n = app.db.read_note(hist).await.unwrap().unwrap();
+    app.db
+        .write(
+            "edit_body",
+            json!({ "path": hist, "expected_revision": n["revision"], "edits": [{ "op": "append",
+                    "text": "- 2026-12-19T00:00:00Z · arturo · retitled \"Map\" to \"Plan\"" }] }),
+        )
+        .await
+        .unwrap();
+    app.db
+        .write(
+            "move_note",
+            json!({ "path": "Channels/general/Wiki/Map.md", "new_path": "Channels/general/Wiki/Plan.md" }),
+        )
+        .await
+        .unwrap();
+    let list = call(
+        &r,
+        Method::GET,
+        "/api/channels/general/wiki",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert!(
+        !list["deleted"].as_array().unwrap().contains(&json!("Map")),
+        "{list}"
+    );
+    assert_eq!(
+        vault_file("Channels/general/Wiki Versions/Plan/v1.md").unwrap(),
+        "north\n"
+    );
+    let plan = call(&r, Method::GET, &wiki_url("Plan", ""), Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(plan["version"], 2, "{plan}");
+}

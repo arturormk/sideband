@@ -21,7 +21,8 @@ use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
 use crate::{
-    channels, documents, files, names, participants, posts, scratchpad, search, tiles, uploads, web,
+    channels, documents, files, names, participants, posts, scratchpad, search, tiles, uploads,
+    web, wiki,
 };
 
 pub fn router(app: Shared) -> Router {
@@ -42,6 +43,18 @@ pub fn router(app: Shared) -> Router {
             get(get_scratchpad).put(put_entry).delete(delete_entry),
         )
         .route("/api/scratchpads", get(all_scratchpads))
+        .route("/api/channels/{ch}/wiki", get(wiki_list))
+        .route(
+            "/api/channels/{ch}/wiki/{page}",
+            get(wiki_get).put(wiki_put).delete(wiki_delete),
+        )
+        .route("/api/channels/{ch}/wiki/{page}/retitle", post(wiki_retitle))
+        .route("/api/channels/{ch}/wiki/{page}/versions", get(wiki_history))
+        .route(
+            "/api/channels/{ch}/wiki/{page}/versions/{n}",
+            get(wiki_version),
+        )
+        .route("/api/channels/{ch}/wiki/{page}/links", get(wiki_links))
         .route(
             "/api/channels/{ch}/scratchpad/removed/{id}",
             axum::routing::delete(erase_removed_entry),
@@ -462,6 +475,73 @@ async fn erase_removed_entry(
     Path((ch, id)): Path<(String, String)>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(scratchpad::erase_removed(&app, &m, &ch, &id).await?))
+}
+
+async fn wiki_list(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(ch): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::list(&app, &ch).await?))
+}
+
+async fn wiki_get(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path((ch, page)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::get(&app, &ch, &page).await?))
+}
+
+async fn wiki_put(
+    State(app): State<Shared>,
+    m: Member,
+    Path((ch, page)): Path<(String, String)>,
+    Json(i): Json<wiki::PageInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::put(&app, &m, &ch, &page, i).await?))
+}
+
+async fn wiki_delete(
+    State(app): State<Shared>,
+    m: Member,
+    Path((ch, page)): Path<(String, String)>,
+    Json(i): Json<wiki::DeleteInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::delete(&app, &m, &ch, &page, i).await?))
+}
+
+async fn wiki_retitle(
+    State(app): State<Shared>,
+    m: Member,
+    Path((ch, page)): Path<(String, String)>,
+    Json(i): Json<wiki::RetitleInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::retitle(&app, &m, &ch, &page, i).await?))
+}
+
+async fn wiki_history(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path((ch, page)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::history(&app, &ch, &page).await?))
+}
+
+async fn wiki_version(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path((ch, page, n)): Path<(String, String, u32)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::version(&app, &ch, &page, n).await?))
+}
+
+async fn wiki_links(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path((ch, page)): Path<(String, String)>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(wiki::links(&app, &ch, &page).await?))
 }
 
 /// Live events (SSE). The first event, `ready`, gives each channel's last seq; after a

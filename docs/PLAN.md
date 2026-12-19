@@ -490,7 +490,7 @@ channel_layout:
 
 ### 2.9 Channel wiki (D26)
 
-_Not built yet. Retitle waits for VaultDB's root-first link resolution to land (§2.5)._
+_Server done (`server/src/wiki.rs`, 2026-12-19), with VaultDB's D40 as committed (`52f1e06`): relative links resolve and stay relative when `move_note` rewrites them. The web client's tab is next._
 
 Posts and documents carry information as it arrives; the channel page keeps a few curated
 facts (description, properties, map). A channel's **wiki** holds hand-curated documents of
@@ -504,8 +504,8 @@ Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
 ```
 
 - **Pages and names.** The file name is the title. Names: 1–100 characters, none of
-  `[ ] # ^ | \ / :`, no leading dot, no trailing dot or space, unique ignoring case;
-  `Home` reserved. No images
+  `[ ] # ^ | \ / :` (Obsidian) nor `* " < > ?` (Windows), no leading dot, no trailing dot,
+  no spaces at either end, unique ignoring case; `Home` reserved. No images
   or other uploads; a page may link to a channel's documents by path.
 - **Links.** Between pages, `[[./Page]]`: relative to the page's folder in Obsidian and
   VaultDB alike, untouched by a channel rename, kept relative by `move_note`. Not a bare
@@ -529,10 +529,13 @@ Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
   `erase` deletes page and versions for good.
 - **Notifying and finding.** SSE `wiki` `{channel, page, action, to?}`; no automatic post.
   D25 search gains kind `wiki`.
-- **API sketch.** `GET /api/channels/{ch}/wiki` (pages: name, modified, by) ·
-  `GET …/wiki/{page}` (text, html, revision) · `PUT …/wiki/{page}` `{text, revision}`
-  (`revision: null` creates) · `POST …/wiki/{page}/retitle` `{to, revision}` ·
-  `DELETE …/wiki/{page}` `{revision, history: keep | erase}` · `GET …/wiki/{page}/versions`.
+- **API** (server README): `GET /api/channels/{ch}/wiki` (pages, and names with kept
+  history) · `GET …/wiki/{page}` (text, html, revision, version) · `PUT …/wiki/{page}`
+  `{text, revision}` (`revision: null` creates) · `POST …/wiki/{page}/retitle`
+  `{to, revision}` · `DELETE …/wiki/{page}` `{revision, history: keep | erase}` ·
+  `GET …/wiki/{page}/versions`, `…/versions/{n}` · `GET …/wiki/{page}/links`.
+- **Not yet:** `sideband-purge` doesn't know wiki pages; the server's log names the paths
+  of a page erased for good, for an administrator to remove from backups.
 - **Web client.** A *Wiki* tab in the channel's side pane: Home button, list of pages,
   rendered page, Markdown editor, versions with a diff, retitle, delete.
 - **Not yet (§6.9).** Subfolders, images and uploads, a backlinks panel, templates, live

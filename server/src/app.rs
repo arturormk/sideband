@@ -97,6 +97,15 @@ pub enum Event {
     Channel {
         name: String,
     },
+    /// A wiki page was saved, retitled (`to`: its new name) or deleted (D26), in Sideband or
+    /// outside it. Fetch it, or the wiki's list, again.
+    Wiki {
+        channel: String,
+        page: String,
+        action: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
     /// A file Sideband manages was changed outside Sideband (PLAN.md §2: flagged).
     External {
         path: String,

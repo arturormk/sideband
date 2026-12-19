@@ -151,6 +151,8 @@ pub struct Limits {
     pub channel_changes_per_minute: u32,
     /// Map tiles per participant per minute, cached or not (D23).
     pub tiles_per_minute: u32,
+    /// Wiki pages saved, retitled or deleted per participant per minute (D26).
+    pub wiki_edits_per_minute: u32,
 }
 
 impl Default for Limits {
@@ -162,6 +164,7 @@ impl Default for Limits {
             max_body_bytes: 1 << 20,
             channel_changes_per_minute: 10,
             tiles_per_minute: 600,
+            wiki_edits_per_minute: 30,
         }
     }
 }

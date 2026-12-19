@@ -102,6 +102,32 @@ pub fn check_heading(h: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A wiki page's name (D26), which is its file's name: 1–100 characters; none of
+/// `[ ] # ^ | \ / :`, which Obsidian refuses in names, nor `* " < > ?` and control
+/// characters, which Windows refuses (vaults are synced there); no leading dot, no space at
+/// either end, no trailing dot.
+pub fn check_page(name: &str) -> anyhow::Result<()> {
+    let n = name.chars().count();
+    let ok = (1..=100).contains(&n)
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(
+                    c,
+                    '[' | ']' | '#' | '^' | '|' | '\\' | '/' | ':' | '*' | '"' | '<' | '>' | '?'
+                )
+        })
+        && !name.starts_with('.')
+        && !name.ends_with('.')
+        && name == name.trim();
+    if !ok {
+        bail!(
+            "a page name is 1 to 100 characters, without [ ] # ^ | \\ / : * \" < > ? or a \
+             leading dot, a trailing dot or spaces at either end"
+        );
+    }
+    Ok(())
+}
+
 /// A vault path a browser may ask for: no hidden or empty segments, no `..`.
 pub fn safe_vault_path(p: &str) -> bool {
     !p.is_empty()
@@ -118,6 +144,43 @@ pub fn is_ulid(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn page_names() {
+        for ok in [
+            "Home",
+            "Opening hours",
+            "Ñandú (2026)",
+            "a.b",
+            "x-y_z",
+            "Q&A",
+        ] {
+            assert!(check_page(ok).is_ok(), "{ok}");
+        }
+        let long = "x".repeat(101);
+        for bad in [
+            "",
+            " Home",
+            "Home ",
+            ".hidden",
+            "end.",
+            "a/b",
+            "a\\b",
+            "a:b",
+            "a#b",
+            "a|b",
+            "a^b",
+            "[a]",
+            "a*b",
+            "a?b",
+            "a\"b",
+            "a<b",
+            "a\nb",
+            long.as_str(),
+        ] {
+            assert!(check_page(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn handles() {

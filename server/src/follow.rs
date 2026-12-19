@@ -55,6 +55,7 @@ fn policy(path: &str) -> &'static str {
         ["Channels", _, "Scratchpad", _] => "scratchpad",
         ["Channels", _, "Scratchpad", "Removed", _, _] => "scratchpad",
         ["Channels", _, "_channel.md"] => "channel",
+        ["Channels", _, "Wiki", _] => "wiki",
         ["Participants", _] => "profile",
         _ => "ignore",
     }
@@ -200,6 +201,27 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
                     author: author.into(),
                 });
             }
+        }
+        "wiki" => {
+            // A page saved, made, deleted or renamed in Obsidian or another program: no
+            // version kept (D26(4)), but clients hear of it.
+            let to = crate::wiki::page_of(path);
+            let from = old.and_then(crate::wiki::page_of);
+            let (channel, page, action, to) = match (kind, from, to) {
+                ("deleted", _, Some((c, p))) => (c, p, "deleted", None),
+                ("moved", Some((c, p)), Some((c2, t))) if c == c2 => {
+                    (c, p, "retitled", Some(t.to_string()))
+                }
+                ("moved", Some((c, p)), None) => (c, p, "deleted", None),
+                (_, _, Some((c, p))) => (c, p, "saved", None),
+                _ => return Ok(true),
+            };
+            app.emit(Event::Wiki {
+                channel: channel.into(),
+                page: page.into(),
+                action: action.into(),
+                to,
+            });
         }
         "profile" => {
             let gone = app.people.write().unwrap().remove_path(old.unwrap_or(path));

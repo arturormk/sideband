@@ -30,6 +30,7 @@ draft_hours = 24
 max_body_bytes = 1048576
 channel_changes_per_minute = 10
 tiles_per_minute = 600
+wiki_edits_per_minute = 30
 
 # Channel maps (D23): Sideband fetches tiles from this tile server and caches them; browsers
 # only ask Sideband. tiles = "" turns maps off.
