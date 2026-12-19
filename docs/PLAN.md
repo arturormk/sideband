@@ -534,8 +534,12 @@ Channels/<ch>/Wiki Versions/Home/v1.md        earlier versions, outside Wiki/
   `{text, revision}` (`revision: null` creates) · `POST …/wiki/{page}/retitle`
   `{to, revision}` · `DELETE …/wiki/{page}` `{revision, history: keep | erase}` ·
   `GET …/wiki/{page}/versions`, `…/versions/{n}` · `GET …/wiki/{page}/links`.
-- **Not yet:** `sideband-purge` doesn't know wiki pages; the server's log names the paths
-  of a page erased for good, for an administrator to remove from backups.
+- **Copies in backups:** the server's log names a page erased for good as
+  `sideband-purge: 'CHANNEL/Wiki/PAGE'`, followed by its earlier titles (from its history,
+  read before erasing: older backups hold it under those). `sideband-purge` takes these
+  targets and, in every backup, removes the page and its versions folder or, where a page was
+  made again under that name, puts them back as the vault has them now; it removes their
+  `.trash/` copies too.
 - **Web client.** A *Wiki* tab in the channel's side pane: Home button, list of pages,
   rendered page, Markdown editor, versions with a diff, retitle, delete.
 - **Not yet (§6.9).** Subfolders, images and uploads, a backlinks panel, templates, live

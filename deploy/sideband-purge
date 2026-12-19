@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Remove the copies Sideband can't reach of what was deleted for good: a post's deleted
 # attachments (D19), a post deleted for good by its author with its earlier versions and
-# attachments (D20), or scratchpad entries removed for good (D21). On the computer holding
-# the vault and its backups, as the sideband user:
+# attachments (D20), scratchpad entries removed for good (D21), or a wiki page deleted for
+# good with its versions (D26). On the computer holding the vault and its backups, as the
+# sideband user:
 #   sideband-purge [--dry-run] PROJECT TARGET...
-# TARGET: a post's id (POST_ID), or CHANNEL/HANDLE for a participant's scratchpad there.
+# TARGET: a post's id (POST_ID), CHANNEL/HANDLE for a participant's scratchpad there, or
+# 'CHANNEL/Wiki/PAGE' for a wiki page (quote it: page names may have spaces).
 # Sideband removes them from the vault for good. Copies may remain:
 #   1. in the vault's .trash/: files taken back from drafts or discarded before D19, a folder
 #      trashed by hand;                    → the post's attachment and version folders there
@@ -16,13 +18,18 @@
 #      for a post deleted for good, with the post's file (wherever it was then: posts move,
 #      D14) replaced by the vault's note that it was deleted. For CHANNEL/HANDLE: the
 #      scratchpad's file replaced by the vault's (so those backups lose the scratchpad's older
-#      state too), and removed entries the vault no longer keeps deleted.
+#      state too), and removed entries the vault no longer keeps deleted. For CHANNEL/Wiki/PAGE:
+#      the page and the files of its versions folder (Wiki Versions/PAGE/) replaced by the
+#      vault's where the vault has them (a page made again under that name) and removed where it
+#      doesn't, and its .trash/ copies removed.
 # Not reached: copies off this host (off-site backups, synced computers), browsers' caches,
 # and the file's name in older backups' posts and Sideband's state. It may run while Sideband
 # serves, but not while sideband-backup runs (around 03:30).
 # Sideband's log names the target when it deletes something for good: the post's id (also its
-# `id` property), or `sideband-purge: CHANNEL/HANDLE` for a scratchpad entry. Backups made
-# under a channel's old name (D16) are not reached through its new one.
+# `id` property), or `sideband-purge: CHANNEL/HANDLE` for a scratchpad entry and
+# `sideband-purge: 'CHANNEL/Wiki/PAGE' …` for a wiki page, with its earlier titles (backups
+# made before a retitle hold it under those: give them all). Backups made under a channel's
+# old name (D16) are not reached through its new one.
 set -euo pipefail
 umask 077
 DRY=
@@ -33,13 +40,24 @@ shift
 (($# > 0)) || { echo "usage: sideband-purge [--dry-run] PROJECT TARGET..." >&2; exit 2; }
 post_ids=()
 pads=()   # CHANNEL/HANDLE
+wikis=()  # CHANNEL/Wiki/PAGE
+# Characters a wiki page's name may not have (names.rs, check_page).
+not_in_page='[][#^|\\/:*"<>?[:cntrl:]]'
 for x in "$@"; do
-  if [[ $x =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]]; then
+  if [[ $x =~ ^[a-z0-9][a-z0-9_-]{0,63}/Wiki/(.+)$ ]]; then
+    pg=${BASH_REMATCH[1]}
+    if ((${#pg} > 100)) || [[ $pg =~ $not_in_page || $pg == .* || $pg == *. || $pg == ' '* ||
+      $pg == *' ' ]]; then
+      echo "not a wiki page's name: $pg" >&2
+      exit 2
+    fi
+    wikis+=("$x")
+  elif [[ $x =~ ^[0-9A-HJKMNP-TV-Z]{26}$ ]]; then
     post_ids+=("$x")
   elif [[ $x =~ ^[a-z0-9][a-z0-9_-]{0,63}/[a-z][a-z0-9_-]{1,31}$ ]]; then
     pads+=("$x")
   else
-    echo "not a post id (a ULID) or CHANNEL/HANDLE: $x" >&2
+    echo "not a post id (a ULID), CHANNEL/HANDLE or CHANNEL/Wiki/PAGE: $x" >&2
     exit 2
   fi
 done
@@ -62,6 +80,25 @@ for x in "${pads[@]}"; do
   pad_files+=("^(\\./)?Channels/$ch/Scratchpad/$h\\.md\$")
   pad_removed+=("^(\\./)?(\\.trash/)?Channels/$ch/Scratchpad/(Removed/$h( [0-9]+)?(/|\$)|$h( [0-9]+)?\\.md\$)")
 done
+
+# Wiki pages (D26): what a vault path is to one of them. Page names are matched as text, never
+# as patterns. "current": the page or a file of its versions folder; "trash": a copy of either
+# in .trash/ (a second copy, "<name> 1", is left alone: it may be another page's).
+wiki_kind() {
+  local rel=$1 w ch pg rest
+  for w in "${wikis[@]}"; do
+    ch=${w%%/*} pg=${w#*/Wiki/}
+    if [[ $rel == "Channels/$ch/Wiki/$pg.md" || $rel == "Channels/$ch/Wiki Versions/$pg/"* ]]; then
+      echo current
+      return
+    fi
+    for rest in "${rel#".trash/Channels/$ch/Wiki/$pg"}" "${rel#".trash/Channels/$ch/Wiki Versions/$pg"}"; do
+      [[ $rest != "$rel" && $rest =~ ^(\.md$|/|$) ]] || continue
+      echo trash
+      return
+    done
+  done
+}
 
 # Posts deleted for good (D20): the vault's file is the note left in the post's place. Its name,
 # <stamp>-<seq>-<author>.md, keeps its stamp and author wherever the post was (D14), so older
@@ -101,6 +138,20 @@ if [[ -d $VAULT/.trash ]]; then
       [[ $DRY ]] || rm -rf -- "$f"
     done
   done
+  declare -A wiki_channels=()
+  for w in "${wikis[@]}"; do wiki_channels[${w%%/*}]=1; done
+  for ch in "${!wiki_channels[@]}"; do
+    for t in "$VAULT/.trash/Channels/$ch/Wiki" "$VAULT/.trash/Channels/$ch/Wiki Versions"; do
+      [[ -d $t ]] || continue
+      mapfile -d '' found < <(find "$t" -mindepth 1 -maxdepth 1 -print0)
+      for f in "${found[@]}"; do
+        rel=${f#"$VAULT"/}
+        [[ $(wiki_kind "$rel") == trash && -e $f ]] || continue
+        say "remove $rel"
+        [[ $DRY ]] || rm -rf -- "$f"
+      done
+    done
+  done
 fi
 
 # 2. VaultDB's scaled images.
@@ -110,17 +161,34 @@ if [[ -d $VAULT/.vaultdb/thumbs ]]; then
 fi
 
 # 3. The backups: members of the post's folders the vault no longer has, .trash/ copies, the
-#    files of posts deleted for good, and scratchpads as the vault has them now.
+#    files of posts deleted for good, and scratchpads and wiki pages as the vault has them now.
 shopt -s nullglob
+# A backup's member to become what the vault has now: replaced, or removed if the vault has
+# nothing there.
+as_vault_now() {
+  local m=$1 rel=$2
+  if [[ -f $VAULT/$rel ]]; then
+    cmp -s <(tar -xzOf "$tgz" -- "$m") "$VAULT/$rel" && return
+    printf '%s\n' "$m" >>"$put"
+  fi
+  printf '%s\n' "$m" >>"$list"
+}
 for tgz in "$BACKUPS"/*/vault.tar.gz; do
   [[ $tgz == *.partial/* ]] && continue
   list=$(mktemp)
   put=$(mktemp)   # members to put back as the vault has them now
+  gone=$(mktemp)  # folders named after a wiki page the vault no longer has, removed last
   while IFS= read -r m; do
-    # Files only: deleting a folder's entry takes its files along, and tar then misses them.
-    # The emptied folders stay; their names are post ids.
-    [[ $m == */ ]] && continue
     rel=${m#./}
+    # Files only: deleting a folder's entry takes its files along, and tar then misses them.
+    # The emptied folders stay, their names being post ids; a wiki page's, named after the
+    # page, goes after its files if the vault has no such folder.
+    if [[ $m == */ ]]; then
+      if ((${#wikis[@]})) && [[ -n $(wiki_kind "$rel") && ! -d $VAULT/$rel ]]; then
+        printf '%s\n' "$m" >>"$gone"
+      fi
+      continue
+    fi
     if [[ $rel =~ $pattern ]]; then
       if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
         printf '%s\n' "$m" >>"$list"
@@ -129,13 +197,15 @@ for tgz in "$BACKUPS"/*/vault.tar.gz; do
     fi
     for re in "${pad_files[@]}"; do
       [[ $m =~ $re ]] || continue
-      if [[ -f $VAULT/$rel ]]; then
-        cmp -s <(tar -xzOf "$tgz" -- "$m") "$VAULT/$rel" && continue 2
-        printf '%s\n' "$m" >>"$put"
-      fi
-      printf '%s\n' "$m" >>"$list"
+      as_vault_now "$m" "$rel"
       continue 2
     done
+    if ((${#wikis[@]})); then
+      case $(wiki_kind "$rel") in
+        current) as_vault_now "$m" "$rel"; continue ;;
+        trash) printf '%s\n' "$m" >>"$list"; continue ;;
+      esac
+    fi
     for re in "${pad_removed[@]}"; do
       [[ $m =~ $re ]] || continue
       if [[ $rel == .trash/* || ! -e $VAULT/$rel ]]; then
@@ -155,17 +225,20 @@ for tgz in "$BACKUPS"/*/vault.tar.gz; do
     done
   done < <(tar -tzf "$tgz")
   n=$(wc -l <"$list")
-  if ((n == 0)); then
-    rm -f "$list" "$put"
+  if ((n == 0)) && [[ ! -s $gone ]]; then
+    rm -f "$list" "$put" "$gone"
     continue
   fi
-  say "remove $n file(s) from $tgz$( (($(wc -l <"$put") > 0)) && echo ", putting $(wc -l <"$put") back as the vault has them now")"
+  say "remove $n file(s)$([[ -s $gone ]] && echo " and $(wc -l <"$gone") folder(s)") from $tgz$( (($(wc -l <"$put") > 0)) && echo ", putting $(wc -l <"$put") back as the vault has them now")"
   if [[ ! $DRY ]]; then
     tmp=${tgz%/*}/.vault.tar.purge
-    trap 'rm -f "$tmp" "$tmp.gz" "$list" "$put"' EXIT
+    trap 'rm -f "$tmp" "$tmp.gz" "$list" "$put" "$gone"' EXIT
     rm -f "$tmp" "$tmp.gz"
     gzip -dc "$tgz" >"$tmp"
     tar --delete --no-wildcards --verbatim-files-from -f "$tmp" -T "$list"
+    if [[ -s $gone ]]; then
+      tar --delete --no-wildcards --verbatim-files-from -f "$tmp" -T "$gone"
+    fi
     if [[ -s $put ]]; then
       tar --append --no-recursion --verbatim-files-from -f "$tmp" -C "$VAULT" -T "$put"
     fi
@@ -174,6 +247,6 @@ for tgz in "$BACKUPS"/*/vault.tar.gz; do
     tar -tzf "$tmp.gz" >/dev/null
     mv -f "$tmp.gz" "$tgz"
   fi
-  rm -f "$list" "$put"
+  rm -f "$list" "$put" "$gone"
 done
 [[ $DRY ]] || echo "purged $*; copies off this host are not reached (see the header)"

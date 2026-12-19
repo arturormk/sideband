@@ -245,11 +245,38 @@ fn parse_line(l: &str) -> Option<Value> {
     Some(json!({ "at": at, "by": by, "what": what }))
 }
 
-/// `retitled "A" to "B"` → B. Page names have no `"`.
-fn retitled_to(what: &str) -> Option<&str> {
+/// `retitled "A" to "B"` → (A, B). Page names have no `"`.
+fn retitled(what: &str) -> Option<(&str, &str)> {
     let rest = what.strip_prefix("retitled \"")?;
-    let (_, to) = rest.split_once("\" to \"")?;
-    to.strip_suffix('"')
+    let (from, to) = rest.split_once("\" to \"")?;
+    Some((from, to.strip_suffix('"')?))
+}
+
+fn retitled_to(what: &str) -> Option<&str> {
+    retitled(what).map(|(_, to)| to)
+}
+
+/// `s` as one shell word, for an administrator to paste: single-quoted, each `'` in it as
+/// `'\''`. Page names may have `'`, `$`, `;` and spaces: a name must never end the quoting.
+fn shell_word(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// The names a page had before, from its `history.md`: for `sideband-purge`, since backups
+/// made before a retitle hold the page under its name then.
+fn earlier_titles(history: &str, page: &str) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for l in history.lines().filter_map(parse_line) {
+        let Some((from, to)) = l["what"].as_str().and_then(retitled) else {
+            continue;
+        };
+        for name in [from, to] {
+            if name != page && !out.iter().any(|n| n == name) {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
 }
 
 /// A note with its body; None if there is none.
@@ -862,6 +889,10 @@ pub async fn delete(
         }
         History::Erase => {
             let dir = versions_dir(channel, page);
+            let mut titles = vec![page.to_string()];
+            if has && let Some(h) = read_body(app, &history_path(channel, page)).await? {
+                titles.extend(earlier_titles(h["body"].as_str().unwrap_or_default(), page));
+            }
             let kept: Vec<String> = files_under(app, &dir)
                 .await?
                 .into_iter()
@@ -878,11 +909,17 @@ pub async fn delete(
             let r = commit(app, &paths, json!(steps)).await?;
             if r.is_some() {
                 crate::removals::drop_if_empty(app, &dir).await;
-                // The log names where, never the text: an administrator purges copies.
+                // The log names where, never the text: an administrator purges copies, under
+                // every name the page had (backups made before a retitle hold the old one).
+                let targets: Vec<String> = titles
+                    .iter()
+                    .map(|t| shell_word(&format!("{channel}/Wiki/{t}")))
+                    .collect();
                 tracing::info!(
                     "{} deleted wiki page {page:?} in {channel} and its versions for good \
-                     (copies in backups: {path}, {dir}/)",
-                    m.handle
+                     (sideband-purge: {})",
+                    m.handle,
+                    targets.join(" ")
                 );
             }
             r
@@ -943,6 +980,15 @@ mod tests {
     fn history_lines() {
         let l =
             parse_line("- 2026-12-19T10:00:00Z · ana · retitled \"Old\" to \"New one\"").unwrap();
+        let h = "- 2026-12-19T10:00:00Z · ana · saved v1\n\
+                 - 2026-12-19T10:01:00Z · ana · retitled \"Old\" to \"Middle\"\n\
+                 - 2026-12-19T10:02:00Z · bo · retitled \"Middle\" to \"Now\"\n";
+        assert_eq!(earlier_titles(h, "Now"), ["Old", "Middle"]);
+        assert_eq!(shell_word("general/Wiki/Plaza"), "'general/Wiki/Plaza'");
+        assert_eq!(
+            shell_word("g/Wiki/x'; rm ~; '"),
+            r"'g/Wiki/x'\''; rm ~; '\'''"
+        );
         assert_eq!(l["by"], "ana");
         assert_eq!(retitled_to(l["what"].as_str().unwrap()), Some("New one"));
         assert_eq!(retitled_to("saved v2"), None);
