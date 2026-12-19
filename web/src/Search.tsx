@@ -1,5 +1,5 @@
-// Searching the vault from one box: posts, scratchpad entries, channel descriptions and the text
-// of Markdown documents, ranked together, then every attached file found by its name. The query
+// Searching the vault from one box: posts, scratchpad entries, wiki pages, channel descriptions
+// and the text of Markdown documents, ranked together, then every attached file found by its name. The query
 // is in the address (/search?q=…), so a search can be shared, reloaded and gone back to.
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Kind, type SearchList, type SearchResult } from './api'
@@ -16,6 +16,7 @@ export interface SearchActions {
   openDocument: (id: string) => void
   openScratchpad: (channel: string) => void
   openChannel: (channel: string) => void
+  openWiki: (channel: string, page: string) => void
   openProfile: (handle: string) => void
 }
 
@@ -83,6 +84,7 @@ export function Search({
     ['post', t('Posts')],
     ['document', t('Documents')],
     ['scratchpad', t('Scratchpads')],
+    ['wiki', t('Wiki pages')],
     ['channel', t('Channels')],
   ]
 
@@ -189,6 +191,8 @@ function key(r: SearchResult): string {
       return `scratchpad:${r.channel}/${r.author}`
     case 'channel':
       return `channel:${r.channel}`
+    case 'wiki':
+      return `wiki:${r.channel}/${r.page}`
   }
 }
 
@@ -264,6 +268,19 @@ function Result({
             </span>
           </div>
           <Found m={r.match} heading={false} />
+        </li>
+      )
+    case 'wiki':
+      return (
+        <li className="doc-item search-item">
+          <div className="doc-line">
+            <span className="badge">{t('Wiki')}</span>
+            <button className="doc-name result-name" onClick={() => actions.openWiki(r.channel, r.page)}>
+              {r.page}
+            </button>
+            {inChannel(r.channel)}
+          </div>
+          <Found m={r.match} />
         </li>
       )
     case 'channel':

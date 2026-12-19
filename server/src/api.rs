@@ -397,6 +397,9 @@ struct RenderInput {
     markdown: String,
     /// The folder links are relative to (a channel's posts by default).
     channel: Option<String>,
+    /// Relative to the channel's wiki instead (D26): a page's preview.
+    #[serde(default)]
+    wiki: bool,
 }
 
 /// The composer's preview, rendered as published posts are (D12).
@@ -433,6 +436,7 @@ async fn render(
         return Err(ApiError::new(413, "too_large", "too long to preview"));
     }
     let dir = match i.channel {
+        Some(c) if app.has_channel(&c) && i.wiki => wiki::wiki_dir(&c),
         Some(c) if app.has_channel(&c) => format!("{}/Posts", posts::channel_dir(&c)),
         _ => String::new(),
     };

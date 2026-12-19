@@ -167,6 +167,7 @@ export type SearchResult =
   | { kind: 'document'; document: Doc }
   | { kind: 'scratchpad'; channel: string; author: string; match: Match }
   | { kind: 'channel'; channel: string; match: Match }
+  | { kind: 'wiki'; channel: string; page: string; match: Match }
 
 export interface SearchList {
   results: SearchResult[]
@@ -301,6 +302,40 @@ export interface Draft {
   uploading: { name: string }[]
 }
 
+/** A page of a channel's wiki (D26): its whole file as `text`, its body rendered. */
+export interface WikiPage {
+  channel: string
+  name: string
+  path: string
+  revision: string
+  text: string
+  html: string
+  /** Its kept versions + 1. */
+  version: number
+  changed?: boolean
+  /** After a retitle: the old name, and a note if its history is still to follow. */
+  from?: string
+  warning?: string | null
+}
+
+export interface WikiList {
+  channel: string
+  home: boolean
+  pages: { name: string; modified: string }[]
+  /** Pages deleted with their history kept. */
+  deleted: string[]
+}
+
+export interface WikiHistory {
+  channel: string
+  name: string
+  exists: boolean
+  /** Newest first. */
+  versions: { version: number; path: string }[]
+  /** Newest first: who did what, when. */
+  history: { at: string; by: string; what: string }[]
+}
+
 export class ApiError extends Error {
   status: number
   kind: string
@@ -362,6 +397,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 
 const enc = (s: string) => encodeURIComponent(s)
 export const encodePath = (p: string) => p.split('/').map(enc).join('/')
+const wikiUrl = (ch: string, page: string, rest = '') => `/api/channels/${enc(ch)}/wiki/${enc(page)}${rest}`
+
+/** `Channels/<ch>/Wiki/<page>.md` → its channel and page (D26). */
+export function wikiPageOf(path: string): { channel: string; page: string } | null {
+  const m = /^Channels\/([^/]+)\/Wiki\/([^/]+)\.md$/.exec(path)
+  return m && !m[2].startsWith('.') ? { channel: m[1], page: m[2] } : null
+}
 
 export const api = {
   me: () => request<Me>('GET', '/api/me'),
@@ -420,8 +462,23 @@ export const api = {
     return request<SearchList>('GET', `/api/search?${params}`)
   },
   note: (path: string) => request<Note>('GET', `/api/notes/${encodePath(path)}`),
-  render: (markdown: string, channel: string) =>
-    request<{ html: string }>('POST', '/api/render', { markdown, channel }),
+  /** `wiki`: links resolved as a wiki page's are (D26). */
+  render: (markdown: string, channel: string, wiki = false) =>
+    request<{ html: string }>('POST', '/api/render', { markdown, channel, wiki }),
+  wiki: (ch: string) => request<WikiList>('GET', `/api/channels/${enc(ch)}/wiki`),
+  wikiPage: (ch: string, page: string) => request<WikiPage>('GET', wikiUrl(ch, page)),
+  /** `revision: null` makes a new page. */
+  savePage: (ch: string, page: string, text: string, revision: string | null) =>
+    request<WikiPage>('PUT', wikiUrl(ch, page), { text, revision }),
+  retitlePage: (ch: string, page: string, to: string, revision: string) =>
+    request<WikiPage>('POST', wikiUrl(ch, page, '/retitle'), { to, revision }),
+  deletePage: (ch: string, page: string, revision: string, history: 'keep' | 'erase') =>
+    request<{ deleted: boolean; kept: boolean }>('DELETE', wikiUrl(ch, page), { revision, history }),
+  pageHistory: (ch: string, page: string) => request<WikiHistory>('GET', wikiUrl(ch, page, '/versions')),
+  pageVersion: (ch: string, page: string, n: number) =>
+    request<{ version: number; text: string; html: string }>('GET', wikiUrl(ch, page, `/versions/${n}`)),
+  pageLinks: (ch: string, page: string) =>
+    request<{ linked_from: string[] }>('GET', wikiUrl(ch, page, '/links')),
   scratchpad: (ch: string) =>
     request<{ scratchpads: Scratchpad[] }>('GET', `/api/channels/${enc(ch)}/scratchpad`),
   allScratchpads: () => request<{ scratchpads: ChannelPad[] }>('GET', '/api/scratchpads'),

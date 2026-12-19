@@ -15,6 +15,7 @@ export type PaneView =
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }
   | { kind: 'channel' }
+  | { kind: 'wiki' }
   | { kind: 'move'; post: PostT }
   | { kind: 'remove'; post: PostT }
   | { kind: 'delete'; post: PostT }
@@ -22,8 +23,8 @@ export type PaneView =
   | { kind: 'new-channel' }
   | { kind: 'settings' }
 
-/** What the third tab holds: anything opened, as opposed to the channel's own two tabs. */
-export type ItemView = Exclude<PaneView, { kind: 'scratchpad' } | { kind: 'channel' }>
+/** What the last tab holds: anything opened, as opposed to the channel's own tabs. */
+export type ItemView = Exclude<PaneView, { kind: 'scratchpad' } | { kind: 'channel' } | { kind: 'wiki' }>
 
 function useLoad<T>(f: () => Promise<T>, deps: unknown[]): [T | null, string | null] {
   const [v, setV] = useState<T | null>(null)

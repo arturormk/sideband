@@ -14,7 +14,9 @@ scratchpad entries (conflicts shown, never overwritten), and browse a channel's 
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
 see and compare their versions, and upload a new version, which the composer publishes as a
 post. A channel's own properties and its map (D23) are shown and edited in its "Channel" tab,
-and the rail finds channels by their words and properties.
+and the rail finds channels by their words and properties. Its "Wiki" tab (D26) holds pages
+anyone edits: linked as `[[./Page]]` (a link to a page not written yet makes it), saved
+against the version seen, with their history, a comparison, retitling and deleting.
 
 ```sh
 npm install
@@ -42,7 +44,7 @@ web/e2e/run.sh --stop    # from the repository root
 Builds the server and the client, starts a scratch `vaultdb serve` and Sideband under
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
 document, the scratchpad (including an entry conflict), publishing with an image, a
-Markdown document and a PDF, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), a phone-sized dark view, and
+Markdown document and a PDF, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. It fails on any console error, CSP violation or failed request, and
 leaves screenshots in `target/web-e2e/shots/`. Needs `vaultdb` on PATH, Chrome
 (`CHROME=`), and `playwright-core` (`PLAYWRIGHT_DIR=`, see `tools/web-lab/README.md`).
@@ -57,14 +59,15 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `route.ts` | `/login`, `/c/<channel>`, `/c/<channel>/documents`, `/vault/<note path>`. |
 | `Gate.tsx` | Sign in, sign out, choosing a handle. |
 | `Workspace.tsx` | Channels and people, the stream and composer, the side pane. |
-| `PaneTabs.tsx` | The side pane's tabs: scratchpad, channel, and whatever was opened last; icons only when the words don't fit; closed, an icon strip at the right edge. |
+| `PaneTabs.tsx` | The side pane's tabs: scratchpad, channel, wiki, and whatever was opened last; icons only when the words don't fit; closed, an icon strip at the right edge. |
 | `Stream.tsx`, `Post.tsx` | The numbered stream; a post's levels of detail and attachments. |
 | `Composer.tsx` | Writing and publishing; unsent text is kept per channel in localStorage. Expands over the work area. |
 | `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |
 | `PostEditor.tsx` | Editing your own post (D17); earlier versions are listed in the pane (`Pane.tsx`). |
-| `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff, "Upload new version". |
+| `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff (`Diff.tsx`), "Upload new version". |
+| `Wiki.tsx` | A channel's wiki (D26): Home and all pages, a page and its editor, history with a comparison and "bring back", retitle, delete. Wiki links from anywhere open here. |
 | `Channels.tsx` | Making a channel; its "About" pane: topic, description, archiving (D13). |
 | `ChannelProperties.tsx` | A channel's own properties (D23): shown (emails, phones, http(s) links become links; a value finds the channels sharing it), and edited with peers' keys, values and types suggested. |
 | `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): still at rest (the vault's `map.png`, or a map that ignores the mouse), live after "Change the map" (Leaflet, loaded with the first map): storing the view; coordinates and map links parsed without a geocoder. |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
-| `Html.tsx` | Server-rendered HTML; vault links open in the side pane. |
+| `Html.tsx` | Server-rendered HTML; vault links open in the side pane; a wiki's links to missing pages make them. |

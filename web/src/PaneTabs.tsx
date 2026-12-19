@@ -1,4 +1,4 @@
-// The side pane's tabs: the channel's scratchpad, about the channel, and whatever was opened
+// The side pane's tabs: the channel's scratchpad, about the channel, its wiki, and whatever was opened
 // last. Each tab has an icon and its words; when the words don't all fit, only the icons show
 // (the words stay as each tab's name and tooltip). With the pane closed, the same tabs stand
 // in a narrow strip at the right edge, as icons, to open it again.
@@ -6,7 +6,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { Icon, IconButton, type IconName } from './Icons'
 import { t } from './i18n'
 
-export type TabKey = 'scratchpad' | 'channel' | 'item'
+export type TabKey = 'scratchpad' | 'channel' | 'wiki' | 'item'
 export type Tab = { key: TabKey; label: string; icon: IconName }
 
 export const tabId = (k: TabKey) => `pane-tab-${k}`

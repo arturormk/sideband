@@ -2340,3 +2340,130 @@ pre.diff .same {
     display: none;
   }
 }
+
+/* A channel's wiki (D26): a bar with Home, all pages and the page's actions; the page below. */
+.wiki {
+  display: grid;
+  gap: 0.85rem;
+}
+.wiki-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.35rem;
+  margin: -0.25rem 0 0 -0.35rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--rule);
+}
+.wiki-title {
+  flex: 1;
+  min-width: 6rem;
+  font-size: 1.0625rem;
+  font-weight: 800;
+  overflow-wrap: anywhere;
+  margin-left: 0.25rem;
+}
+.wiki-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem;
+}
+.wiki-actions button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--wash);
+}
+.wiki-page {
+  font-size: 0.9375rem;
+}
+.wiki-missing {
+  display: grid;
+  gap: 0.6rem;
+}
+/* The pane is narrow: source above preview. */
+.wiki-edit {
+  display: grid;
+  gap: 0.6rem;
+}
+.wiki-edit .split-editor {
+  min-height: 26rem;
+}
+.wiki-edit .split-editor.split {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(14rem, 1fr) minmax(8rem, auto);
+}
+.wiki-edit .entry-actions {
+  margin-left: 0;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+.wiki-theirs pre {
+  white-space: pre-wrap;
+  font: 0.8125rem/1.5 var(--mono);
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.wiki-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+}
+.wiki-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--rule);
+  overflow-wrap: anywhere;
+}
+.wiki-list .doc-name {
+  font-size: 0.9375rem;
+  text-align: left;
+  color: var(--ink);
+  padding-left: 0;
+}
+.wiki-list time {
+  margin-left: auto;
+  flex: none;
+  font-size: 0.8125rem;
+}
+.wiki-pages,
+.wiki-history {
+  display: grid;
+  gap: 1rem;
+}
+.wiki-pages h4,
+.wiki-history h4 {
+  font-size: 0.875rem;
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+.wiki-new {
+  display: flex;
+  gap: 0.5rem;
+}
+.wiki-new input {
+  flex: 1;
+  min-width: 0;
+}
+.wiki-version {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+}
+.wiki-log {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.875rem;
+}
+.wiki-log time {
+  color: var(--muted);
+}

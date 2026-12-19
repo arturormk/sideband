@@ -21,7 +21,7 @@ export function tagsIn(s: string): string[] {
 }
 
 /** The server's rendering of `body`, a moment after typing stops. */
-function usePreview(body: string, channel: string, on: boolean) {
+function usePreview(body: string, channel: string, on: boolean, wiki: boolean) {
   const [html, setHtml] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const first = useRef(true)
@@ -32,7 +32,7 @@ function usePreview(body: string, channel: string, on: boolean) {
       () => {
         first.current = false
         api
-          .render(body, channel)
+          .render(body, channel, wiki)
           .then((r) => {
             if (gone) return
             setHtml(r.html)
@@ -46,7 +46,7 @@ function usePreview(body: string, channel: string, on: boolean) {
       gone = true
       window.clearTimeout(timer)
     }
-  }, [body, channel, on])
+  }, [body, channel, on, wiki])
   return { html, error }
 }
 
@@ -69,6 +69,7 @@ export function SplitEditor({
   onKeyDown,
   onPaste,
   textRef,
+  wiki = false,
 }: {
   value: string
   onChange: (v: string) => void
@@ -79,6 +80,8 @@ export function SplitEditor({
   onKeyDown?: (e: KeyboardEvent) => void
   onPaste?: (e: ClipboardEvent) => void
   textRef?: Ref<HTMLTextAreaElement>
+  /** A wiki page's source: the preview resolves links from the wiki (D26). */
+  wiki?: boolean
 }) {
   const [layout, setLayoutState] = useState<Layout>(savedLayout)
   const setLayout = (l: Layout) => {
@@ -86,7 +89,7 @@ export function SplitEditor({
     if (l === 'split') localStorage.removeItem(LAYOUT_KEY)
     else localStorage.setItem(LAYOUT_KEY, l)
   }
-  const { html, error } = usePreview(value, channel, layout !== 'source')
+  const { html, error } = usePreview(value, channel, layout !== 'source', wiki)
   const shown = useRef<HTMLDivElement>(null)
 
   // The preview follows the source's scrolling, in proportion.

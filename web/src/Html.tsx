@@ -5,6 +5,8 @@ import type { MouseEvent } from 'react'
 export interface Opener {
   note: (path: string) => void
   file: (url: string, name: string) => void
+  /** A wiki page not written yet (`<a class="missing">`, D26): offer to make it. */
+  missing?: (path: string) => void
 }
 
 export function vaultPathOf(href: string): string | null {
@@ -23,8 +25,10 @@ export function Html({ html, open, className }: { html: string; open: Opener; cl
     const href = a?.getAttribute('href')
     if (!a || !href) return
     if (a.classList.contains('missing')) {
-      // A wiki page not written yet: nothing to open here.
+      // A wiki page not written yet: made where a wiki shows this, nothing elsewhere.
       e.preventDefault()
+      const p = vaultPathOf(href.split('#')[0])
+      if (p) open.missing?.(p)
       return
     }
     const note = vaultPathOf(href.split('#')[0])

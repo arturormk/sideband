@@ -1,8 +1,8 @@
 // The signed-in layout: channels and people, the stream with the composer (or the recent posts
-// of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, and whatever
-// was opened last.
+// of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, its wiki,
+// and whatever was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { api, ApiError, encodePath, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
+import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
 import { Documents } from './Documents'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
@@ -26,6 +26,7 @@ import { channelUrl, go, searchUrl, type Route } from './route'
 import { Search, type SearchActions } from './Search'
 import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
+import { HOME, Wiki } from './Wiki'
 
 const documentsUrl = (name: string) => `${channelUrl(name)}/documents`
 
@@ -148,6 +149,10 @@ export function Workspace({
   const [paneOpen, setPaneOpen] = useState(() => matchMedia('(min-width: 1100px)').matches)
   const [padVersion, setPadVersion] = useState(0)
   const [allPadsVersion, setAllPadsVersion] = useState(0)
+  // The wiki page shown, for the channel it belongs to (another channel opens at Home), and
+  // a count of changes to the channel's wiki (D26).
+  const [wikiAt, setWikiAt] = useState<{ channel: string; page: string } | null>(null)
+  const [wikiVersion, setWikiVersion] = useState(0)
   const [replyTo, setReplyTo] = useState<PostT | null>(null)
   const [lastChannel, setLastChannel] = useState<string | null>(null)
   const [external, setExternal] = useState<string | null>(null)
@@ -253,8 +258,16 @@ export function Workspace({
   useEffect(() => {
     if (route.page === 'channel') setLastChannel(route.channel)
     if (route.page === 'vault') {
-      setItem({ kind: 'note', path: route.path })
-      setTab('item')
+      // A wiki page opens in its channel's wiki; any other note in the third tab.
+      const w = wikiPageOf(route.path)
+      if (w) {
+        setWikiAt(w)
+        setLastChannel(w.channel)
+        setTab('wiki')
+      } else {
+        setItem({ kind: 'note', path: route.path })
+        setTab('item')
+      }
       setPaneOpen(true)
     }
     if (route.page === 'home' && firstActive) go(channelUrl(firstActive), true)
@@ -267,7 +280,7 @@ export function Workspace({
   const kinds = useMemo(() => new Map<string, Kind>(people.map((p) => [p.handle, p.kind])), [people])
 
   const show = useCallback((v: PaneView) => {
-    if (v.kind === 'scratchpad' || v.kind === 'channel') setTab(v.kind)
+    if (v.kind === 'scratchpad' || v.kind === 'channel' || v.kind === 'wiki') setTab(v.kind)
     else {
       setItem(v)
       setTab('item')
@@ -277,6 +290,14 @@ export function Workspace({
   const open = useMemo(
     () => ({
       note: (path: string) => {
+        const w = wikiPageOf(path)
+        if (w) {
+          // In its channel's wiki tab.
+          setWikiAt(w)
+          show({ kind: 'wiki' })
+          go(channelUrl(w.channel))
+          return
+        }
         show({ kind: 'note', path })
         history.pushState(null, '', `/vault/${encodePath(path)}`)
       },
@@ -332,6 +353,14 @@ export function Workspace({
       case 'channel':
         loadChannels()
         break
+      case 'wiki':
+        if (e.channel === channel) {
+          setWikiVersion((v) => v + 1)
+          // The page shown was retitled: follow it.
+          if (e.action === 'retitled' && e.to)
+            setWikiAt((w) => (w && w.channel === e.channel && w.page === e.page ? { channel: e.channel, page: e.to! } : w))
+        }
+        break
       case 'moved':
         // The old places now hold notes; the new ones come as post events.
         if (e.channel === channel || e.to === channel) stream.current?.reload()
@@ -343,6 +372,7 @@ export function Workspace({
         recent.current?.refresh()
         setPadVersion((v) => v + 1)
         setAllPadsVersion((v) => v + 1)
+        setWikiVersion((v) => v + 1)
         loadChannels()
         break
       case 'external':
@@ -409,6 +439,11 @@ export function Workspace({
       go(channelUrl(ch))
       show({ kind: 'channel' })
     },
+    openWiki: (ch, page) => {
+      setWikiAt({ channel: ch, page })
+      go(channelUrl(ch))
+      show({ kind: 'wiki' })
+    },
     openProfile: (handle) => show({ kind: 'profile', handle }),
   }
   const isOpen = (name: string) => !!channels.find((c) => c.name === name && !c.archived)
@@ -429,13 +464,14 @@ export function Workspace({
   }
   const current = channels.find((c) => c.name === channel)
 
-  // The pane's tabs: the channel's two when there is a channel, and the third when something
+  // The pane's tabs: the channel's three when there is a channel, and one more when something
   // was opened. The tab shown is the one chosen, when it is there.
   const tabs: Tab[] = [
     ...(channel
       ? [
           { key: 'scratchpad' as const, label: t('Scratchpad'), icon: 'scratchpad' as const },
           { key: 'channel' as const, label: t('Channel'), icon: 'info' as const },
+          { key: 'wiki' as const, label: t('Wiki'), icon: 'wiki' as const },
         ]
       : []),
     ...(item ? [{ key: 'item' as const, label: paneTitle(item), icon: paneIcon(item) }] : []),
@@ -797,6 +833,19 @@ export function Workspace({
               ) : (
                 <p className="hint">{t('This channel isn’t in the vault (any more).')}</p>
               )}
+            </Panel>
+          )}
+          {channel && keep('wiki') && (
+            <Panel tab="wiki" shown={shownTab}>
+              <Wiki
+                key={channel}
+                channel={channel}
+                archived={!!current?.archived}
+                page={wikiAt?.channel === channel ? wikiAt.page : HOME}
+                onPage={(page) => setWikiAt({ channel, page })}
+                version={wikiVersion}
+                open={open}
+              />
             </Panel>
           )}
           {item && keep('item') && (

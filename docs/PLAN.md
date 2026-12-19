@@ -490,7 +490,7 @@ channel_layout:
 
 ### 2.9 Channel wiki (D26)
 
-_Server done (`server/src/wiki.rs`, 2026-12-19), with VaultDB's D40 as committed (`52f1e06`): relative links resolve and stay relative when `move_note` rewrites them. The web client's tab is next._
+_Implemented (2026-12-19) in the server (`server/src/wiki.rs`) and the web client (`Wiki.tsx`, the pane's *Wiki* tab); needs VaultDB's D40 as committed (`52f1e06`): relative links resolve and stay relative when `move_note` rewrites them. Agents' MCP tools come with MCP._
 
 Posts and documents carry information as it arrives; the channel page keeps a few curated
 facts (description, properties, map). A channel's **wiki** holds hand-curated documents of
