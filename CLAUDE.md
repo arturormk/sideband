@@ -11,7 +11,7 @@ Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server 
 done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12.
 M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client (human part)
 done: `web/`. Next: deploying the first trial (PLAN.md §1.3, "Path to the first trial").
-Decisions D1–D26.
+Decisions D1–D27.
 
 ## Design documents
 

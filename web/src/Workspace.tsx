@@ -2,7 +2,7 @@
 // of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, its wiki,
 // and whatever was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT } from './api'
+import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
 import { Documents } from './Documents'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
@@ -38,6 +38,13 @@ const PANE: Bounds = { key: 'sideband.pane-width', initial: 432, min: 320, max: 
 // Room the stream keeps when the pane is widened.
 const STREAM_MIN = 384
 const clampTo = (b: Bounds, w: number) => Math.round(Math.min(b.max, Math.max(b.min, w)))
+
+/** Both sets of read marks, each channel at the further one: marks only move forward. */
+function furthest(a: ReadMarks, b: ReadMarks): ReadMarks {
+  const out = { ...a }
+  for (const [c, n] of Object.entries(b)) if (n > (out[c] ?? 0)) out[c] = n
+  return out
+}
 
 function useStoredWidth(b: Bounds) {
   const [width, setWidth] = useState(() => {
@@ -165,6 +172,32 @@ export function Workspace({
   const stream = useRef<StreamHandle>(null)
   const recent = useRef<RecentHandle>(null)
 
+  // How far you have read each channel (D27). A channel whose last post is past its mark shows
+  // a dot: something new, nothing owed. Marks go to the server a moment later, a few at once.
+  const [reads, setReads] = useState<ReadMarks>({})
+  const unsent = useRef<ReadMarks>({})
+  const sendTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const takeReads = useCallback((got: ReadMarks) => setReads((r) => furthest(r, got)), [])
+  const markRead = useCallback(
+    (marks: ReadMarks) => {
+      takeReads(marks)
+      unsent.current = furthest(unsent.current, marks)
+      clearTimeout(sendTimer.current)
+      sendTimer.current = setTimeout(() => {
+        const send = unsent.current
+        unsent.current = {}
+        if (Object.keys(send).length)
+          api
+            .markRead(send)
+            .then((r) => takeReads(r.read))
+            // Shown read here regardless; the next list of channels says what was kept.
+            .catch(() => {})
+      }, 500)
+    },
+    [takeReads],
+  )
+  useEffect(() => () => clearTimeout(sendTimer.current), [])
+
   // Your own folders and names for channels (D24), as last saved; changes show at once and are
   // saved one after another, each against the one before.
   const [layout, setLayout] = useState<ChannelLayout>(me.channel_layout ?? EMPTY)
@@ -218,9 +251,12 @@ export function Workspace({
       .then((r) => {
         setChannels(r.channels)
         setMaps(r.maps)
+        takeReads(r.read)
       })
       .catch((e: ApiError) => setProblem(e.message))
-  }, [])
+  }, [takeReads])
+  const isNew = useCallback((c: Channel) => c.last_seq > (reads[c.name] ?? 0), [reads])
+  const newNames = useMemo(() => new Set(channels.filter(isNew).map((c) => c.name)), [channels, isNew])
 
   const looking = find.q.trim() !== '' || find.prop !== null
   useEffect(() => {
@@ -324,15 +360,19 @@ export function Workspace({
         recent.current?.refresh()
         loadChannels()
         break
-      case 'post':
+      case 'post': {
         if (e.channel === channel) stream.current?.catchUp(e.seq)
         recent.current?.refresh()
+        // Your own post is nothing new to you, if you had read all before it (as the server).
+        const was = channels.find((c) => c.name === e.channel)
+        if (e.author === me.handle && was && (reads[e.channel] ?? 0) >= was.last_seq) takeReads({ [e.channel]: e.seq })
         setChannels((cs) =>
           cs.map((c) =>
             c.name === e.channel && e.seq > c.last_seq ? { ...c, last_seq: e.seq, posts: c.posts + 1 } : c,
           ),
         )
         break
+      }
       case 'edited':
       case 'deleted':
       case 'attachment_removed':
@@ -505,12 +545,14 @@ export function Workspace({
         onDragStart={drag}
         title={label(c.name) !== c.name ? c.name : undefined}
         aria-current={c.name === channel ? 'page' : undefined}
+        className={newNames.has(c.name) ? 'new' : undefined}
         onClick={(e) => {
           e.preventDefault()
           go(channelUrl(c.name))
         }}
       >
         <span className="name">{label(c.name)}</span>
+        {newNames.has(c.name) && <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />}
         {c.posts > 0 && (
           <span className="count" title={t(c.posts === 1 ? '{n} post' : '{n} posts', { n: c.posts })}>
             {c.posts}
@@ -558,6 +600,16 @@ export function Workspace({
           </ul>
           <div className="rail-head">
             <h2>{t('Channels')}</h2>
+            {newNames.size > 0 && (
+              <button
+                className="quiet add"
+                aria-label={t('Mark every channel read')}
+                title={t('Mark every channel read')}
+                onClick={() => markRead(Object.fromEntries(channels.filter(isNew).map((c) => [c.name, c.last_seq])))}
+              >
+                <span aria-hidden="true">✓</span>
+              </button>
+            )}
             <button
               className="quiet add"
               aria-label={t('New folder (only you see it)')}
@@ -606,6 +658,7 @@ export function Workspace({
               channels={active.map((c) => c.name)}
               naming={naming}
               setNaming={setNaming}
+              isNew={(name) => newNames.has(name)}
               onLayout={(l) => void saveLayout(l)}
               channelLink={(name, _label, drag) => {
                 const c = channels.find((x) => x.name === name)
@@ -739,7 +792,14 @@ export function Workspace({
                 openChannel={(name) => go(documentsUrl(name))}
               />
             ) : (
-              <Stream key={`stream-${channel}`} channel={channel} ctx={ctx} ref={stream} onError={reportError} />
+              <Stream
+                key={`stream-${channel}`}
+                channel={channel}
+                ctx={ctx}
+                ref={stream}
+                onError={reportError}
+                onRead={(seq) => markRead({ [channel]: seq })}
+              />
             )}
             {current?.archived ? (
               <div className="archived-note" role="status">

@@ -380,8 +380,19 @@ await page.locator('.recent .post').first().locator('.in-channel', { hasText: 'd
 await asAgent(AGENT, 'POST', '/api/channels/general/posts', { body: 'Something new in general.' })
 await page.locator('.recent .post').first().getByText('Something new in general.').waitFor({ timeout: 5000 })
 await step('17-recent')
+// Read marks (D27): general was posted in while elsewhere, so the rail shows it as new (a dot,
+// no count); opening it at its newest post reads it, here and on the server.
+const generalLink = page.locator('.rail a[href="/c/general"]')
+await generalLink.locator('.new-dot').waitFor({ timeout: 5000 })
 await page.locator('.recent .post').first().getByRole('button', { name: 'Reply' }).click()
 await page.waitForURL(/\/c\/general$/)
+await generalLink.locator('.new-dot').waitFor({ state: 'detached', timeout: 5000 })
+await page.waitForTimeout(800) // marks are sent a moment later
+{
+  const l = await (await fetch(`${BASE}/api/channels`)).json()
+  const g = l.channels.find((c) => c.name === 'general')
+  if (l.read.general !== g.last_seq) problems.push(`general should be read to ${g.last_seq}, not ${l.read.general}`)
+}
 
 // Search: posts, scratchpad entries and Markdown documents by their words, ranked together;
 // files of any kind by their names; a file deleted for good is not hits.

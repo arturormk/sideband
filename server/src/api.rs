@@ -32,6 +32,7 @@ pub fn router(app: Shared) -> Router {
         .route("/api/me/handle", post(choose_handle))
         .route("/api/me/settings", put(set_settings))
         .route("/api/me/channel-layout", put(set_layout))
+        .route("/api/me/read", post(mark_read))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
         .route("/api/channels", get(list_channels).post(create_channel))
@@ -220,11 +221,29 @@ fn strip_frontmatter(s: &str) -> String {
 
 async fn list_channels(
     State(app): State<Shared>,
-    _c: Caller,
+    c: Caller,
     RawQuery(q): RawQuery,
 ) -> ApiResult<Json<Value>> {
     let search = channels::Search::parse(q.as_deref());
-    Ok(Json(channels::list(&app, &search)?))
+    let mut out = channels::list(&app, &search)?;
+    out["read"] = channels::read_marks(&app, &c.user_id)?;
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct ReadInput {
+    channels: serde_json::Map<String, Value>,
+}
+
+/// How far you have read (D27): marks move forward only. Answers with all your marks.
+async fn mark_read(
+    State(app): State<Shared>,
+    c: Caller,
+    Json(i): Json<ReadInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        json!({ "read": channels::mark_read(&app, &c.user_id, &i.channels)? }),
+    ))
 }
 
 async fn get_channel(

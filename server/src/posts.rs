@@ -256,6 +256,12 @@ pub async fn publish(app: &App, m: &Member, channel: &str, input: PostInput) -> 
         replaces: input.replaces,
     };
     let out = commit(app, channel, &id, &m.handle, &files, fields).await?;
+    // Your own post is nothing new to you (D27). The post is published either way.
+    if let Some(seq) = out["seq"].as_i64()
+        && let Err(e) = app.st.read_own_post(&m.caller.user_id, channel, seq)
+    {
+        tracing::warn!("read mark after publish {channel} seq {seq}: {e:#}");
+    }
     Ok(out)
 }
 

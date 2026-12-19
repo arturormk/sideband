@@ -63,6 +63,9 @@ export interface Channel {
   map_image: string | null
 }
 
+/** How far you have read each channel (D27): the newest seq read. A channel not in it: none. */
+export type ReadMarks = Record<string, number>
+
 export type PropertyValue = string | PropertyValue[] | { [k: string]: PropertyValue } | null
 /** What a property is set to: text, a number, true or false, or a list of these. */
 export type PropertyInput = string | number | boolean | (string | number | boolean)[]
@@ -419,8 +422,10 @@ export const api = {
     if (find?.q?.trim()) q.set('q', find.q.trim())
     for (const [k, v] of find?.props ?? []) q.append('prop', `${k}:${v}`)
     const s = q.toString()
-    return request<{ channels: Channel[]; maps: Maps }>('GET', `/api/channels${s ? `?${s}` : ''}`)
+    return request<{ channels: Channel[]; maps: Maps; read: ReadMarks }>('GET', `/api/channels${s ? `?${s}` : ''}`)
   },
+  /** Read up to these seqs (D27); marks only move forward. Answers with all your marks. */
+  markRead: (channels: ReadMarks) => request<{ read: ReadMarks }>('POST', '/api/me/read', { channels }),
   channel: (ch: string) => request<Channel>('GET', `/api/channels/${enc(ch)}`),
   createChannel: (name: string, topic: string, description: string) =>
     request<Channel>('POST', '/api/channels', { name, topic, description }),

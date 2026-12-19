@@ -153,6 +153,8 @@ pub struct Limits {
     pub tiles_per_minute: u32,
     /// Wiki pages saved, retitled or deleted per participant per minute (D26).
     pub wiki_edits_per_minute: u32,
+    /// Read marks set per participant per minute (D27).
+    pub reads_per_minute: u32,
 }
 
 impl Default for Limits {
@@ -165,6 +167,7 @@ impl Default for Limits {
             channel_changes_per_minute: 10,
             tiles_per_minute: 600,
             wiki_edits_per_minute: 30,
+            reads_per_minute: 120,
         }
     }
 }

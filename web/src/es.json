@@ -455,5 +455,7 @@
   "This setup has expired. Sign in again to start a new one.": "Esta configuración ha caducado. Vuelve a iniciar sesión para empezar otra.",
   "Use the authenticator app instead": "Usar la app de autenticación",
   "Your account needs an authenticator app, and the time to set one up has passed. Ask an administrator to reopen it.": "Tu cuenta necesita una app de autenticación y el plazo para configurarla terminó. Pide a un administrador que lo vuelva a abrir.",
-  "Your authenticator app is set up.": "Tu app de autenticación está configurada."
+  "Your authenticator app is set up.": "Tu app de autenticación está configurada.",
+  "New posts": "Publicaciones nuevas",
+  "Mark every channel read": "Marcar todos los canales como leídos"
 }

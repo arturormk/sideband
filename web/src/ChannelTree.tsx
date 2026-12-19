@@ -96,6 +96,7 @@ export function ChannelTree({
   channels,
   naming,
   setNaming,
+  isNew,
   onLayout,
   channelLink,
 }: {
@@ -104,6 +105,8 @@ export function ChannelTree({
   channels: string[]
   naming: Naming | null
   setNaming: (n: Naming | null) => void
+  /** Posted in since you last read it (D27): a closed folder holding one shows a dot. */
+  isNew: (name: string) => boolean
   onLayout: (l: ChannelLayout) => void
   channelLink: (name: string, label: string, drag: (e: DragEvent) => void) => ReactNode
 }) {
@@ -163,6 +166,8 @@ export function ChannelTree({
     if (!full || confirm(t('Remove the folder {name}? What is in it moves up one level.', { name: n.name }))) onLayout(removeFolder(layout, n.path))
   }
 
+  const holdsNew = (n: FolderNode): boolean => n.channels.some(isNew) || n.folders.some(holdsNew)
+
   const folder = (n: FolderNode): ReactNode => {
     const open = !closed.has(n.path)
     const renaming = naming?.kind === 'rename' && naming.path === n.path
@@ -185,6 +190,7 @@ export function ChannelTree({
                 {open ? '▾' : '▸'}
               </span>
               <span className="name">{n.name}</span>
+              {!open && holdsNew(n) && <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />}
             </button>
             <span className="folder-actions">
               {depth(n.path) < MAX_DEPTH && (

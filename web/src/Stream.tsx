@@ -21,11 +21,14 @@ export function Stream({
   ctx,
   ref,
   onError,
+  onRead,
 }: {
   channel: string
   ctx: Omit<PostContext, 'postById'>
   ref: Ref<StreamHandle>
   onError: (m: string) => void
+  /** The newest post is in view, on a page that is seen: read up to `seq` (D27). */
+  onRead?: (seq: number) => void
 }) {
   const [posts, setPosts] = useState<PostT[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -39,6 +42,20 @@ export function Stream({
   const restore = useRef<number | null>(null)
   const ready = useRef(false)
   const pending = useRef(0) // the newest seq announced while loading
+  const onReadRef = useRef(onRead)
+  useEffect(() => {
+    onReadRef.current = onRead
+  })
+  // Read when following the newest posts on a page in view; scrolled up, or in a hidden tab,
+  // the channel stays new.
+  const read = useCallback(() => {
+    if (ready.current && pinned.current && last.current > 0 && document.visibilityState === 'visible')
+      onReadRef.current?.(last.current)
+  }, [])
+  useEffect(() => {
+    document.addEventListener('visibilitychange', read)
+    return () => document.removeEventListener('visibilitychange', read)
+  }, [read])
 
   useEffect(() => {
     let gone = false
@@ -58,13 +75,14 @@ export function Stream({
         last.current = l.posts.length ? l.posts[l.posts.length - 1].seq : 0
         ready.current = true
         setLoaded(true)
+        read()
         if (pending.current > last.current) catchUpRef.current(pending.current)
       })
       .catch((e: ApiError) => !gone && onError(e.message))
     return () => {
       gone = true
     }
-  }, [channel, onError])
+  }, [channel, onError, read])
 
   const catchUp = useCallback(
     async (seq: number) => {
@@ -83,13 +101,14 @@ export function Stream({
           if (!pinned.current) setUnseen((n) => n + l.posts.length)
           seq = Math.max(seq, l.last_seq)
         }
+        read()
       } catch (e) {
         onError((e as ApiError).message)
       } finally {
         busy.current = false
       }
     },
-    [channel, onError],
+    [channel, onError, read],
   )
   const catchUpRef = useRef(catchUp)
   const postsRef = useRef(posts)
@@ -149,8 +168,10 @@ export function Stream({
   const onScroll = () => {
     const el = box.current
     if (!el) return
+    const was = pinned.current
     pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
     if (pinned.current) setUnseen(0)
+    if (pinned.current && !was) read()
   }
 
   const earlier = async () => {
@@ -169,6 +190,8 @@ export function Stream({
     const el = box.current
     if (el) el.scrollTop = el.scrollHeight
     setUnseen(0)
+    pinned.current = true
+    read()
   }
 
   const byId = new Map(posts.map((p) => [p.id, p]))

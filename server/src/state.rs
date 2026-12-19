@@ -70,6 +70,11 @@ impl State {
              -- Participants seen (by LoginProxy UUID), with or without a handle yet.
              CREATE TABLE IF NOT EXISTS seen(
                  user_id TEXT PRIMARY KEY, kind TEXT NOT NULL, first_seen TEXT NOT NULL);
+             -- How far each participant has read each channel (D27): the newest seq read.
+             -- Delivery tracking, not knowledge: never in the vault (C30).
+             CREATE TABLE IF NOT EXISTS read_marks(
+                 user_id TEXT NOT NULL, channel TEXT NOT NULL, seq INTEGER NOT NULL,
+                 PRIMARY KEY(user_id, channel));
              CREATE INDEX IF NOT EXISTS posts_id ON posts(id);
              -- Search finds posts by the file VaultDB matched.
              CREATE INDEX IF NOT EXISTS posts_path ON posts(path);
@@ -648,6 +653,10 @@ impl State {
             "UPDATE drafts SET channel = ?2 WHERE channel = ?1",
             params![old, new],
         )?;
+        tx.execute(
+            "UPDATE read_marks SET channel = ?2 WHERE channel = ?1",
+            params![old, new],
+        )?;
         let files = tx.execute(&path("draft_files"), params![old_prefix, new_prefix])?;
         let uploads = tx.execute(&path("uploads"), params![old_prefix, new_prefix])?;
         tx.commit()?;
@@ -669,6 +678,47 @@ impl State {
         let uploads = tx.execute(&path("uploads"), params![old_prefix, new_prefix])?;
         tx.commit()?;
         Ok([files, uploads])
+    }
+
+    // --- read marks (D27) ---------------------------------------------------
+
+    /// How far a participant has read: channel → the newest seq read.
+    pub fn read_marks(&self, user_id: &str) -> anyhow::Result<Vec<(String, i64)>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT channel, seq FROM read_marks WHERE user_id = ?1")?;
+        let rows = st.query_map([user_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Read up to `seq` in these channels. A mark only moves forward, so two tabs never undo
+    /// each other. One transaction.
+    pub fn mark_read(&self, user_id: &str, marks: &[(String, i64)]) -> anyhow::Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        for (channel, seq) in marks {
+            tx.execute(
+                "INSERT INTO read_marks(user_id, channel, seq) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(user_id, channel) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+                params![user_id, channel, seq],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A participant published `seq`: if they had read everything before it, they have read it
+    /// too (their own post is nothing new to them). Otherwise their mark stays.
+    pub fn read_own_post(&self, user_id: &str, channel: &str, seq: i64) -> anyhow::Result<()> {
+        self.c().execute(
+            "INSERT INTO read_marks(user_id, channel, seq)
+             SELECT ?1, ?2, ?3
+             WHERE COALESCE((SELECT seq FROM read_marks WHERE user_id = ?1 AND channel = ?2), 0)
+                >= COALESCE((SELECT MAX(seq) FROM posts
+                             WHERE channel = ?2 AND status = 'published' AND seq < ?3), 0)
+             ON CONFLICT(user_id, channel) DO UPDATE SET seq = MAX(seq, excluded.seq)",
+            params![user_id, channel, seq],
+        )?;
+        Ok(())
     }
 
     // --- meta -------------------------------------------------------------

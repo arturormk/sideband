@@ -395,6 +395,50 @@ pub fn list(app: &App, search: &Search) -> ApiResult<Value> {
     Ok(json!({ "channels": out, "maps": maps(app) }))
 }
 
+/// How far the caller has read each channel (D27): `{ channel: seq }`, for channels that
+/// still exist. A channel missing from it has not been read at all.
+pub fn read_marks(app: &App, user_id: &str) -> ApiResult<Value> {
+    let chans = app.channels.read().unwrap();
+    let mut out = serde_json::Map::new();
+    for (c, seq) in app.st.read_marks(user_id)? {
+        if chans.get(&c).is_some() {
+            out.insert(c, json!(seq));
+        }
+    }
+    Ok(Value::Object(out))
+}
+
+/// `POST /api/me/read` (D27): `{ "channels": { name: seq } }`, read up to `seq` in each. A seq
+/// past the channel's last is taken as its last; marks only move forward.
+pub fn mark_read(
+    app: &App,
+    user_id: &str,
+    marks: &serde_json::Map<String, Value>,
+) -> ApiResult<Value> {
+    if marks.len() > 10_000 {
+        return Err(ApiError::bad("too many channels"));
+    }
+    app.allow(user_id, "read", app.cfg.limits.reads_per_minute)?;
+    let mut rows = Vec::with_capacity(marks.len());
+    {
+        let chans = app.channels.read().unwrap();
+        for (c, v) in marks {
+            let seq = v.as_i64().filter(|n| *n >= 0).ok_or_else(|| {
+                ApiError::bad(format!("{c}: seq must be a whole number, 0 or more"))
+            })?;
+            if chans.get(c).is_none() {
+                return Err(ApiError::not_found(format!("no such channel: {c}")));
+            }
+            rows.push((c.clone(), seq));
+        }
+    }
+    for (c, seq) in &mut rows {
+        *seq = (*seq).min(app.st.last_seq(c)?);
+    }
+    app.st.mark_read(user_id, &rows)?;
+    read_marks(app, user_id)
+}
+
 pub fn get(app: &App, name: &str) -> ApiResult<Value> {
     let c = app
         .channels

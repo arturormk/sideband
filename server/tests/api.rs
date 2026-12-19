@@ -2363,6 +2363,17 @@ async fn channels_are_renamed_offline() {
         )
         .await
         .unwrap();
+    // Read marks follow the channel's new name (D27).
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/me/read",
+        Some(AGENT),
+        Some(json!({ "channels": { "mall-a": 99 } })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["read"]["mall-a"], 4);
     drop(r);
     drop(app);
 
@@ -2414,6 +2425,12 @@ async fn channels_are_renamed_offline() {
         .map(|c| c["name"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(chans, ["general", "mall-b"]);
+    let read = call(&r, Method::GET, "/api/channels", Some(AGENT), None)
+        .await
+        .json()["read"]
+        .clone();
+    assert_eq!(read["mall-b"], 4, "{read}");
+    assert!(read.get("mall-a").is_none(), "{read}");
     let c = get("/api/channels/mall-b".into()).await;
     assert_eq!(
         (c["topic"].as_str(), c["description"].as_str()),
@@ -4488,4 +4505,92 @@ async fn wiki_pages_are_saved_retitled_and_deleted() {
         .await
         .json();
     assert_eq!(plan["version"], 2, "{plan}");
+}
+
+#[tokio::test]
+async fn read_marks_are_each_participants_own() {
+    let Some(v) = vault("read-marks").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let read = |user: &'static str| {
+        let r = r.clone();
+        async move {
+            let x = call(&r, Method::GET, "/api/channels", Some(user), None).await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()["read"].clone()
+        }
+    };
+    let mark = |user: &'static str, body: Value| {
+        let r = r.clone();
+        async move { call(&r, Method::POST, "/api/me/read", Some(user), Some(body)).await }
+    };
+    let post = |user: &'static str| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                "/api/channels/general/posts",
+                Some(user),
+                Some(json!({ "body": "Hello." })),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()["seq"].as_i64().unwrap()
+        }
+    };
+    // Nothing read yet.
+    assert_eq!(read(ARTURO).await, json!({}));
+
+    // Your own post is nothing new to you, when you had read everything before it.
+    assert_eq!(post(ARTURO).await, 1);
+    assert_eq!(read(ARTURO).await, json!({ "general": 1 }));
+    assert_eq!(read(AGENT).await, json!({}));
+    assert_eq!(post(AGENT).await, 2);
+    assert_eq!(read(AGENT).await, json!({}), "builder had not read 1");
+    assert_eq!(post(ARTURO).await, 3);
+    assert_eq!(
+        read(ARTURO).await,
+        json!({ "general": 1 }),
+        "arturo had not read 2"
+    );
+
+    // Marks move forward only, and never past the channel's last post.
+    let x = mark(ARTURO, json!({ "channels": { "general": 2 } })).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json(), json!({ "read": { "general": 2 } }));
+    let x = mark(ARTURO, json!({ "channels": { "general": 1 } })).await;
+    assert_eq!(x.json(), json!({ "read": { "general": 2 } }));
+    let x = mark(ARTURO, json!({ "channels": { "general": 1000 } })).await;
+    assert_eq!(x.json(), json!({ "read": { "general": 3 } }));
+    assert_eq!(read(AGENT).await, json!({}), "each participant's own");
+
+    // Caught up, your next post keeps you caught up.
+    assert_eq!(post(ARTURO).await, 4);
+    assert_eq!(read(ARTURO).await, json!({ "general": 4 }));
+
+    // Refused: an unknown channel, a bad seq, no identity; nothing is changed.
+    for bad in [
+        json!({ "channels": { "nowhere": 1 } }),
+        json!({ "channels": { "general": -1 } }),
+        json!({ "channels": { "general": "3" } }),
+        json!({ "channels": { "general": 1.5 } }),
+        json!({ "general": 1 }),
+    ] {
+        let x = mark(AGENT, bad.clone()).await;
+        assert!(x.status.is_client_error(), "{bad}: {}", x.status);
+    }
+    assert_eq!(read(AGENT).await, json!({}));
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/me/read",
+        None,
+        Some(json!({ "channels": { "general": 1 } })),
+    )
+    .await;
+    assert_eq!(x.status, 401);
 }

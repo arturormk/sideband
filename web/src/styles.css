@@ -410,6 +410,20 @@ body.resizing {
 .rail li > a:hover {
   background: var(--wash);
 }
+/* Posted in since you last read it (D27): a quiet dot, never a count of what is owed. */
+.rail li > a.new .name,
+.rail .folder-toggle:has(.new-dot) .name {
+  font-weight: 700;
+  color: var(--ink);
+}
+.rail .new-dot {
+  flex: none;
+  align-self: center;
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--ink);
+}
 .rail li > a[aria-current='page'] {
   font-weight: 700;
   background: var(--wash);
