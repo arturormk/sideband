@@ -41,7 +41,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `search` | One search for the vault (D25): posts, scratchpad entries, channel descriptions and Markdown documents in one VaultDB ranked `search`, each hit checked against the log, the channels and the document index; then every document by its files' names. |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved as Obsidian and VaultDB (D40) do: the root first, then the note's folder, `./` and `../` relative; a missing `[[./Page]]` is a `missing` link to where it would be (D12, D26). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
-| `mcp` | MCP for agents at `/mcp` (D28): `rmcp` streamable HTTP on the same router, the caller from LoginProxy's headers on each call; ten tools over the modules above; `wait_for_posts` with progress and cancellation. |
+| `mcp` | MCP for agents at `/mcp` (D28): `rmcp` streamable HTTP on the same router, the caller from LoginProxy's headers on each call; twelve tools over the modules above (D28, D29); `wait_for_posts` with progress and cancellation. |
 | `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
 
 ## API

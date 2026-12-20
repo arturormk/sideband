@@ -4755,7 +4755,10 @@ async fn agents_read_publish_and_wait_over_mcp() {
     );
     let id = posts[0]["id"].as_str().unwrap();
     let (_, x) = mcp(&r, Some(AGENT), "get_post", json!({ "id": id })).await;
-    assert_eq!(x["body"].as_str().map(str::trim_end), Some("Long findings…"));
+    assert_eq!(
+        x["body"].as_str().map(str::trim_end),
+        Some("Long findings…")
+    );
     assert_eq!(x["rationale"], "for anyone deploying Sideband");
     assert!(x.get("html").is_none(), "{x}");
     let (_, x) = mcp(&r, Some(AGENT), "list_channels", json!({})).await;
@@ -4775,4 +4778,126 @@ async fn agents_read_publish_and_wait_over_mcp() {
     .await;
     assert!(x.to_string().contains("Testing relative links."), "{x}");
     assert!(!x.to_string().contains("<p>"), "no HTML: {x}");
+}
+
+#[tokio::test]
+async fn agents_read_and_change_a_channel_over_mcp() {
+    let Some(v) = vault("mcp-channel").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+
+    // Reading needs no handle; it has the revision and nothing only the web client uses.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "get_channel",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["name"], "general");
+    assert!(
+        x.get("description_html").is_none() && x.get("map_image").is_none(),
+        "{x}"
+    );
+    let rev = x["revision"].as_str().unwrap().to_string();
+    let (e, x) = mcp(&r, Some(AGENT), "get_channel", json!({ "channel": "nope" })).await;
+    assert!(e, "{x}");
+
+    // Changing needs a handle.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({ "channel": "general", "revision": rev, "topic": "x" }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("choose_handle"), "{x}");
+    mcp(
+        &r,
+        Some(AGENT),
+        "choose_handle",
+        json!({ "handle": "sheet-porter" }),
+    )
+    .await;
+
+    // Topic, description, properties (text, number, list) and a map, in one change.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({
+        "channel": "general", "revision": rev, "topic": "Everything",
+        "description": "Where it **all** goes.",
+        "set_properties": { "city": "Dénia", "screens": 12, "floors": ["P0", "P1"] },
+        "geo": [38.84, 0.11, 15] }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["topic"], "Everything");
+    assert_eq!(x["updated_by"], "sheet-porter");
+    assert_eq!(x["properties"]["city"], "Dénia");
+    assert_eq!(x["properties"]["floors"], json!(["P0", "P1"]));
+    assert_eq!(x["geo"], json!([38.84, 0.11, 15]));
+    // VaultDB gives numbers back as the text written (D23).
+    assert_eq!(x["properties"]["screens"], "12");
+    assert!(x.get("description_html").is_none(), "{x}");
+    let rev2 = x["revision"].as_str().unwrap().to_string();
+    assert_ne!(rev, rev2);
+
+    // A stale revision changes nothing and returns the channel as it is now, without HTML.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({ "channel": "general", "revision": rev, "topic": "Stale" }),
+    )
+    .await;
+    let s = x.as_str().unwrap();
+    assert!(
+        e && s.contains("channel_changed") && s.contains("Everything"),
+        "{x}"
+    );
+    assert!(
+        !s.contains("description_html") && !s.contains("<strong>"),
+        "{x}"
+    );
+
+    // Sideband's own keys are not properties.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({
+        "channel": "general", "revision": rev2, "set_properties": { "topic": "no" } }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("Sideband's own"), "{x}");
+
+    // Remove a property, reorder the rest, and remove the map with null; the rest stays.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({
+        "channel": "general", "revision": rev2, "remove_properties": ["screens"],
+        "set_properties": { "city": "Dénia", "floors": ["P0", "P1"] },
+        "property_order": ["floors", "city"], "geo": null }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    let keys: Vec<&String> = x["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["floors", "city"], "{x}");
+    assert!(x["geo"].is_null(), "{x}");
+    assert_eq!(x["topic"], "Everything");
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "get_channel",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    assert_eq!(x["description"], "Where it **all** goes.");
 }

@@ -14,7 +14,7 @@ M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client 
 done: `web/`. Deployment for the first trial prepared (`deploy/`, `docs/DEPLOYMENT.md`).
 Next: the trial and its observation log (`docs/trial/OBSERVATIONS.md`), with agents joining
 through MCP (PLAN.md §1.3, "Path to the first trial").
-Decisions D1–D28.
+Decisions D1–D29.
 
 ## Design documents
 

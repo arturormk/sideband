@@ -53,7 +53,7 @@ fn text(v: Value) -> Result<String, String> {
 }
 
 /// Keys only the web client uses: rendered HTML and its URLs.
-const WEB_ONLY: &[&str] = &["html", "description_html", "url", "view"];
+const WEB_ONLY: &[&str] = &["html", "description_html", "url", "view", "map_image"];
 
 fn strip_web(v: &mut Value) {
     match v {
@@ -115,7 +115,10 @@ fn slim_post(p: &Value, body: bool) -> Value {
         if !flat.is_empty() {
             let cut: String = flat.chars().take(EXCERPT_CHARS).collect();
             let more = cut.len() < flat.len();
-            out.insert("excerpt".into(), json!(if more { format!("{cut}…") } else { cut }));
+            out.insert(
+                "excerpt".into(),
+                json!(if more { format!("{cut}…") } else { cut }),
+            );
         }
     }
     let files: Vec<Value> = p["attachments"]
@@ -224,6 +227,34 @@ pub struct ScratchpadArgs {
     /// null for a new entry. Leave it out not to check.
     #[serde(default)]
     pub expected: Option<Option<String>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ChangeChannelArgs {
+    pub channel: String,
+    /// The channel's revision as get_channel last gave it. If the channel changed since, the
+    /// change is refused and the channel as it is now comes back: look at it and try again.
+    pub revision: String,
+    /// A new topic: one line, at most 200 characters.
+    pub topic: Option<String>,
+    /// A new description, in Markdown (at most 16 KiB): replaces the whole description.
+    pub description: Option<String>,
+    /// The channel's own properties to add or change, by name: each value is text (one line,
+    /// at most 1000 characters), a number, true or false, or a list of these. A name is 1–64
+    /// letters, digits, spaces, `_` or `-`; Sideband's own (topic, name, geo, …) are not
+    /// properties.
+    #[serde(default)]
+    pub set_properties: serde_json::Map<String, Value>,
+    /// Names of the channel's own properties to remove.
+    #[serde(default)]
+    pub remove_properties: Vec<String>,
+    /// All of the channel's own property names, after the change, in the order to show them.
+    /// Every property that moves must also be in set_properties, with its value.
+    pub property_order: Option<Vec<String>>,
+    /// The channel's map: [latitude, longitude, zoom 0–19], or null to remove it.
+    #[serde(default, deserialize_with = "channels::present")]
+    #[schemars(with = "Option<Vec<f64>>")]
+    pub geo: Option<Option<(f64, f64, f64)>>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -396,6 +427,71 @@ impl SidebandMcp {
         self.log("list_channels", &ctx, "");
         let c = self.caller(&ctx)?;
         text(json!({ "channels": self.channel_list(&c)? }))
+    }
+
+    #[tool(
+        description = "One channel whole: its topic, description (Markdown), its own \
+                       properties, map (geo), whether it is archived, who created and last \
+                       changed it, and its revision (to pass to change_channel).",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn get_channel(
+        &self,
+        Parameters(a): Parameters<ChannelArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("get_channel", &ctx, &a.channel);
+        self.caller(&ctx)?;
+        let mut v = channels::get(&self.app, &a.channel).map_err(err)?;
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "Change a channel's topic, description, own properties or map, as \
+                       anyone in the vault may. Pass the revision get_channel gave: if \
+                       someone changed the channel since, nothing is changed and you get the \
+                       channel as it is now. Only what you pass changes; the description is \
+                       replaced whole.",
+        // Replaces text others wrote and removes properties: destructive.
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn change_channel(
+        &self,
+        Parameters(a): Parameters<ChangeChannelArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("change_channel", &ctx, &a.channel);
+        let m = self.member(&ctx)?;
+        let properties = (!a.set_properties.is_empty()
+            || !a.remove_properties.is_empty()
+            || a.property_order.is_some())
+        .then(|| channels::PropertyChange {
+            set: a.set_properties,
+            remove: a.remove_properties,
+            order: a.property_order,
+        });
+        let input = channels::ChannelChange {
+            revision: a.revision,
+            topic: a.topic,
+            description: a.description,
+            archived: None,
+            properties,
+            geo: a
+                .geo
+                .map(|g| g.map(|(lat, lon, zoom)| channels::GeoIn(lat, lon, zoom))),
+        };
+        let mut v = channels::change(&self.app, &m, &a.channel, input)
+            .await
+            .map_err(|mut e| {
+                // A conflict carries the channel as it is now: as get_channel shows it.
+                if let Some(x) = e.extra.as_mut() {
+                    strip_web(x);
+                }
+                err(e)
+            })?;
+        strip_web(&mut v);
+        text(v)
     }
 
     #[tool(
@@ -650,7 +746,11 @@ impl SidebandMcp {
         Parameters(a): Parameters<SearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        self.log("search", &ctx, &format!("{} characters", a.q.chars().count()));
+        self.log(
+            "search",
+            &ctx,
+            &format!("{} characters", a.q.chars().count()),
+        );
         self.caller(&ctx)?;
         let mut v = search::search(
             &self.app,

@@ -548,7 +548,7 @@ pub struct PropertyChange {
 pub struct GeoIn(pub f64, pub f64, pub f64);
 
 /// Present (even as `null`) or absent: `null` removes.
-fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+pub fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: Deserialize<'de>,
