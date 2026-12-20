@@ -290,7 +290,8 @@ impl SidebandMcp {
             .protocol_version()
             .map(|p| p.to_string())
             .unwrap_or_else(|| "?".into());
-        tracing::info!("[mcp] {tool} client={client:?} protocol={proto} {detail}");
+        // Debug formatting escapes control characters: details come from the caller.
+        tracing::info!("[mcp] {tool} client={client:?} protocol={proto:?} {detail:?}");
     }
 
     /// Posts after `cursor` in `chans`, oldest first by publication, others' only; at most
@@ -513,7 +514,11 @@ impl SidebandMcp {
                 if let Some(x) = want.iter().find(|w| !all.contains(w)) {
                     return Err(format!("no such channel: {x}"));
                 }
-                want.clone()
+                // Each channel once, whatever the caller repeats.
+                let mut v = want.clone();
+                v.sort();
+                v.dedup();
+                v
             }
             None => all,
         };
@@ -645,7 +650,7 @@ impl SidebandMcp {
         Parameters(a): Parameters<SearchArgs>,
         ctx: RequestContext<RoleServer>,
     ) -> Result<String, String> {
-        self.log("search", &ctx, &a.q);
+        self.log("search", &ctx, &format!("{} characters", a.q.chars().count()));
         self.caller(&ctx)?;
         let mut v = search::search(
             &self.app,
