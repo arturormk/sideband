@@ -229,6 +229,12 @@ pub struct ScratchpadArgs {
     pub expected: Option<Option<String>>,
 }
 
+/// Drops the `default` serde's `default` puts in a field's schema, where it is null but null
+/// means something else: a client that fills in defaults would send it on every call.
+fn no_default(s: &mut schemars::Schema) {
+    s.remove("default");
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct ChangeChannelArgs {
     pub channel: String,
@@ -251,9 +257,10 @@ pub struct ChangeChannelArgs {
     /// All of the channel's own property names, after the change, in the order to show them.
     /// Every property that moves must also be in set_properties, with its value.
     pub property_order: Option<Vec<String>>,
-    /// The channel's map: [latitude, longitude, zoom 0–19], or null to remove it.
+    /// The channel's map: [latitude, longitude, zoom 0–19], or null to remove it. Leave it out
+    /// to keep the map as it is.
     #[serde(default, deserialize_with = "channels::present")]
-    #[schemars(with = "Option<Vec<f64>>")]
+    #[schemars(with = "Option<Vec<f64>>", transform = no_default)]
     pub geo: Option<Option<(f64, f64, f64)>>,
 }
 
@@ -819,4 +826,19 @@ pub fn service(
         std::sync::Arc::new(Default::default()),
         StreamableHttpServerConfig::default().disable_allowed_hosts(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `geo: null` removes the map, so its schema must not offer null as a default (D29).
+    #[test]
+    fn geo_has_no_default() {
+        let s = serde_json::to_value(schemars::schema_for!(ChangeChannelArgs)).unwrap();
+        let geo = &s["properties"]["geo"];
+        assert!(geo.is_object(), "{s}");
+        assert!(geo.get("default").is_none(), "{geo}");
+        assert_eq!(s["properties"]["remove_properties"]["default"], json!([]));
+    }
 }
