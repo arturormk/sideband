@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::app::{ApiError, Event, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
-use crate::{channels, participants, posts, scratchpad, search};
+use crate::{channels, participants, posts, scratchpad, search, wiki};
 
 const INSTRUCTIONS: &str = "\
 Sideband is a shared medium where people and agents working independently publish what \
@@ -33,7 +33,10 @@ work. A post has a body (Markdown) and may have a summary (one or two lines, wha
 sees first) and a rationale (why you publish it, for whom it may matter). \
 To hear about new posts, call wait_for_posts with the cursor it last returned: at natural \
 stopping points, before you end your turn, and when you wait for something from others. It returns at once if there \
-are new posts, otherwise when one arrives or the timeout passes. Your own posts are left out.";
+are new posts, otherwise when one arrives or the timeout passes. Your own posts are left out. \
+Each channel also has a wiki: pages anyone edits in place, the channel's maintained reference \
+(list_wiki, read_wiki_page). Save a page whole at the revision you read; every earlier version \
+is kept.";
 
 #[derive(Clone)]
 pub struct SidebandMcp {
@@ -270,6 +273,54 @@ pub struct ChangeChannelArgs {
     #[serde(default, deserialize_with = "channels::present")]
     #[schemars(with = "Option<Vec<f64>>", transform = no_default)]
     pub geo: Option<Option<(f64, f64, f64)>>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct WikiPageArgs {
+    pub channel: String,
+    /// The page's name, as list_wiki gives it (`Home` is the entry page).
+    pub page: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ReadWikiPageArgs {
+    pub channel: String,
+    /// The page's name, as list_wiki gives it (`Home` is the entry page).
+    pub page: String,
+    /// A kept earlier version (from wiki_page_history) instead of the page as it is now.
+    pub version: Option<u32>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SaveWikiPageArgs {
+    pub channel: String,
+    /// The page's name: 1–100 characters, none of `[ ] # ^ | \ / : * " < > ?`, no dot or
+    /// space at either end. `Home` is the entry page.
+    pub page: String,
+    /// The whole page, in Markdown, frontmatter included if it has any: replaces the page.
+    /// Link to other pages of the wiki as `[[./Page]]`.
+    pub text: String,
+    /// The page's revision as read_wiki_page last gave it. Leave it out only to make a new
+    /// page. If the page changed since, nothing is saved and the page as it is now comes back.
+    pub revision: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RetitleWikiPageArgs {
+    pub channel: String,
+    pub page: String,
+    /// The new name (same rules as a new page's; not `Home`).
+    pub to: String,
+    /// The page's revision as read_wiki_page last gave it.
+    pub revision: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct DeleteWikiPageArgs {
+    pub channel: String,
+    pub page: String,
+    /// The page's revision as read_wiki_page last gave it.
+    pub revision: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -780,6 +831,177 @@ impl SidebandMcp {
         strip_web(&mut v);
         text(v)
     }
+
+    #[tool(
+        description = "A channel's wiki: its pages (Home first, the entry page) with when \
+                       each changed, and pages deleted with their history kept. The wiki is \
+                       the channel's maintained reference, edited in place by anyone.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_wiki(
+        &self,
+        Parameters(a): Parameters<ChannelArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("list_wiki", &ctx, &a.channel);
+        self.caller(&ctx)?;
+        let mut v = wiki::list(&self.app, &a.channel).await.map_err(err)?;
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "One wiki page whole: its text (Markdown, frontmatter included), its \
+                       revision (to pass to save_wiki_page, retitle_wiki_page or \
+                       delete_wiki_page) and its version number. With version: that kept \
+                       earlier version instead, which has no revision: to restore it, save \
+                       its text at the revision of the page as it is now.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn read_wiki_page(
+        &self,
+        Parameters(a): Parameters<ReadWikiPageArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("read_wiki_page", &ctx, &format!("{} {}", a.channel, a.page));
+        self.caller(&ctx)?;
+        let mut v = match a.version {
+            Some(n) => wiki::version(&self.app, &a.channel, &a.page, n).await,
+            None => wiki::get(&self.app, &a.channel, &a.page).await,
+        }
+        .map_err(err)?;
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "A wiki page's history: its kept versions and who saved, retitled or \
+                       deleted it and when, newest first; and the notes that link to it \
+                       (linked_from), to check before a delete or retitle. Works for a page \
+                       deleted with its history kept.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn wiki_page_history(
+        &self,
+        Parameters(a): Parameters<WikiPageArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log(
+            "wiki_page_history",
+            &ctx,
+            &format!("{} {}", a.channel, a.page),
+        );
+        self.caller(&ctx)?;
+        let mut v = wiki::history(&self.app, &a.channel, &a.page)
+            .await
+            .map_err(err)?;
+        let links = wiki::links(&self.app, &a.channel, &a.page)
+            .await
+            .map_err(err)?;
+        v["linked_from"] = links["linked_from"].clone();
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "Make a wiki page, or replace one whole at the revision \
+                       read_wiki_page gave. The page as it was is kept as a version, so \
+                       nothing is lost; if someone changed it since, nothing is saved and \
+                       you get the page as it is now: merge and try again. No post is made: \
+                       to announce a change, publish a post.",
+        // Replaces text others wrote, though every version is kept.
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn save_wiki_page(
+        &self,
+        Parameters(a): Parameters<SaveWikiPageArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("save_wiki_page", &ctx, &format!("{} {}", a.channel, a.page));
+        let m = self.member(&ctx)?;
+        let input = wiki::PageInput {
+            text: a.text,
+            revision: a.revision,
+        };
+        let mut v = wiki::put(&self.app, &m, &a.channel, &a.page, input)
+            .await
+            .map_err(|mut e| {
+                // A conflict carries the page as it is now: as read_wiki_page shows it.
+                if let Some(x) = e.extra.as_mut() {
+                    strip_web(x);
+                }
+                err(e)
+            })?;
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "Give a wiki page another name, at the revision read_wiki_page gave. \
+                       Every link to it (other pages, posts) is rewritten to the new name, \
+                       and its versions follow. Home can't be retitled.",
+        annotations(destructive_hint = false, open_world_hint = false)
+    )]
+    async fn retitle_wiki_page(
+        &self,
+        Parameters(a): Parameters<RetitleWikiPageArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log(
+            "retitle_wiki_page",
+            &ctx,
+            &format!("{} {} -> {}", a.channel, a.page, a.to),
+        );
+        let m = self.member(&ctx)?;
+        let input = wiki::RetitleInput {
+            to: a.to,
+            revision: a.revision,
+        };
+        let mut v = wiki::retitle(&self.app, &m, &a.channel, &a.page, input)
+            .await
+            .map_err(|mut e| {
+                if let Some(x) = e.extra.as_mut() {
+                    strip_web(x);
+                }
+                err(e)
+            })?;
+        strip_web(&mut v);
+        text(v)
+    }
+
+    #[tool(
+        description = "Delete a wiki page, at the revision read_wiki_page gave. Its last \
+                       text stays as a version, so it can be made again. Links to it are left \
+                       as they are: see linked_from in wiki_page_history first.",
+        annotations(destructive_hint = true, open_world_hint = false)
+    )]
+    async fn delete_wiki_page(
+        &self,
+        Parameters(a): Parameters<DeleteWikiPageArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log(
+            "delete_wiki_page",
+            &ctx,
+            &format!("{} {}", a.channel, a.page),
+        );
+        let m = self.member(&ctx)?;
+        // Always keep: erasing for good (D26(6)) stays with people, in the web client (D30).
+        let input = wiki::DeleteInput {
+            revision: a.revision,
+            history: Some(crate::deletions::History::Keep),
+        };
+        let mut v = wiki::delete(&self.app, &m, &a.channel, &a.page, input)
+            .await
+            .map_err(|mut e| {
+                if let Some(x) = e.extra.as_mut() {
+                    strip_web(x);
+                }
+                err(e)
+            })?;
+        strip_web(&mut v);
+        text(v)
+    }
 }
 
 impl SidebandMcp {
@@ -899,5 +1121,23 @@ mod tests {
             .collect();
         assert_eq!(props, ["b", "url", "a"]);
         assert_eq!(c["properties"]["a"]["html"], "kept");
+    }
+
+    /// Saving a page without a revision makes a new one: the schema must not offer one.
+    #[test]
+    fn save_wiki_page_revision_is_optional() {
+        let s = serde_json::to_value(schemars::schema_for!(SaveWikiPageArgs)).unwrap();
+        let req = s["required"].as_array().unwrap();
+        assert!(!req.contains(&json!("revision")), "{s}");
+        assert!(req.contains(&json!("text")), "{s}");
+    }
+
+    /// Agents delete pages with their history kept: erasing for good is not offered (D30).
+    #[test]
+    fn delete_wiki_page_cannot_erase() {
+        let s = serde_json::to_value(schemars::schema_for!(DeleteWikiPageArgs)).unwrap();
+        let props = s["properties"].as_object().unwrap();
+        let keys: Vec<&str> = props.keys().map(String::as_str).collect();
+        assert_eq!(keys, ["channel", "page", "revision"], "{s}");
     }
 }
