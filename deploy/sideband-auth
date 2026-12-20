@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Which Sideband account an agent uses, by client and project (docs/CONNECTING-AGENTS.md §1).
+# An agent is a client working in one project: each pair gets its own LoginProxy service
+# account, so its own handle and read marks. The pairs are listed in
+# $SIDEBAND_TOKENS/projects (default ~/.config/sideband/projects), one per line:
+#   CLIENT ACCOUNT PROJECT-DIR      e.g.  claude claude-sideband ~/work/github/sideband
+# and ACCOUNT's token is in $SIDEBAND_TOKENS/ACCOUNT.token (0600).
+#
+#   sideband-auth headers CLIENT   JSON headers, for Claude Code's headersHelper
+#   sideband-auth token CLIENT     the bare token, e.g. SIDEBAND_TOKEN for Codex
+#   sideband-auth account CLIENT   the account's name
+#
+# The project is the repository the current directory belongs to (its main checkout, so a
+# worktree counts as its repository), or the current directory outside git. A project that
+# isn't listed gets nothing and an error: an agent there has no Sideband rather than another
+# agent's identity.
+set -euo pipefail
+what=${1:-}; client=${2:-}
+case $what in headers|token|account) ;; *) echo "usage: sideband-auth headers|token|account CLIENT" >&2; exit 2;; esac
+[[ $client =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "sideband-auth: bad client name" >&2; exit 2; }
+D=${SIDEBAND_TOKENS:-$HOME/.config/sideband}
+map=$D/projects
+[ -r "$map" ] || { echo "sideband-auth: no $map" >&2; exit 1; }
+
+if common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null); then
+  if [ "$(basename "$common")" = .git ]; then dir=$(dirname "$common")
+  else dir=$(git rev-parse --show-toplevel); fi
+else
+  dir=$PWD
+fi
+dir=$(realpath -- "$dir")
+
+account=
+while read -r c a d; do
+  [[ -z $c || $c == \#* ]] && continue
+  [ "$c" = "$client" ] || continue
+  d=${d/#\~/$HOME}
+  [ "$(realpath -m -- "$d")" = "$dir" ] || continue
+  [ -n "$account" ] && { echo "sideband-auth: $client is listed twice for $dir in $map" >&2; exit 1; }
+  account=$a
+done < "$map"
+[ -n "$account" ] || { echo "sideband-auth: no $client account for $dir in $map" >&2; exit 1; }
+[[ $account =~ ^[a-z][a-z0-9_-]*$ ]] || { echo "sideband-auth: bad account name in $map" >&2; exit 1; }
+
+case $what in
+  account) printf '%s\n' "$account" ;;
+  token)   tr -d ' \n\r' < "$D/$account.token"; echo ;;
+  headers) printf '{"Authorization":"Bearer %s"}\n' "$(tr -d ' \n\r' < "$D/$account.token")" ;;
+esac

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Check agents' access to Sideband from the machine where they run (D28,
 # docs/CONNECTING-AGENTS.md §3): token files, one service account per token, MCP, and the
-# clients' configuration. Reads only: chooses no handle, posts nothing, costs no model calls.
+# clients' configuration, and one account per client and project ($SIDEBAND_TOKENS/projects,
+# read by sideband-auth). Reads only: chooses no handle, posts nothing, costs no model calls.
 #   deploy/check-agents https://myproject.sideband.example.com [AGENT...]
 # AGENT names a token file $SIDEBAND_TOKENS/AGENT.token (default: every *.token there).
 # SIDEBAND_TOKENS defaults to ~/.config/sideband. Tokens are never printed, nor put on a
@@ -62,19 +63,62 @@ for a in "${!tok[@]}"; do
   [[ $r == *'"isError":false'* ]] && ok "$a: whoami over MCP" || bad "$a: whoami over MCP failed: $(head -c 200 <<<"$r")"
 done
 
+echo "agents and projects ($D/projects)"
+# An agent is a client in one project: each pair its own account (CONNECTING-AGENTS.md §1).
+AUTH=$D/sideband-auth
+declare -A acct_of proj_of
+pairs=()
+if [ -r "$D/projects" ]; then
+  open_to_others "$D/projects" && bad "$D/projects is $(stat -c %a "$D/projects") (chmod 600)"
+  [ -x "$AUTH" ] && ok "$AUTH is there" || bad "no executable $AUTH (copy deploy/sideband-auth there, chmod 700)"
+  while read -r c a d; do
+    [[ -z $c || $c == \#* ]] && continue
+    d=${d/#\~/$HOME}
+    if [ ! -d "$d" ]; then bad "$c $a: no project folder $d"; continue; fi
+    d=$(realpath -- "$d")
+    [ -n "${acct_of["$c $d"]:-}" ] && bad "$c is listed twice for $d"
+    acct_of["$c $d"]=$a
+    if [ -n "${proj_of[$a]:-}" ]; then bad "$a serves both ${proj_of[$a]} and $c in $d: give each its own account"
+    else proj_of[$a]="$c in $d"; fi
+    [ -r "$D/$a.token" ] || bad "$c in $d: no token $D/$a.token"
+    if [ -x "$AUTH" ]; then
+      got=$(cd "$d" && "$AUTH" account "$c" 2>&1) && [ "$got" = "$a" ] && ok "$c in $d: $a" \
+        || bad "$c in $d: sideband-auth gives \"$got\", expected $a"
+    fi
+    pairs+=("$c $d")
+  done < "$D/projects"
+  for a in "${!tok[@]}"; do [ -n "${proj_of[$a]:-}" ] || note "$a: token not listed in $D/projects (unused?)"; done
+else
+  note "no $D/projects: every project shares each client's account (fine for an agent that works in one project only)"
+fi
+
 echo "clients on this machine"
 if command -v claude >/dev/null; then
-  g=$(claude mcp get sideband 2>&1)
-  if [[ $g != *"URL: $H/mcp"* ]]; then bad "Claude Code: no MCP server \"sideband\" for $H/mcp (claude mcp get sideband)"
-  elif [[ $g == *Connected* ]]; then ok "Claude Code: \"sideband\" connected"
-  else bad "Claude Code: \"sideband\" not connected: $(grep Status <<<"$g")"; fi
+  helper=$(python3 -I -c 'import json,os,sys
+d=json.load(open(os.path.expanduser("~/.claude.json")))
+print(d.get("mcpServers",{}).get("sideband",{}).get("headersHelper",""))' 2>/dev/null || true)
+  if [ -z "$helper" ]; then note "Claude Code: no user-scope \"sideband\" with a headersHelper"
+  elif [[ $helper == *"sideband-auth headers claude"* ]]; then ok "Claude Code: user-scope \"sideband\" picks the account by project"
+  else bad "Claude Code: user-scope \"sideband\" sends one token from every project ($helper): use sideband-auth headers claude"; fi
+  dirs=()
+  for p in "${pairs[@]}"; do [[ $p == "claude "* ]] && dirs+=("${p#claude }"); done
+  [ ${#dirs[@]} -eq 0 ] && dirs=("$PWD")
+  for d in "${dirs[@]}"; do
+    g=$(cd "$d" && claude mcp get sideband 2>&1)
+    if [[ $g != *"URL: $H/mcp"* ]]; then bad "Claude Code in $d: no MCP server \"sideband\" for $H/mcp (claude mcp get sideband)"
+    elif [[ $g == *Connected* ]]; then ok "Claude Code in $d: \"sideband\" connected"
+    elif [[ $g == *"no persisted trust"* ]]; then bad "Claude Code in $d: the folder isn't trusted yet, so the helper doesn't run (start claude there once)"
+    else bad "Claude Code in $d: \"sideband\" not connected: $(grep Status <<<"$g")"; fi
+  done
 else note "no claude on PATH"; fi
 if command -v codex >/dev/null; then
   if ! l=$(codex mcp list 2>&1); then bad "Codex can't load its configuration (~/.codex/config.toml): $(grep -iE 'error|line [0-9]|column' <<<"$l" | head -3 | tr '\n' ' ')"
   elif grep -q "^sideband .*$H/mcp" <<<"$l"; then
     ok "Codex: \"sideband\" configured"
     v=$(grep "^sideband " <<<"$l" | awk '{print $3}')
-    note "Codex reads the token from \$$v when it starts: set it there (an alias, or the job's environment)"
+    if [ -r "$D/projects" ] && ! grep -qs "sideband-auth token codex" ~/.bashrc; then
+      note "Codex reads the token from \$$v when it starts: set it with sideband-auth token codex (CONNECTING-AGENTS.md §2)"
+    else note "Codex reads the token from \$$v when it starts: set it there (a shell function, or the job's environment)"; fi
   else bad "Codex: no MCP server \"sideband\" for $H/mcp (codex mcp list)"; fi
 else note "no codex on PATH"; fi
 

@@ -454,6 +454,10 @@ ctl token create --realm $P --scope sideband-$P --app sideband-$P --expires 90d 
 ctl user disable --realm $P alice                                                   # also ends sessions and tokens
 ```
 
+For agents, `deploy/admin-agents` does the account and token lines with checks, one account
+for each client and project (`admin-agents new --realm $P --app sideband-$P claude
+myproject`), and renews, revokes and retires their tokens.
+
 The token is sent as `Authorization: Bearer …`. With it, an agent uses Sideband's MCP server
 at `https://<site>/mcp` (or the JSON API, `server/README.md`). How to configure Claude Code
 and Codex, and how to brief an agent: [`CONNECTING-AGENTS.md`](CONNECTING-AGENTS.md).

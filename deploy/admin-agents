@@ -1,0 +1,288 @@
+#!/usr/bin/env bash
+# Agents' LoginProxy accounts for a vault's Sideband, on the host where LoginProxy runs
+# (docs/CONNECTING-AGENTS.md §1, D28). An agent is a client working in one project
+# (claude in sideband, codex in vaultdb): each gets its own service account, so its own
+# handle and read marks. Run as a user who may `sudo -u loginproxy loginproxyctl`.
+#
+#   admin-agents new        --realm R --app A [options] CLIENT PROJECT
+#   admin-agents renew      --realm R --app A [options] ACCOUNT
+#   admin-agents revoke-old --realm R [--yes] ACCOUNT
+#   admin-agents retire     --realm R [--yes] ACCOUNT
+#   admin-agents list       --realm R
+#
+# new      creates the service account CLIENT-PROJECT (or --account) and an access token
+#          limited to the application A, and writes the token to a file (0600).
+# renew    issues a new token for an agent's account, labelled as its last one; the old
+#          tokens keep working until revoke-old, so the agent never goes without one.
+# revoke-old revokes every active token of the account but the newest.
+# retire   disables the account: its tokens and sessions end. The account, its handle and
+#          its posts stay; `loginproxyctl user enable` brings it back.
+# list     the realm's service accounts, with their tokens' expiry and last use.
+#
+# Options (new, renew):
+#   --scope S       session scope of the token (default: the application's)
+#   --expires D     token lifetime, e.g. 30d, 90d (default 90d; never is refused)
+#   --account NAME  account name for new (default CLIENT-PROJECT)
+#   --out FILE      where to write the token (default ./ACCOUNT.token); never inside a git
+#                   working tree, never over an existing file
+#   --yes           don't ask before changing anything
+#
+# Tokens are never printed, nor put on a command line. LOGINPROXYCTL overrides the command
+# that runs loginproxyctl (default: sudo -u loginproxy loginproxyctl; for a test instance,
+# LOGINPROXYCTL=loginproxyctl with LOGINPROXY_ADMIN_SOCKET set).
+set -euo pipefail
+umask 077
+
+die() { printf 'admin-agents: %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '/^#   admin-agents/p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
+NAME_RE='^[a-z][a-z0-9-]{0,30}[a-z0-9]$'
+
+command -v jq >/dev/null || die "needs jq (apt install jq)"
+read -r -a CTL <<< "${LOGINPROXYCTL:-sudo -u loginproxy loginproxyctl}"
+
+# loginproxyctl ARGS... --json; prints its JSON, or dies with its message.
+lp() {
+  local out err rc=0
+  err=$(mktemp); out=$("${CTL[@]}" "$@" --json 2>"$err") || rc=$?
+  if [ $rc -ne 0 ]; then
+    local msg; msg=$(sed 's/^loginproxyctl: //' "$err"); rm -f "$err"
+    printf '%s\n' "$msg" >&2; return $rc
+  fi
+  rm -f "$err"; printf '%s\n' "$out"
+}
+
+confirm() {
+  [ "$YES" = 1 ] && return 0
+  [ -t 0 ] || die "not a terminal: give --yes to go ahead without asking"
+  local a; read -r -p "$1 [y/N] " a
+  [[ $a == [yY] || $a == [yY][eE][sS] ]] || { echo "nothing changed"; exit 1; }
+}
+
+cmd=${1:-}; [ -n "$cmd" ] || usage; shift
+REALM='' APP='' SCOPE='' EXPIRES=90d ACCOUNT='' OUT='' YES=0
+args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --realm) REALM=${2:?}; shift 2 ;;
+    --app) APP=${2:?}; shift 2 ;;
+    --scope) SCOPE=${2:?}; shift 2 ;;
+    --expires) EXPIRES=${2:?}; shift 2 ;;
+    --account) ACCOUNT=${2:?}; shift 2 ;;
+    --out) OUT=${2:?}; shift 2 ;;
+    --yes) YES=1; shift ;;
+    -h|--help) usage ;;
+    --) shift; args+=("$@"); break ;;
+    -*) die "unknown option $1" ;;
+    *) args+=("$1"); shift ;;
+  esac
+done
+[ -n "$REALM" ] || die "--realm is required"
+
+# The realm exists (and loginproxyctl answers at all).
+realm_check() {
+  local r
+  r=$(lp realm list) || die "can't reach LoginProxy's administrative API (is it running, and may you sudo -u loginproxy?)"
+  jq -e --arg r "$REALM" '.realms[] | select(.name == $r or . == $r)' <<<"$r" >/dev/null \
+    || die "no realm $REALM (loginproxyctl realm list)"
+}
+
+# The application exists, takes access tokens, and belongs to the realm; sets SCOPE.
+app_check() {
+  [ -n "$APP" ] || die "--app is required"
+  local a
+  a=$(lp app list | jq -c --arg a "$APP" '.applications[] | select(.name == $a)') || die "can't list applications"
+  [ -n "$a" ] || die "no application $APP (loginproxyctl app list)"
+  [ "$(jq -r .access_tokens <<<"$a")" = true ] || die "$APP doesn't accept access tokens (access_tokens: true in loginproxy.yaml)"
+  local realm; realm=$(jq -r '.realm // ""' <<<"$a")
+  [ -z "$realm" ] || [ "$realm" = "$REALM" ] || die "$APP is in realm $realm, not $REALM"
+  local scope; scope=$(jq -r '.session_scope // ""' <<<"$a")
+  if [ -z "$SCOPE" ]; then
+    SCOPE=$scope; [ -n "$SCOPE" ] || die "$APP has no session scope: give --scope"
+  elif [ -n "$scope" ] && [ "$SCOPE" != "$scope" ]; then
+    die "$APP's session scope is $scope, not $SCOPE"
+  fi
+}
+
+expires_check() {
+  [[ $EXPIRES =~ ^[1-9][0-9]*[hd]$ ]] || die "--expires: a lifetime such as 30d or 90d (never is refused: renew instead)"
+}
+
+# Where the token goes: a new file, outside any git working tree.
+out_check() {
+  [ -n "$OUT" ] || OUT=./$1.token
+  [ "$OUT" != - ] || die "--out -: the token is never printed"
+  local dir; dir=$(dirname -- "$OUT")
+  [ -d "$dir" ] && [ -w "$dir" ] || die "can't write in $dir"
+  [ ! -e "$OUT" ] && [ ! -L "$OUT" ] || die "$OUT exists: move it away or give --out"
+  if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    die "$dir is in a git working tree: a token there may end up committed (give --out elsewhere)"
+  fi
+  OUT=$(realpath -m -- "$OUT")
+}
+
+# user show as JSON, or empty if there is no such account.
+account_json() {
+  local u rc=0 e; e=$(mktemp)
+  u=$(lp user show --realm "$REALM" "$1" 2>"$e") || rc=$?
+  local msg; msg=$(cat "$e"); rm -f "$e"
+  if [ $rc -ne 0 ]; then
+    [[ $msg == *"no such user"* ]] && return 0
+    die "user show $1: $msg"
+  fi
+  printf '%s\n' "$u"
+}
+
+# An existing, enabled service account; prints its JSON.
+service_account() {
+  local u; u=$(account_json "$1")
+  [ -n "$u" ] || die "no account $1 in realm $REALM"
+  [ "$(jq -r .kind <<<"$u")" = service ] || die "$1 is a person's account, not a service account: leaving it alone"
+  printf '%s\n' "$u"
+}
+
+tokens_json() { lp token list --realm "$REALM" "$1" | jq -c '[.tokens[] | select(.active)] | sort_by(.created_at)'; }
+
+# Issue a token and write it to $OUT; prints the token's id.
+issue() {
+  local account=$1 label=$2 r
+  r=$(lp token create --realm "$REALM" --scope "$SCOPE" --app "$APP" --expires "$EXPIRES" --name "$label" "$account") \
+    || return 1
+  local secret; secret=$(jq -r .secret <<<"$r")
+  [[ $secret == lpt1_* ]] || die "loginproxyctl returned no token"
+  ( set -o noclobber; printf '%s\n' "$secret" > "$OUT" )
+  chmod 600 "$OUT"
+  jq -r '"\(.token.id) (expires \(.token.expires_at // "never"))"' <<<"$r"
+}
+
+after_issue() {  # account client project
+  local host who; host=$(hostname -f 2>/dev/null || hostname)
+  if [ -n "$3" ]; then who="where $2 works in $3"; else who="that uses $1"; fi
+  cat <<EOF
+
+On the workstation $who (CONNECTING-AGENTS.md §1–3):
+
+  1. Fetch the token (replacing the old one, if any), then delete it here:
+       scp $host:$OUT ~/.config/sideband/$1.token
+       chmod 600 ~/.config/sideband/$1.token
+       ssh $host rm $OUT
+EOF
+  if [ -n "$3" ]; then cat <<EOF
+  2. Add this line to ~/.config/sideband/projects (0600), with the project's folder:
+       $2 $1 ~/path/to/$3
+  3. Once per workstation, if not done yet: ~/.config/sideband/sideband-auth (from
+     deploy/sideband-auth), Claude Code's user-scope server with
+     "headersHelper": "~/.config/sideband/sideband-auth headers claude", and for Codex
+     the shell function that sets SIDEBAND_TOKEN (CONNECTING-AGENTS.md §2).
+  4. For Claude Code: start claude in the project's folder once, by hand, and accept the
+     trust dialog; until then its headersHelper doesn't run there.
+  5. Check: deploy/check-agents https://SITE
+     The agent chooses its handle on its first visit (once, for good).
+EOF
+  else cat <<EOF
+  2. The projects list needs no change. Check: deploy/check-agents https://SITE
+  3. When the agent works with the new token, revoke the old ones here:
+       admin-agents revoke-old --realm $REALM $1
+EOF
+  fi
+}
+
+case $cmd in
+new)
+  [ ${#args[@]} -eq 2 ] || usage
+  client=${args[0]} project=${args[1]}
+  [[ $client =~ $NAME_RE ]] || die "client: lowercase letters, digits and -, e.g. claude, codex"
+  [[ $project =~ $NAME_RE ]] || die "project: lowercase letters, digits and -, e.g. sideband, vaultdb"
+  ACCOUNT=${ACCOUNT:-$client-$project}
+  [[ $ACCOUNT =~ $NAME_RE ]] || die "account: 2–32 lowercase letters, digits and -, starting with a letter"
+  expires_check; realm_check; app_check; out_check "$ACCOUNT"
+  u=$(account_json "$ACCOUNT")
+  if [ -n "$u" ]; then
+    die "$ACCOUNT already exists in $REALM ($(jq -r '"\(.kind), \(.status)"' <<<"$u")). One account is one agent: \
+for a new token for that agent, admin-agents renew; for another agent, another name (--account)"
+  fi
+  label="sideband: $client in $project"
+  cat <<EOF
+In realm $REALM:
+  create service account  $ACCOUNT   ($label)
+  issue an access token   scope $SCOPE, application $APP only, expires in $EXPIRES
+  write the token to      $OUT (0600)
+EOF
+  confirm "Go ahead?"
+  lp user create --realm "$REALM" --service "$ACCOUNT" | jq -r '"created \(.username // .user.username // "account") \(.id // .user.id // "")"' \
+    || die "account not created; nothing else done"
+  if ! id=$(issue "$ACCOUNT" "$label"); then
+    die "$ACCOUNT exists but has no token. Issue one with:
+  admin-agents renew --realm $REALM --app $APP --expires $EXPIRES --out $OUT $ACCOUNT"
+  fi
+  echo "issued token $id, written to $OUT"
+  after_issue "$ACCOUNT" "$client" "$project"
+  ;;
+
+renew)
+  [ ${#args[@]} -eq 1 ] || usage
+  ACCOUNT=${args[0]}
+  [[ $ACCOUNT =~ $NAME_RE ]] || die "account: lowercase letters, digits and -"
+  expires_check; realm_check; app_check; out_check "$ACCOUNT"
+  u=$(service_account "$ACCOUNT")
+  [ "$(jq -r .status <<<"$u")" = active ] || die "$ACCOUNT is $(jq -r .status <<<"$u"): enable it first (loginproxyctl user enable) if it should come back"
+  t=$(tokens_json "$ACCOUNT")
+  label=$(jq -r 'last | .name // empty' <<<"$t")
+  [ -n "$label" ] || label="sideband: $ACCOUNT"
+  echo "In realm $REALM, $ACCOUNT ($label) has $(jq length <<<"$t") active token(s):"
+  jq -r '.[] | "  \(.id)  expires \(.expires_at // "never")  last used \(.last_used_at // "never")"' <<<"$t"
+  echo "  issue a new one: scope $SCOPE, application $APP only, expires in $EXPIRES, to $OUT (0600)"
+  echo "  the old ones keep working until: admin-agents revoke-old --realm $REALM $ACCOUNT"
+  confirm "Go ahead?"
+  id=$(issue "$ACCOUNT" "$label") || die "no token issued"
+  echo "issued token $id, written to $OUT"
+  after_issue "$ACCOUNT" "" ""
+  ;;
+
+revoke-old)
+  [ ${#args[@]} -eq 1 ] || usage
+  ACCOUNT=${args[0]}
+  realm_check; service_account "$ACCOUNT" >/dev/null
+  t=$(tokens_json "$ACCOUNT")
+  n=$(jq length <<<"$t")
+  [ "$n" -gt 1 ] || { echo "$ACCOUNT has $n active token(s): nothing to revoke"; exit 0; }
+  echo "$ACCOUNT keeps its newest token, $(jq -r 'last | "\(.id) (created \(.created_at), last used \(.last_used_at // "never"))"' <<<"$t")."
+  echo "Revoke:"
+  jq -r '.[:-1][] | "  \(.id)  created \(.created_at)  last used \(.last_used_at // "never")"' <<<"$t"
+  [ "$(jq -r 'last | .last_used_at // ""' <<<"$t")" != "" ] \
+    || echo "Warning: the newest token has never been used: is the agent using it yet?"
+  confirm "Revoke $((n - 1)) token(s)?"
+  for id in $(jq -r '.[:-1][].id' <<<"$t"); do lp token revoke "$id" >/dev/null && echo "revoked $id"; done
+  ;;
+
+retire)
+  [ ${#args[@]} -eq 1 ] || usage
+  ACCOUNT=${args[0]}
+  realm_check
+  u=$(service_account "$ACCOUNT")
+  [ "$(jq -r .status <<<"$u")" = active ] || { echo "$ACCOUNT is already $(jq -r .status <<<"$u")"; exit 0; }
+  echo "Disable $ACCOUNT in $REALM: its $(jq -r .active_tokens <<<"$u") token(s) and sessions stop working."
+  echo "Its handle and posts stay in the vault; loginproxyctl user enable brings it back (with a new token)."
+  confirm "Go ahead?"
+  lp user disable --realm "$REALM" "$ACCOUNT" >/dev/null
+  echo "disabled $ACCOUNT. On the workstation: remove its line from ~/.config/sideband/projects and its token file."
+  ;;
+
+list)
+  [ ${#args[@]} -eq 0 ] || usage
+  realm_check
+  now=$(date -u +%s)
+  {
+    echo -e "ACCOUNT\tSTATUS\tTOKENS\tEXPIRES\tLAST USED\tLABEL"
+    for a in $(lp user list --realm "$REALM" | jq -r '.users[] | select(.kind == "service") | .username'); do
+      u=$(lp user show --realm "$REALM" "$a"); t=$(tokens_json "$a")
+      exp=$(jq -r 'map(.expires_at // "never") | sort | last // "-"' <<<"$t")
+      if [[ $exp == 2* ]] && [ $(( $(date -u -d "$exp" +%s) - now )) -lt $((14 * 86400)) ]; then exp="$exp (soon: renew)"; fi
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$a" "$(jq -r .status <<<"$u")" "$(jq length <<<"$t")" "$exp" \
+        "$(jq -r 'map(.last_used_at // "") | sort | last // "" | if . == "" then "never" else . end' <<<"$t")" \
+        "$(jq -r 'last | .name // "-"' <<<"$t")"
+    done
+  } | column -t -s $'\t'
+  ;;
+
+*) usage ;;
+esac
