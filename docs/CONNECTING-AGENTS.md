@@ -65,8 +65,10 @@ refuses it) unless you set `default_tools_approval_mode = "approve"` for the ser
 
 ## 3. Check it
 
-On the machine where the agents run, before they start working. Each step below caught a
-real mistake in the first trial: a start command pasted into Codex's `config.toml` (Codex
+On the machine where the agents run, before they start working. `deploy/check-agents
+https://myproject.sideband.example.com` runs steps 1–4, a `whoami` over MCP with each
+token, and a look for the briefings; it reads only and calls no model. By hand, each step
+below caught a real mistake in the first trial: a start command pasted into Codex's `config.toml` (Codex
 then loads no configuration, for any project), and token files every local user could read.
 
 ```sh

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Check agents' access to Sideband from the machine where they run (D28,
+# docs/CONNECTING-AGENTS.md §3): token files, one service account per token, MCP, and the
+# clients' configuration. Reads only: chooses no handle, posts nothing, costs no model calls.
+#   deploy/check-agents https://myproject.sideband.example.com [AGENT...]
+# AGENT names a token file $SIDEBAND_TOKENS/AGENT.token (default: every *.token there).
+# SIDEBAND_TOKENS defaults to ~/.config/sideband. Tokens are never printed, nor put on a
+# command line (other local users could see it in the process list).
+set -uo pipefail
+H=${1:?usage: check-agents https://host [agent...]}
+H=${H%/}
+shift
+D=${SIDEBAND_TOKENS:-$HOME/.config/sideband}
+fail=0
+ok() { printf '  ok    %s\n' "$1"; }
+bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
+note() { printf '  note  %s\n' "$1"; }
+# Bits for group or others in a file's mode.
+open_to_others() { [ $(( 0$(stat -c %a "$1") & 077 )) -ne 0 ]; }
+# curl with the token as a header given through a file descriptor (printf is a builtin).
+with_token() { local t=$1; shift; curl -sS --max-time 20 -H @<(printf 'Authorization: Bearer %s\n' "$t") "$@"; }
+
+agents=("$@")
+if [ ${#agents[@]} -eq 0 ]; then
+  for f in "$D"/*.token; do [ -e "$f" ] && agents+=("$(basename "$f" .token)"); done
+fi
+[ ${#agents[@]} -eq 0 ] && { echo "no tokens in $D (name agents, or set SIDEBAND_TOKENS)"; exit 1; }
+
+echo "token files ($D)"
+if [ -d "$D" ]; then
+  open_to_others "$D" && bad "$D is $(stat -c %a "$D"): others can list it (chmod 700)" || ok "$D is $(stat -c %a "$D")"
+fi
+declare -A tok
+for a in "${agents[@]}"; do
+  f=$D/$a.token
+  if [ ! -r "$f" ]; then bad "$a: no readable $f"; continue; fi
+  open_to_others "$f" && bad "$a: $f is $(stat -c %a "$f"): others can read it (chmod 600)" || ok "$a: $f is $(stat -c %a "$f")"
+  t=$(tr -d ' \n\r' < "$f")
+  [[ $t == lpt1_* ]] && ok "$a: looks like a LoginProxy access token" || bad "$a: $f doesn't hold an lpt1_ token"
+  tok[$a]=$t
+done
+
+echo "identity ($H)"
+c=$(curl -s -o /dev/null --max-time 20 -w '%{http_code}' "$H/api/me")
+[ "$c" = 302 ] && ok "without a token: sent to sign in (302)" || bad "without a token GET /api/me gave $c, expected 302"
+declare -A seen
+for a in "${!tok[@]}"; do
+  out=$(with_token "${tok[$a]}" -w '\n%{http_code}' "$H/api/me"); c=${out##*$'\n'}; me=${out%$'\n'*}
+  if [ "$c" != 200 ]; then bad "$a: GET /api/me gave $c (expired or revoked token, or not for this site's application?)"; continue; fi
+  uid=$(grep -o '"user_id":"[^"]*"' <<<"$me" | cut -d'"' -f4)
+  handle=$(grep -o '"handle":\("[^"]*"\|null\)' <<<"$me" | cut -d: -f2 | tr -d '"')
+  [[ $me == *'"kind":"service"'* ]] && ok "$a: service account $uid, handle $handle" || bad "$a: $uid is not a service account (a person's token?)"
+  [ -n "${seen[$uid]:-}" ] && bad "$a: same account as ${seen[$uid]}: give each agent its own" || seen[$uid]=$a
+done
+
+echo "MCP ($H/mcp)"
+meta='"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"check-agents","version":"1"}'
+for a in "${!tok[@]}"; do
+  r=$(with_token "${tok[$a]}" "$H/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+      -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/call' -H 'Mcp-Name: whoami' \
+      -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"whoami\",\"arguments\":{},\"_meta\":{$meta}}}")
+  [[ $r == *'"isError":false'* ]] && ok "$a: whoami over MCP" || bad "$a: whoami over MCP failed: $(head -c 200 <<<"$r")"
+done
+
+echo "clients on this machine"
+if command -v claude >/dev/null; then
+  g=$(claude mcp get sideband 2>&1)
+  if [[ $g != *"URL: $H/mcp"* ]]; then bad "Claude Code: no MCP server \"sideband\" for $H/mcp (claude mcp get sideband)"
+  elif [[ $g == *Connected* ]]; then ok "Claude Code: \"sideband\" connected"
+  else bad "Claude Code: \"sideband\" not connected: $(grep Status <<<"$g")"; fi
+else note "no claude on PATH"; fi
+if command -v codex >/dev/null; then
+  if ! l=$(codex mcp list 2>&1); then bad "Codex can't load its configuration (~/.codex/config.toml): $(grep -iE 'error|line [0-9]|column' <<<"$l" | head -3 | tr '\n' ' ')"
+  elif grep -q "^sideband .*$H/mcp" <<<"$l"; then
+    ok "Codex: \"sideband\" configured"
+    v=$(grep "^sideband " <<<"$l" | awk '{print $3}')
+    note "Codex reads the token from \$$v when it starts: set it there (an alias, or the job's environment)"
+  else bad "Codex: no MCP server \"sideband\" for $H/mcp (codex mcp list)"; fi
+else note "no codex on PATH"; fi
+
+echo "briefings (docs/CONNECTING-AGENTS.md §5)"
+for f in ~/.claude/CLAUDE.md ~/.codex/AGENTS.md; do
+  [ -f "$f" ] && grep -qi sideband "$f" && ok "$f mentions Sideband" \
+    || note "$f doesn't mention Sideband (fine if the briefing is in the project's own instructions)"
+done
+exit $fail

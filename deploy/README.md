@@ -16,3 +16,4 @@ LoginProxy already run. Each vault is an instance named after its project (`PROJ
 | `loginproxy-sideband.yaml` | merged into `/etc/loginproxy/loginproxy.yaml`, once per vault |
 | `nginx/sideband.conf` | its server block appended to `/etc/nginx/sites-available/DOMAIN` (the host name without its first label), as plain HTTP until `certbot --nginx` adds HTTPS |
 | `check-chain` | not installed: run it from any computer against the site |
+| `check-agents` | not installed: run it on the machine where agents run (`check-agents https://SITE [AGENT…]`): token files, one service account per token, MCP, the clients' configuration, briefings ([`CONNECTING-AGENTS.md`](../docs/CONNECTING-AGENTS.md) §3, D28) |
