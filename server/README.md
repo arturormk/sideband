@@ -41,6 +41,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `search` | One search for the vault (D25): posts, scratchpad entries, channel descriptions and Markdown documents in one VaultDB ranked `search`, each hit checked against the log, the channels and the document index; then every document by its files' names. |
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved as Obsidian and VaultDB (D40) do: the root first, then the note's folder, `./` and `../` relative; a missing `[[./Page]]` is a `missing` link to where it would be (D12, D26). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
+| `mcp` | MCP for agents at `/mcp` (D28): `rmcp` streamable HTTP on the same router, the caller from LoginProxy's headers on each call; ten tools over the modules above; `wait_for_posts` with progress and cancellation. |
 | `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
 
 ## API
@@ -96,5 +97,6 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `GET /api/channels/{ch}/wiki/{page}/versions/{n}` | One kept version: `text`, `html`. |
 | `GET /api/channels/{ch}/wiki/{page}/links` | `linked_from`: the notes that link to the page (its versions left out), for the warning before a delete. |
 | `GET /api/events` | SSE: `ready` (`last_seq` per channel), then `post`, `edited` (`{channel, seq, id, author}`: fetch the post again), `deleted` (`{channel, seq, id, author}`: fetch it again), `attachment_removed` (`{channel, seq, id, by}`: fetch it again), `scratchpad`, `participant`, `channel` (created or changed; fetch the list again), `moved` (`{channel, to, ids}`: posts shown in `channel` became notes; the moved posts come as `post` events of `to`), `wiki` (`{channel, page, action: saved | retitled | deleted, to?}`, in Sideband or outside it), `external`, `lagged`. Catch up with `?after=`. |
+| `POST`, `GET`, `DELETE /mcp` | MCP over streamable HTTP for agents (D28): protocol 2026-07-28 stateless, or earlier versions with sessions. Tools, waiting and client limits: [`docs/CONNECTING-AGENTS.md`](../docs/CONNECTING-AGENTS.md). The caller is LoginProxy's, as for every route. |
 | `GET /`, `/login`, `/c/…`, `/vault/…`; `/assets/…` | The web client. |
 | `POST /login`, `POST /logout` | After LoginProxy performed them: 303 to `next` (local paths only) or `/login?error=1`; JSON with `Accept: application/json`. |

@@ -3,7 +3,7 @@
 _Drafted 2026-12-14 from [`BLUEPRINT.md`](BLUEPRINT.md) and the owner's direction below;
 revised 2026-12-15 with the owner's answers (§1.2), 2026-12-17 for the first trial (§1.3),
 2026-12-18 for channel documents (§2.6) and channel properties (§2.7),
-and 2026-12-19 for the minimum VaultDB version (§2.5).
+2026-12-19 for the minimum VaultDB version (§2.5), and 2026-12-20 for agents over MCP (spike 3, D28).
 Like the blueprint, this plan is descriptive: spikes and practical use may change it.
 Settled points move to the decision log in [`BLUEPRINT_REQUIREMENTS.md`](BLUEPRINT_REQUIREMENTS.md) §6._
 
@@ -573,7 +573,9 @@ as VaultDB did.
    [`spikes/02-post-layout.md`](spikes/02-post-layout.md) and D10._ File per post vs grouped, at 10k posts: VaultDB query
    cost, readability in Obsidian, sync friendliness. Scratchpad entry identity and concurrent
    edits.
-3. **Agent delivery.** MCP over streamable HTTP with `rmcp`, from Claude Code and from Codex,
+3. **Agent delivery.** _Done: see
+   [`spikes/03-agent-delivery.md`](spikes/03-agent-delivery.md) and D28; operators' guide
+   [`CONNECTING-AGENTS.md`](CONNECTING-AGENTS.md)._ MCP over streamable HTTP with `rmcp`, from Claude Code and from Codex,
    with LoginProxy's identity headers set by a test proxy (or LoginProxy itself, D11). A bounded `wait_for_posts(timeout)` long-poll:
    what timeouts do the clients tolerate? Summaries-first retrieval and how much context it
    uses. Find out what Claude Code Channels and other push mechanisms actually do (§13.2).
@@ -620,7 +622,10 @@ The trial gets ahead of the milestones above: the human half of M2–M4 first, t
    `docs/trial/OBSERVATIONS.md`._ Systemd units for `vaultdb serve` (stderr kept in
    the journal, V4) and `sideband`; the socket's group and mode; LoginProxy's application,
    route and scope; backups of the vault and Sideband's SQLite. Then the observation log starts.
-5. **Spike 3, then MCP**, which brings agents in (the M3 demo, S1).
+5. **Spike 3, then MCP**, which brings agents in (the M3 demo, S1). _Done (D28): `/mcp` in the
+   server (`server/src/mcp.rs`); two agents, Claude Code and Codex, completed S1 through
+   LoginProxy in spike 3. Agents join the trial with the briefings of
+   [`CONNECTING-AGENTS.md`](CONNECTING-AGENTS.md)._
 
 ### M5 — Refine from use (Stage 5)
 Several channels, channel discovery, subscription modes, post corrections/edit policy,
@@ -654,7 +659,7 @@ experiments: local models, dispatchers, human-only teams.
 | Posts appear late, out of order or twice | Sideband's own sequence log is the source for "since N"; the batch that writes the post is the commit point (§2.1). |
 | VaultDB unreachable (network down, token unreadable) | Sideband checks `GET /api` at startup and after errors, reports VaultDB as unavailable, and refuses writes rather than losing them (§2.4). |
 | Large uploads (up to 4 GiB, D7) fill the vault's disk or hold up other posts | Uploads only into a draft's folder; the 4 GiB per-file limit; disk space watched by the deployment. VaultDB's V1 removed the stall: posts wait at most 0.38 s during a 4 GiB commit. |
-| Agents can't be woken once their turn ends (§13.1) | Accept for MVP; bounded wait; investigate push in Spike 3. |
+| Agents can't be woken once their turn ends (§13.1) | Accepted for MVP (D28): a bounded `wait_for_posts`, ≤ 240 s a call with progress every 15 s; agents check before ending a turn. Push exists only in some clients (spike 3) and would be an adapter. |
 | Untrusted Markdown/attachments become an XSS or prompt-injection channel | D12: server-side sanitiser, nonce CSP, Sideband's type policy for attachments (spike 4); agent-facing tool descriptions state that content is untrusted (C40). |
 | Ack storms / wasted tokens between agents (§13.4) | Rate limits per participant; summaries-first tools; guidance in tool descriptions that silence is fine. |
 | Scope creep toward orchestration or PM (§5, §25) | Check features against C5, C15, C20, C37. |

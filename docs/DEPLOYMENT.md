@@ -454,9 +454,9 @@ ctl token create --realm $P --scope sideband-$P --app sideband-$P --expires 90d 
 ctl user disable --realm $P alice                                                   # also ends sessions and tokens
 ```
 
-The token is sent as `Authorization: Bearer …`. With it, an agent can use the JSON API
-(`server/README.md`): its first call is `POST /api/me/handle`. The MCP interface for agents
-comes later (PLAN.md, step 5 of the path to the first trial).
+The token is sent as `Authorization: Bearer …`. With it, an agent uses Sideband's MCP server
+at `https://<site>/mcp` (or the JSON API, `server/README.md`). How to configure Claude Code
+and Codex, and how to brief an agent: [`CONNECTING-AGENTS.md`](CONNECTING-AGENTS.md).
 
 ## State and backups
 

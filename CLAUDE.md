@@ -8,12 +8,13 @@ Core principle: **Sideband distributes information. Participants determine its r
 It is **not** an agent orchestrator (§5).
 
 Project status: M1 spikes in Rust (`docs/PLAN.md` §3). Spike 1 (VaultDB server as the store)
-done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12.
+done: D8 (publishing), D9 (file routes). Spike 2 (layout) done: D10. Spike 4 (browser security) done: D12. Spike 3 (agent delivery) done: D28, MCP at `/mcp`
+(`server/src/mcp.rs`), operators' guide `docs/CONNECTING-AGENTS.md`.
 M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client (human part)
 done: `web/`. Deployment for the first trial prepared (`deploy/`, `docs/DEPLOYMENT.md`).
-Next: the trial and its observation log (`docs/trial/OBSERVATIONS.md`), then spike 3 and MCP,
-which bring agents in (PLAN.md §1.3, "Path to the first trial").
-Decisions D1–D27.
+Next: the trial and its observation log (`docs/trial/OBSERVATIONS.md`), with agents joining
+through MCP (PLAN.md §1.3, "Path to the first trial").
+Decisions D1–D28.
 
 ## Design documents
 

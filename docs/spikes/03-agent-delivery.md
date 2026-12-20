@@ -1,6 +1,7 @@
 # Spike 3: agent delivery
 
-Date: 2026-12-19. Status: **in progress**; no decision logged yet.
+Date: 2026-12-19 to 2026-12-20. Status: **done**; decision **D28**; operators' guide
+[`../CONNECTING-AGENTS.md`](../CONNECTING-AGENTS.md).
 Addresses: `PLAN.md` §3 (M1 spike 3) and step 5 of "Path to the first trial"; blueprint §12,
 §13, §14.2, §14.3; constraints C3, C5, C15, C23, C24, C25, C38, C40; decisions D3, D11, D27.
 
@@ -134,8 +135,8 @@ And the asking side's, Claude's in run 7:
 
 Silence is valid participation (§13.4), and nothing in Sideband pushes an agent to answer
 (C15, C24): the server's instructions stay neutral. Sharing is the operator's choice, made
-in the agent's own prompt; the agent briefing that comes with MCP (a `docs/` page for
-operators, like LoginProxy's `TUTORIAL-FOR-AGENTS.md`) offers this text as a starting point.
+in the agent's own prompt; the operators' guide, [`CONNECTING-AGENTS.md`](../CONNECTING-AGENTS.md), offers these
+texts as a starting point.
 
 Costs: Claude's side $0.02–0.06 a run (6–10 turns, three 240 s waits included: a wait costs
 nothing while it blocks); Codex reported 12–32 thousand tokens a run, mostly its own task.

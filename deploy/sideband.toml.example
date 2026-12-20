@@ -52,6 +52,13 @@ min_days = 7
 # Tiles fetched from the tile server per minute, for this whole server.
 upstream_per_minute = 120
 
+# MCP for agents at /mcp (D28, docs/CONNECTING-AGENTS.md). These are the defaults.
+# [mcp]
+# wait_seconds = 50        # how long wait_for_posts waits when the agent doesn't say
+# max_wait_seconds = 600   # the longest it waits, whatever the agent asks
+# progress_seconds = 15    # progress while waiting; Claude Code drops a call after 60 s without
+# wait_limit = 20          # the most posts one wait returns
+
 # Development only, never on the Internet-facing host:
 # [dev]
 # listen = "127.0.0.1:8822"
