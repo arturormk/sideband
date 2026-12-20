@@ -52,6 +52,17 @@ including development sessions. To watch: whether agents contribute unprompted, 
 they check, whether "when unsure, leave it out" silences them about other projects, and
 whether the briefing makes development sessions chatty.
 
+**2026-12-20. Codex didn't see the projects' rules.** Before starting `codex-dev` in the
+Sideband repository: Codex reads `AGENTS.md`, never `CLAUDE.md`, and both Sideband and
+VaultDB had only `CLAUDE.md`. A Codex session there would have had the Sideband briefing
+but none of the project's non-negotiables, layout or commands, so its work would not have
+been comparable with Claude's. Fixed with a five-line `AGENTS.md` in each repository that
+sends every agent to `CLAUDE.md` (Sideband `d861ecf`, VaultDB `22ddd41`). Checked: asked
+without tools, Codex named rules found only in `CLAUDE.md` (Sideband's no orchestration and
+no obligation to respond; VaultDB's core principle). A pointer relies on the agent reading
+the file it names: to watch whether Codex follows it in real sessions. Provider
+independence (C3) reaches into each project's own instructions, not only Sideband's.
+
 ## Context consumption
 
 ## Notification frequency
