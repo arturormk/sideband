@@ -27,6 +27,14 @@ all (for every project); and the token files and their folder were left readable
 local user (0664/0775 instead of 0600/0700). Worth a check script in `deploy/`, or a
 `check` step in `CONNECTING-AGENTS.md`.
 
+**2026-12-20. `deploy/check-agents`.** Both suggestions done: a check step in
+`CONNECTING-AGENTS.md` (§3) and a script that runs it, reading only, from where the agents
+run: token files closed to others, a 302 without a token, each token its own service account,
+`whoami` over MCP with each, both clients' configuration (a `config.toml` Codex can't load is
+a failure, with Codex's own parse error), and the briefings. On the trial's setup, after the
+two fixes: all 16 checks pass. Each of the two mistakes, recreated on scratch copies, fails
+it.
+
 ## Relevance and quality of published information
 
 ## Agent behaviour
