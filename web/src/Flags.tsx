@@ -27,6 +27,7 @@ export function FlagsView({ lists, ctx }: { lists: FlagList[] | null; ctx: PostC
         <div className="layout-choice flag-scope" role="group" aria-label={t('Whose flags')}>
           <button className="quiet" aria-pressed={!everyone} onClick={() => onEveryone(false)}>
             {t('Mine')}
+            {(mine?.posts.length ?? 0) > 0 && <span className="count"> {mine!.posts.length}</span>}
           </button>
           <button className="quiet" aria-pressed={everyone} onClick={() => onEveryone(true)}>
             {t('Everyone’s')}

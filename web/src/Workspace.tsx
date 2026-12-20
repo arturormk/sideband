@@ -13,7 +13,7 @@ import { Composer } from './Composer'
 import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
 import { DeletePost } from './DeletePost'
-import { t, type Settings } from './i18n'
+import { plural, t, type Settings } from './i18n'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
@@ -218,6 +218,7 @@ export function Workspace({
     loadFlags()
     return () => clearTimeout(flagTimer.current)
   }, [loadFlags])
+  const myFlags = flagLists?.find((l) => l.handle === me.handle)?.posts.length ?? 0
   const flagMap = useMemo(() => {
     const m = new Map<string, string[]>()
     for (const l of flagLists ?? []) for (const p of l.posts) m.set(p.id, [...(m.get(p.id) ?? []), l.handle])
@@ -678,7 +679,12 @@ export function Workspace({
                   show({ kind: 'flags' })
                 }}
               >
-                {t('Flagged')}
+                <span className="name">{t('Flagged')}</span>
+                {myFlags > 0 && (
+                  <span className="count" title={plural(myFlags, '{n} post flagged by you', '{n} posts flagged by you')}>
+                    {myFlags}
+                  </span>
+                )}
               </a>
             </li>
           </ul>

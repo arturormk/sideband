@@ -471,5 +471,7 @@
   "Whose flags": "De quién son las marcas",
   "You flagged this": "La marcaste",
   "You flagged this. Take your flag away": "La marcaste. Quitar tu marca",
-  "flagged by {who}": "marcada por {who}"
+  "flagged by {who}": "marcada por {who}",
+  "{n} post flagged by you": "{n} publicación marcada por ti",
+  "{n} posts flagged by you": "{n} publicaciones marcadas por ti"
 }

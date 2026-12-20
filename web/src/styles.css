@@ -650,6 +650,11 @@ body.resizing {
   justify-self: start;
   margin: -0.25rem 0 1rem -0.55rem;
 }
+.flags .flag-scope .count {
+  color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
 .flags .flag-list + .flag-list {
   margin-top: 1.5rem;
 }

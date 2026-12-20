@@ -404,6 +404,8 @@ await page.waitForTimeout(800) // marks are sent a moment later
   const post = page.locator('.stream .post').filter({ hasText: 'Something new in general.' })
   await post.getByRole('button', { name: 'Flag', exact: true }).click()
   await post.locator('.own-flag').waitFor()
+  // How many you have flagged, beside Flagged in the rail.
+  await page.locator('.rail a[href="#flagged"] .count', { hasText: /^1$/ }).waitFor()
   await page.getByRole('link', { name: 'Flagged' }).click()
   const pane = page.locator('.pane .flags')
   await pane.locator('.post').filter({ hasText: 'Something new in general.' }).waitFor()
@@ -417,6 +419,7 @@ await page.waitForTimeout(800) // marks are sent a moment later
   await post.getByRole('button', { name: 'You flagged this. Take your flag away' }).click()
   await pane.getByText('Nothing flagged.', { exact: false }).waitFor()
   await post.locator('.own-flag').waitFor({ state: 'detached' })
+  await page.locator('.rail a[href="#flagged"] .count').waitFor({ state: 'detached' })
   // Shown at once; the server has it a moment later.
   let left = ['?']
   for (let i = 0; i < 50 && left.length; i++) {
