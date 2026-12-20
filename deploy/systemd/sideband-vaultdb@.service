@@ -3,6 +3,8 @@
 # Sideband is its only client (D1): never a route in NGINX or LoginProxy.
 # VaultDB prints crash recovery ("finished N and undid M interrupted change(s)") on stderr:
 # it lands in the journal (V4).
+# `vaultdb` is a bare name: systemd looks in /usr/local/bin (built from source) before
+# /usr/bin (VaultDB's .deb or .rpm). Keep only one of the two, or the older copy may win.
 
 [Unit]
 Description=VaultDB serving Sideband's vault %i
@@ -12,7 +14,7 @@ After=network.target
 User=sideband
 Group=sideband
 EnvironmentFile=/etc/sideband/%i.env
-ExecStart=/usr/local/bin/vaultdb -C /srv/sideband/%i serve --port ${VAULTDB_PORT}
+ExecStart=vaultdb -C /srv/sideband/%i serve --port ${VAULTDB_PORT}
 Restart=on-failure
 RestartSec=2s
 UMask=0077

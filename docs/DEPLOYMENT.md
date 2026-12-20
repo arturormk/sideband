@@ -86,7 +86,8 @@ Shared by every vault:
 
 | Path | What | Owner, mode |
 |---|---|---|
-| `/usr/local/bin/{sideband,vaultdb,sideband-backup,sideband-purge}` | programs | root, 0755 |
+| `/usr/local/bin/{sideband,sideband-backup,sideband-purge}` | programs | root, 0755 |
+| `/usr/bin/vaultdb` (package) or `/usr/local/bin/vaultdb` (from source) | VaultDB | root, 0755 |
 | `/usr/local/share/sideband/web/` | the web client | root, 0755 |
 | `/etc/sideband/` | configuration of every vault | root:sideband, 0750 |
 | `/etc/systemd/system/{sideband@,sideband-vaultdb@,sideband-backup@}.*` | unit templates | root, 0644 |
@@ -118,12 +119,20 @@ Sideband needs VaultDB **1.1.0-rc1 or later** within 1.x (`vaultdb --version`): 
 start with an older one, which lacks relative wiki links and leaves deleted text in its index.
 Copy them, together with `deploy/`, to the server if you built elsewhere.
 
+Instead of building VaultDB, you can install its package: VaultDB 1.1.0 and later publish
+`.deb` and `.rpm` packages for x86_64 and arm64 (glibc 2.34 or newer: Debian 12, Ubuntu 22.04,
+RHEL 9, Fedora) on its [releases page](https://github.com/arturormk/vaultdb/releases). Check
+them against the release's `SHA256SUMS`. They install `/usr/bin/vaultdb` and nothing else
+that Sideband uses (no unit, user or vault). Skip the VaultDB build line above, and leave
+`vaultdb` out of the `install` command below.
+
 ### 2. Install the programs and templates
 
 Once per server, after creating the `sideband` user (above):
 
 ```sh
-install -m 0755 target/release/sideband ../vaultdb/target/release/vaultdb deploy/sideband-backup deploy/sideband-purge /usr/local/bin/
+install -m 0755 target/release/sideband deploy/sideband-backup deploy/sideband-purge /usr/local/bin/
+install -m 0755 ../vaultdb/target/release/vaultdb /usr/local/bin/   # unless installed from its package
 install -d /usr/local/share/sideband && rm -rf /usr/local/share/sideband/web
 cp -r web/dist /usr/local/share/sideband/web
 install -d -m 0750 -o root -g sideband /etc/sideband
@@ -133,6 +142,10 @@ systemctl daemon-reload
 ```
 
 The templates take the project name as their instance (`%i`), and derive every path from it.
+`sideband-vaultdb@` runs `vaultdb` by bare name, which systemd finds in `/usr/local/bin` first
+and then in `/usr/bin`, so one unit serves both ways of installing VaultDB. Keep only one copy:
+when you switch to the package, remove `/usr/local/bin/vaultdb`, or the older binary there
+still wins (Sideband's version check at startup refuses one older than it needs).
 systemd creates `/run/sideband/<project>` and `/var/lib/sideband/<project>` with the right
 modes when an instance starts.
 
