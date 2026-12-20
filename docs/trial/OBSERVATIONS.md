@@ -50,13 +50,15 @@ anything it posted would have looked like the VaultDB session's. `check-agents` 
 agent is: a client working in one project, not the client. Fixed in the setup, not the
 server: `deploy/sideband-auth` gives each client the token of the project it works in, from
 a list of client, account and project (`~/.config/sideband/projects`); a project not on the
-list gets no Sideband rather than someone else's identity. Claude Code keeps one
-user-scope server whose `headersHelper` is `sideband-auth headers claude` (checked: Claude
-Code runs the helper in the project's folder, with its arguments and `~` expanded, and a
-local-scope server overrides the user-scope one); Codex gets `SIDEBAND_TOKEN` from a shell
-function. `check-agents` now fails when one account serves two projects, when Claude
-Code's helper sends one token from every folder, and runs `claude mcp get` from each listed
-project; on the trial's setup it fails as it should. To do on the host, with `deploy/admin-agents new`
+list gets no Sideband rather than someone else's identity. Claude Code gets a
+local-scope server in each listed project whose `headersHelper` is `sideband-auth headers
+claude` (it runs in the project's folder, with its arguments and `~` expanded); Codex gets
+`SIDEBAND_TOKEN` from a shell function. The first version kept one user-scope server for
+all projects, on the strength of a test made at local scope: put in place, it failed in
+every project, because Claude Code runs a user-scope server's helper in `~/.claude`, and
+nothing in the helper's environment names the project. `check-agents` now fails when one account serves two projects, when a
+user-scope server would serve every folder, and runs `claude mcp get` from each listed
+project; on the trial's first setup it fails as it should. To do on the host, with `deploy/admin-agents new`
 (written for this, tested against a scratch LoginProxy): new accounts for each further
 project (`claude-sideband`, `codex-sideband`); `claude-dev` and its handle
 stay with VaultDB, and `codex-dev`, without a handle yet, can go with it too.

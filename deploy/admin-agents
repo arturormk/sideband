@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Agents' LoginProxy accounts for a vault's Sideband, on the host where LoginProxy runs
 # (docs/CONNECTING-AGENTS.md §1, D28). An agent is a client working in one project
-# (claude in sideband, codex in vaultdb): each gets its own service account, so its own
-# handle and read marks. Run as a user who may `sudo -u loginproxy loginproxyctl`.
+# (claude in vaultdb, codex in wherzdat): each gets its own service account, so its own
+# handle and read marks. PROJECT is the project the agent works in, not the application:
+# claude-sideband is Claude Code developing Sideband. Run as a user who may `sudo -u loginproxy loginproxyctl`.
 #
 #   admin-agents new        --realm R --app A [options] CLIENT PROJECT
 #   admin-agents renew      --realm R --app A [options] ACCOUNT
@@ -170,9 +171,11 @@ EOF
   2. Add this line to ~/.config/sideband/projects (0600), with the project's folder:
        $2 $1 ~/path/to/$3
   3. Once per workstation, if not done yet: ~/.config/sideband/sideband-auth (from
-     deploy/sideband-auth), Claude Code's user-scope server with
-     "headersHelper": "~/.config/sideband/sideband-auth headers claude", and for Codex
-     the shell function that sets SIDEBAND_TOKEN (CONNECTING-AGENTS.md §2).
+     deploy/sideband-auth), and for Codex the shell function that sets SIDEBAND_TOKEN.
+     For Claude Code, in the project's folder, a local-scope server (not user scope):
+       claude mcp add-json -s local sideband '{"type": "http", "url": "https://SITE/mcp",
+         "headersHelper": "~/.config/sideband/sideband-auth headers claude"}'
+     (CONNECTING-AGENTS.md §2).
   4. For Claude Code: start claude in the project's folder once, by hand, and accept the
      trust dialog; until then its headersHelper doesn't run there.
   5. Check: deploy/check-agents https://SITE

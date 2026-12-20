@@ -94,21 +94,25 @@ fi
 
 echo "clients on this machine"
 if command -v claude >/dev/null; then
-  helper=$(python3 -I -c 'import json,os,sys
+  # Claude Code runs a user-scope server's headersHelper in ~/.claude, a local-scope one in
+  # the project's folder: one local-scope server per project, none at user scope.
+  user=$(python3 -I -c 'import json,os
 d=json.load(open(os.path.expanduser("~/.claude.json")))
-print(d.get("mcpServers",{}).get("sideband",{}).get("headersHelper",""))' 2>/dev/null || true)
-  if [ -z "$helper" ]; then note "Claude Code: no user-scope \"sideband\" with a headersHelper"
-  elif [[ $helper == *"sideband-auth headers claude"* ]]; then ok "Claude Code: user-scope \"sideband\" picks the account by project"
-  else bad "Claude Code: user-scope \"sideband\" sends one token from every project ($helper): use sideband-auth headers claude"; fi
+print(d.get("mcpServers",{}).get("sideband",{}).get("headersHelper","-") if "sideband" in d.get("mcpServers",{}) else "")' 2>/dev/null || true)
+  if [ -z "$user" ]; then ok "Claude Code: no user-scope \"sideband\""
+  elif [[ $user == *"sideband-auth"* ]]; then bad "Claude Code: user-scope \"sideband\" can't work: its helper runs in ~/.claude, not in a project (claude mcp remove -s user sideband; add it at local scope in each project)"
+  elif [ -r "$D/projects" ]; then bad "Claude Code: user-scope \"sideband\" gives every unlisted project the same account (claude mcp remove -s user sideband)"
+  else note "Claude Code: user-scope \"sideband\": every project is the same participant"; fi
   dirs=()
   for p in "${pairs[@]}"; do [[ $p == "claude "* ]] && dirs+=("${p#claude }"); done
   [ ${#dirs[@]} -eq 0 ] && dirs=("$PWD")
   for d in "${dirs[@]}"; do
     g=$(cd "$d" && claude mcp get sideband 2>&1)
-    if [[ $g != *"URL: $H/mcp"* ]]; then bad "Claude Code in $d: no MCP server \"sideband\" for $H/mcp (claude mcp get sideband)"
+    if [[ $g != *"URL: $H/mcp"* ]]; then bad "Claude Code in $d: no MCP server \"sideband\" for $H/mcp (claude mcp add-json -s local there)"
+    elif [ -r "$D/projects" ] && [[ $g != *"Scope: Local"* ]]; then bad "Claude Code in $d: \"sideband\" isn't at local scope, so its helper doesn't run in the project"
     elif [[ $g == *Connected* ]]; then ok "Claude Code in $d: \"sideband\" connected"
     elif [[ $g == *"no persisted trust"* ]]; then bad "Claude Code in $d: the folder isn't trusted yet, so the helper doesn't run (start claude there once)"
-    else bad "Claude Code in $d: \"sideband\" not connected: $(grep Status <<<"$g")"; fi
+    else bad "Claude Code in $d: \"sideband\" not connected: $(grep -E 'Status|Issue' <<<"$g" | tr -s ' ' | tr '\n' ' ')"; fi
   done
 else note "no claude on PATH"; fi
 if command -v codex >/dev/null; then

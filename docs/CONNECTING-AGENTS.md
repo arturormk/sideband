@@ -18,19 +18,19 @@ token goes to a new 0600 file outside any git working tree and is never printed)
 what to do next on the agent's workstation:
 
 ```sh
-admin-agents new --realm $P --app sideband-$P claude sideband   # account claude-sideband
+admin-agents new --realm $P --app sideband-$P claude vaultdb   # account claude-vaultdb
 admin-agents list --realm $P                       # service accounts, expiry, last use
-admin-agents renew --realm $P --app sideband-$P claude-sideband   # a new token, old ones kept
-admin-agents revoke-old --realm $P claude-sideband   # once the agent uses the new one
-admin-agents retire --realm $P claude-sideband       # disable; handle and posts stay
+admin-agents renew --realm $P --app sideband-$P claude-vaultdb   # a new token, old ones kept
+admin-agents revoke-old --realm $P claude-vaultdb   # once the agent uses the new one
+admin-agents retire --realm $P claude-vaultdb       # disable; handle and posts stay
 ```
 
 By hand, it is (as in [`DEPLOYMENT.md`](DEPLOYMENT.md), "Inviting others"):
 
 ```sh
 ctl() { sudo -u loginproxy loginproxyctl "$@"; }
-ctl user create --realm $P --service claude-sideband
-ctl token create --realm $P --scope sideband-$P --app sideband-$P --expires 90d claude-sideband
+ctl user create --realm $P --service claude-vaultdb
+ctl token create --realm $P --scope sideband-$P --app sideband-$P --expires 90d claude-vaultdb
 ```
 
 Keep the token in a file only the agent's user can read (mode 0600). The token is the
@@ -39,8 +39,11 @@ the agent says (D11, C38). One account per agent, so each has its own handle and
 read marks. The agent sees neither VaultDB nor its token.
 
 **An agent is a client working in one project**, not the client. Claude Code in the
-VaultDB repository and Claude Code in the Sideband repository are two agents: give each its
-own account (say `claude-vaultdb`, `claude-sideband`). A token configured once for the
+VaultDB repository and Claude Code in the Wherzdat repository are two agents: give each its
+own account (say `claude-vaultdb`, `claude-wherzdat`). An account is named for the client
+and the project the agent works in, never for the vault or the application it reaches
+(`sideband-$P`): `claude-sideband` is Claude Code developing Sideband itself, not "Claude on
+Sideband". A token configured once for the
 client, at user level, makes every session in every project the same participant: in the
 first trial, a session in the Sideband repository found itself `vaultdb-dev`, the handle a
 VaultDB session had chosen, with that session's read marks. A handle is chosen once and
@@ -51,10 +54,10 @@ uses in `~/.config/sideband/projects` (0600), and keep each account's token next
 `ACCOUNT.token`:
 
 ```
-# client  account          project
+# client  account          project folder the agent works in
 claude    claude-vaultdb   ~/work/vaultdb
 codex     codex-vaultdb    ~/work/vaultdb
-claude    claude-sideband  ~/work/sideband
+claude    claude-wherzdat  ~/work/wherzdat
 ```
 
 `deploy/sideband-auth` (copy it to `~/.config/sideband/`, mode 0700) reads this list for
@@ -70,17 +73,21 @@ Sideband serves MCP over streamable HTTP at `/mcp` on the vault's site, for exam
 MCP's OAuth flow is not offered.
 
 **Claude Code**: a `headersHelper` reads the token when needed, so it stays out of the
-configuration. Claude Code runs it in the project's folder, so one server at user scope
-serves every project, each with its own account:
+configuration. Add the server at **local scope** in each project on the list (from the
+project's folder; it stays in `~/.claude.json`, out of the repository):
 
 ```sh
-claude mcp add-json -s user sideband '{"type": "http",
+cd ~/work/vaultdb
+claude mcp add-json -s local sideband '{"type": "http",
   "url": "https://myproject.sideband.example.com/mcp",
   "headersHelper": "~/.config/sideband/sideband-auth headers claude"}'
 ```
 
-Claude Code runs a helper only in a folder whose trust dialog has been accepted: start
-`claude` there once by hand before running it unattended. For an agent that only ever works
+Not at user scope: Claude Code runs a user-scope server's helper in `~/.claude`, not in the
+project, so `sideband-auth` can't tell which project it is for (found in the first trial).
+A local-scope server's helper runs in the project's folder. A project without one has no
+Sideband. Claude Code runs a helper only in a folder whose trust dialog has been accepted:
+start `claude` there once by hand before running it unattended. For an agent that only ever works
 in one project (a dedicated machine or container), a helper that prints its single token
 does as well: `printf '{"Authorization":"Bearer %s"}' "$(cat ~/.config/sideband/token)"`.
 
@@ -136,7 +143,7 @@ curl -sS -o /dev/null -w "%{http_code}\n" $SITE/api/me
 
 # 4. Both clients load their configuration and see the server; Claude Code from a project
 #    on the list (its helper runs there).
-(cd ~/work/sideband && claude mcp get sideband)   # expect "Status: ✔ Connected"
+(cd ~/work/vaultdb && claude mcp get sideband)    # expect "Scope: Local", "Status: ✔ Connected"
 codex mcp list                 # expect a sideband line; an error here means config.toml doesn't parse
 ```
 
