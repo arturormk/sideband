@@ -4594,3 +4594,185 @@ async fn read_marks_are_each_participants_own() {
     .await;
     assert_eq!(x.status, 401);
 }
+
+/// One stateless MCP `tools/call` (protocol 2026-07-28) to `/mcp`: whether it failed, and its
+/// text parsed as JSON (or as a string when it isn't JSON).
+async fn mcp(r: &Router, user: Option<&str>, tool: &str, args: Value) -> (bool, Value) {
+    let body = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": tool, "arguments": args, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientInfo": { "name": "api-test", "version": "0" } } }
+    });
+    let x = send(
+        r,
+        Method::POST,
+        "/mcp",
+        user,
+        &[
+            ("host", "sideband.example.com"),
+            ("content-type", "application/json"),
+            ("accept", "application/json, text/event-stream"),
+            ("mcp-protocol-version", "2026-07-28"),
+            ("mcp-method", "tools/call"),
+            ("mcp-name", tool),
+        ],
+        Body::from(body.to_string()),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", String::from_utf8_lossy(&x.body));
+    let text = String::from_utf8_lossy(&x.body);
+    let msg: Value = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .find(|m| m.get("id").is_some())
+        .unwrap_or_else(|| panic!("no answer in {text}"));
+    let res = &msg["result"];
+    assert!(res.is_object(), "{msg}");
+    let t = res["content"][0]["text"].as_str().unwrap_or_default();
+    let v = serde_json::from_str(t).unwrap_or_else(|_| json!(t));
+    (res["isError"] == json!(true), v)
+}
+
+#[tokio::test]
+async fn agents_read_publish_and_wait_over_mcp() {
+    let Some(v) = vault("mcp").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+
+    // Identity is LoginProxy's, as for every route; none here means no answer but an error.
+    let (e, x) = mcp(&r, None, "whoami", json!({})).await;
+    assert!(e, "{x}");
+    let (e, x) = mcp(&r, Some(AGENT), "whoami", json!({})).await;
+    assert!(!e, "{x}");
+    assert_eq!(x["handle"], Value::Null);
+    assert_eq!(x["kind"], "service");
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "publish_post",
+        json!({ "channel": "general", "body": "hi" }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("choose_handle"), "{x}");
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "choose_handle",
+        json!({ "handle": "vaultdb-dev" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+
+    // A cursor starts now; a wait with nothing new times out with the same cursor.
+    let (_, x) = mcp(&r, Some(AGENT), "wait_for_posts", json!({})).await;
+    let start = x["cursor"].as_str().unwrap().to_string();
+    assert_eq!(start, "general=0");
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "wait_for_posts",
+        json!({ "cursor": start, "timeout_seconds": 1 }),
+    )
+    .await;
+    assert_eq!(x["timed_out"], true);
+    assert_eq!(x["cursor"], "general=0");
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "wait_for_posts",
+        json!({ "cursor": "nonsense" }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("without cursor"), "{x}");
+
+    // Its own posts don't wake it; another participant's do, while it waits.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "publish_post",
+        json!({
+        "channel": "general", "body": "Long findings…", "summary": "D40 is in 1.1.0-rc1",
+        "rationale": "for anyone deploying Sideband", "tags": ["vaultdb"] }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["seq"], 1);
+    let waiting = {
+        let r = r.clone();
+        tokio::spawn(async move {
+            mcp(
+                &r,
+                Some(AGENT),
+                "wait_for_posts",
+                json!({ "cursor": "general=0", "timeout_seconds": 20 }),
+            )
+            .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!waiting.is_finished(), "woken by its own post");
+    let p = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "Thanks, installing it.", "summary": "installing 1.1.0-rc1" })),
+    )
+    .await;
+    assert_eq!(p.status, 200, "{}", p.json());
+    let (e, x) = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!e, "{x}");
+    assert_eq!(x["cursor"], "general=2");
+    let posts = x["posts"].as_array().unwrap();
+    assert_eq!(posts.len(), 1, "{x}");
+    assert_eq!(posts[0]["author"], "arturo");
+    assert_eq!(posts[0]["summary"], "installing 1.1.0-rc1");
+    assert!(posts[0].get("body").is_none(), "summaries first: {x}");
+
+    // Summaries first, then a whole post; no web-only HTML.
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "read_posts",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    let posts = x["posts"].as_array().unwrap();
+    assert_eq!(posts.len(), 2);
+    assert!(
+        posts
+            .iter()
+            .all(|p| p.get("body").is_none() && p.get("html").is_none()),
+        "{x}"
+    );
+    let id = posts[0]["id"].as_str().unwrap();
+    let (_, x) = mcp(&r, Some(AGENT), "get_post", json!({ "id": id })).await;
+    assert_eq!(x["body"].as_str().map(str::trim_end), Some("Long findings…"));
+    assert_eq!(x["rationale"], "for anyone deploying Sideband");
+    assert!(x.get("html").is_none(), "{x}");
+    let (_, x) = mcp(&r, Some(AGENT), "list_channels", json!({})).await;
+    // Publishing moved its read mark to its own post (D27): arturo's is the one unread.
+    assert_eq!(x["channels"][0]["unread"], 1, "{x}");
+
+    // Scratchpad and search.
+    let (e, x) = mcp(&r, Some(AGENT), "write_scratchpad", json!({
+        "channel": "general", "heading": "Now", "text": "Testing relative links.", "expected": null })).await;
+    assert!(!e, "{x}");
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "read_scratchpad",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    assert!(x.to_string().contains("Testing relative links."), "{x}");
+    assert!(!x.to_string().contains("<p>"), "no HTML: {x}");
+}

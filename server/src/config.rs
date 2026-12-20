@@ -15,6 +15,9 @@ pub struct Config {
     /// Channel maps (D23).
     #[serde(default)]
     pub maps: MapsConfig,
+    /// MCP for agents (spike 3).
+    #[serde(default)]
+    pub mcp: McpConfig,
     /// Development only: also listen on loopback TCP, with every request given this identity.
     #[serde(default)]
     pub dev: Option<DevConfig>,
@@ -168,6 +171,32 @@ impl Default for Limits {
             tiles_per_minute: 600,
             wiki_edits_per_minute: 30,
             reads_per_minute: 120,
+        }
+    }
+}
+
+/// MCP for agents at `/mcp` (spike 3).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct McpConfig {
+    /// How long `wait_for_posts` waits when the agent doesn't say, in seconds.
+    pub wait_seconds: u32,
+    /// The longest `wait_for_posts` waits, whatever the agent asks.
+    pub max_wait_seconds: u32,
+    /// While waiting, a progress notification this often (seconds), to clients that ask for
+    /// progress; 0: none.
+    pub progress_seconds: u32,
+    /// The most posts one `wait_for_posts` returns (`more` says when others wait).
+    pub wait_limit: usize,
+}
+
+impl Default for McpConfig {
+    fn default() -> Self {
+        McpConfig {
+            wait_seconds: 50,
+            max_wait_seconds: 600,
+            progress_seconds: 15,
+            wait_limit: 20,
         }
     }
 }

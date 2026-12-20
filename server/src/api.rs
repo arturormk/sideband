@@ -105,6 +105,7 @@ pub fn router(app: Shared) -> Router {
                 .delete(uploads::tus_item)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route_service("/mcp", crate::mcp::service(app.clone()))
         .route("/", get(web::index))
         .route("/login", get(web::index).post(web::login))
         .route("/logout", post(web::logout))
