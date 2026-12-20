@@ -225,19 +225,31 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
         }
         "profile" => {
             let gone = app.people.write().unwrap().remove_path(old.unwrap_or(path));
+            let had_flags = gone.as_ref().map(|p| p.flags.clone()).unwrap_or_default();
             if kind != "deleted"
                 && let Some(n) = app.db.read_note(path).await?
                 && let Some(p) = person_from(path, &n["properties"])
             {
                 let handle = p.handle.clone();
+                let flags_changed = p.flags != had_flags;
                 if !app.people.write().unwrap().add(p) {
                     tracing::warn!(
                         "{path}: handle or user already taken by another profile; ignored"
                     );
                 }
+                if flags_changed {
+                    app.emit(Event::Flags {
+                        handle: handle.clone(),
+                    });
+                }
                 app.emit(Event::Participant { handle });
             } else if let Some(p) = gone {
                 tracing::warn!("{path}: profile of {} {kind} outside Sideband", p.handle);
+                if !p.flags.is_empty() {
+                    app.emit(Event::Flags {
+                        handle: p.handle.clone(),
+                    });
+                }
                 app.emit(Event::Participant { handle: p.handle });
             }
         }

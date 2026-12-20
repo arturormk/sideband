@@ -86,6 +86,11 @@ pub enum Event {
     Participant {
         handle: String,
     },
+    /// `handle` flagged a post or took a flag away (D32), in Sideband or in the vault: fetch
+    /// the flags again.
+    Flags {
+        handle: String,
+    },
     /// Posts (`ids`) moved from `channel` to `to`; each left a note in its old place. The new
     /// places come as `post` events of `to`.
     Moved {

@@ -22,6 +22,7 @@ export type PaneView =
   | { kind: 'versions'; post: PostT }
   | { kind: 'new-channel' }
   | { kind: 'settings' }
+  | { kind: 'flags' }
 
 /** What the last tab holds: anything opened, as opposed to the channel's own tabs. */
 export type ItemView = Exclude<PaneView, { kind: 'scratchpad' } | { kind: 'channel' } | { kind: 'wiki' }>

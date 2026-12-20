@@ -35,6 +35,8 @@ pub struct Person {
     pub language: Option<String>,
     /// Their own folders and names for channels (D24).
     pub channel_layout: Layout,
+    /// The posts they have flagged, by id, the newest last (D32).
+    pub flags: Vec<String>,
 }
 
 pub const THEMES: &[&str] = &["system", "light", "dark"];
@@ -125,6 +127,13 @@ pub fn person_from(path: &str, props: &Value) -> Option<Person> {
                 tracing::warn!("{path}: {}: {p}; left out", layout::PROPERTY);
             }
             l
+        },
+        flags: {
+            let (f, problems) = crate::flags::parse(&props[crate::flags::PROPERTY]);
+            for p in problems {
+                tracing::warn!("{path}: {}: {p}; left out", crate::flags::PROPERTY);
+            }
+            f
         },
     })
 }
@@ -218,6 +227,7 @@ pub async fn choose_handle(app: &App, caller: &Caller, handle: &str) -> Result<P
         theme: None,
         language: None,
         channel_layout: Layout::default(),
+        flags: vec![],
     };
     app.people.write().unwrap().add(p.clone());
     app.files.write().unwrap().insert(path);

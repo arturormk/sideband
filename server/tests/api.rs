@@ -5356,3 +5356,152 @@ async fn agents_read_and_edit_the_wiki_over_mcp() {
     assert_eq!(x["deleted"], json!(["Hours"]), "{x}");
     assert_eq!(x["pages"][0]["name"], "Home", "{x}");
 }
+
+#[tokio::test]
+async fn flags_are_each_participants_own_and_seen_by_all() {
+    let Some(v) = vault("flags").await else {
+        return;
+    };
+    let (app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let a = publish_to(&r, "general").await;
+    let b = publish_to(&r, "general").await;
+    let flag = |user: &'static str, post: String, flagged: bool| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::POST,
+                "/api/me/flags",
+                Some(user),
+                Some(json!({ "post": post, "flagged": flagged })),
+            )
+            .await
+        }
+    };
+    let flagged_by = |id: String| {
+        let r = r.clone();
+        async move {
+            call(
+                &r,
+                Method::GET,
+                &format!("/api/posts/{id}"),
+                Some(ARTURO),
+                None,
+            )
+            .await
+            .json()["flagged_by"]
+                .clone()
+        }
+    };
+
+    // Each flags for themselves; the newest flag last, and flagging twice changes nothing.
+    let x = flag(ARTURO, a.clone(), true).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let x = flag(ARTURO, b.clone(), true).await;
+    assert_eq!(x.json(), json!({ "flags": [a, b] }));
+    let x = flag(ARTURO, a.clone(), true).await;
+    assert_eq!(x.json(), json!({ "flags": [a, b] }));
+    assert_eq!(flag(AGENT, b.clone(), true).await.status, 200);
+    let me = call(&r, Method::GET, "/api/me", Some(ARTURO), None)
+        .await
+        .json();
+    assert_eq!(me["flags"], json!([a, b]));
+
+    // Everyone sees who flagged a post, and everyone's flags, newest first.
+    assert_eq!(flagged_by(a.clone()).await, json!(["arturo"]));
+    assert_eq!(flagged_by(b.clone()).await, json!(["arturo", "builder"]));
+    let l = call(&r, Method::GET, "/api/flags", Some(AGENT), None)
+        .await
+        .json();
+    let people = l["participants"].as_array().unwrap();
+    assert_eq!(people.len(), 2);
+    assert_eq!(people[0]["handle"], "arturo");
+    let ids: Vec<&str> = people[0]["posts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, vec![b.as_str(), a.as_str()]);
+    let l = call(
+        &r,
+        Method::GET,
+        "/api/flags?handle=builder",
+        Some(ARTURO),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(l["participants"][0]["posts"][0]["id"], json!(b));
+
+    // In the profile, readable with Sideband stopped (C29).
+    let n = app
+        .db
+        .call("read_note", json!({ "path": "Participants/arturo.md" }))
+        .await
+        .unwrap();
+    let content = n["content"].as_str().unwrap();
+    assert!(
+        content.contains("flags:") && content.contains(&a),
+        "{content}"
+    );
+
+    // Taken away: nothing recorded; the last one gone, so is the property.
+    let x = flag(ARTURO, a.clone(), false).await;
+    assert_eq!(x.json(), json!({ "flags": [b] }));
+    assert_eq!(flagged_by(a.clone()).await, json!([]));
+    flag(ARTURO, b.clone(), false).await;
+    let n = app
+        .db
+        .call("read_note", json!({ "path": "Participants/arturo.md" }))
+        .await
+        .unwrap();
+    assert!(!n["content"].as_str().unwrap().contains("flags"));
+
+    // Refused: not a post id, no such post, no handle, no identity.
+    let x = flag(ARTURO, "nope".into(), true).await;
+    assert_eq!(x.status, 400);
+    let x = flag(ARTURO, "01JF0000000000000000000000".into(), true).await;
+    assert_eq!(x.status, 404);
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/me/flags",
+        None,
+        Some(json!({ "post": a, "flagged": true })),
+    )
+    .await;
+    assert_eq!(x.status, 401);
+
+    // Over MCP: the same flags, and posts say who flagged them.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "flag_post",
+        json!({ "post": a, "flagged": true }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["flags"], json!([b, a]));
+    let (e, x) = mcp(
+        &r,
+        Some(ARTURO),
+        "list_flags",
+        json!({ "handle": "builder" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["participants"][0]["posts"][0]["id"], json!(a));
+    assert_eq!(
+        x["participants"][0]["posts"][0]["flagged_by"],
+        json!(["builder"])
+    );
+    assert!(
+        x["participants"][0]["posts"][0]["excerpt"].is_string(),
+        "{x}"
+    );
+    let (_, x) = mcp(&r, Some(ARTURO), "get_post", json!({ "id": b })).await;
+    assert_eq!(x["flagged_by"], json!(["builder"]));
+}

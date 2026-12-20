@@ -2,8 +2,9 @@
 // of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, its wiki,
 // and whatever was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
+import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type FlagList, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
 import { Documents } from './Documents'
+import { FlagsView } from './Flags'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
 import { ChannelTree, OwnPlace, type Naming } from './ChannelTree'
@@ -198,6 +199,31 @@ export function Workspace({
   )
   useEffect(() => () => clearTimeout(sendTimer.current), [])
 
+  // Flags (D32): everyone's, with their posts, for the Flagged tab and for saying who flagged a
+  // post. Loaded again a moment after someone's flags change (here, elsewhere, or in the
+  // vault), a few changes at once.
+  const [flagLists, setFlagLists] = useState<FlagList[] | null>(null)
+  const flagTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const loadFlags = useCallback((soon = false) => {
+    clearTimeout(flagTimer.current)
+    const run = () =>
+      api
+        .flags('full')
+        .then((r) => setFlagLists(r.participants))
+        .catch(() => {})
+    if (soon) flagTimer.current = setTimeout(run, 300)
+    else run()
+  }, [])
+  useEffect(() => {
+    loadFlags()
+    return () => clearTimeout(flagTimer.current)
+  }, [loadFlags])
+  const flagMap = useMemo(() => {
+    const m = new Map<string, string[]>()
+    for (const l of flagLists ?? []) for (const p of l.posts) m.set(p.id, [...(m.get(p.id) ?? []), l.handle])
+    return m
+  }, [flagLists])
+
   // Your own folders and names for channels (D24), as last saved; changes show at once and are
   // saved one after another, each against the one before.
   const [layout, setLayout] = useState<ChannelLayout>(me.channel_layout ?? EMPTY)
@@ -376,6 +402,7 @@ export function Workspace({
       case 'edited':
       case 'deleted':
       case 'attachment_removed':
+        if (flagMap.has(e.id)) loadFlags(true)
         api
           .post(e.id)
           .then(showEdited)
@@ -384,6 +411,9 @@ export function Workspace({
       case 'scratchpad':
         if (e.channel === channel) setPadVersion((v) => v + 1)
         setAllPadsVersion((v) => v + 1)
+        break
+      case 'flags':
+        loadFlags(true)
         break
       case 'participant':
         api.participants().then((r) => setPeople(r.participants)).catch(() => {})
@@ -402,6 +432,7 @@ export function Workspace({
         }
         break
       case 'moved':
+        if (e.ids.some((id) => flagMap.has(id))) loadFlags(true)
         // The old places now hold notes; the new ones come as post events.
         if (e.channel === channel || e.to === channel) stream.current?.reload()
         recent.current?.refresh()
@@ -464,6 +495,21 @@ export function Workspace({
         .catch((e: ApiError) => setProblem(e.message))
     },
     versions: (p: PostT) => show({ kind: 'versions', post: p }),
+    flaggedBy: (p: PostT) => (flagLists ? (flagMap.get(p.id) ?? []) : (p.flagged_by ?? [])),
+    // Shown at once; the server's list follows (its participant event loads it again).
+    flag: (p: PostT, flagged: boolean) => {
+      setFlagLists((ls) => {
+        if (!ls) return ls
+        const own = ls.find((l) => l.handle === me.handle) ?? { handle: me.handle, kind: me.kind, posts: [] }
+        const posts = own.posts.filter((x) => x.id !== p.id)
+        const next = { ...own, posts: flagged ? [p, ...posts] : posts }
+        return ls.some((l) => l.handle === me.handle) ? ls.map((l) => (l.handle === me.handle ? next : l)) : [...ls, next]
+      })
+      api.flag(p.id, flagged).catch((e: ApiError) => {
+        setProblem(e.message)
+        loadFlags()
+      })
+    },
   }
   const recentCtx = { ...ctx, openChannel: (name: string) => go(channelUrl(name)) }
   // A search result opens where it lives: a post or document in the pane, an entry or a
@@ -620,6 +666,19 @@ export function Workspace({
                 }}
               >
                 {t('Search')}
+              </a>
+            </li>
+            <li>
+              <a
+                href="#flagged"
+                className="recent-link"
+                aria-current={itemShown('flags') ? 'page' : undefined}
+                onClick={(e) => {
+                  e.preventDefault()
+                  show({ kind: 'flags' })
+                }}
+              >
+                {t('Flagged')}
               </a>
             </li>
           </ul>
@@ -950,6 +1009,7 @@ export function Workspace({
               {item.kind === 'profile' && <ProfileView handle={item.handle} open={open} />}
               {item.kind === 'post' && <PostView key={`${item.id}-${edits}`} id={item.id} ctx={ctx} />}
               {item.kind === 'versions' && <VersionsView post={item.post} open={open} />}
+              {item.kind === 'flags' && <FlagsView lists={flagLists} ctx={{ ...recentCtx, postById: () => undefined }} />}
               {item.kind === 'settings' && (
                 <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
               )}
@@ -1015,6 +1075,8 @@ function paneIcon(v: ItemView): IconName {
       return 'plus'
     case 'settings':
       return 'settings'
+    case 'flags':
+      return 'flag'
   }
 }
 
@@ -1041,5 +1103,7 @@ function paneTitle(v: ItemView): string {
       return t('Earlier versions')
     case 'settings':
       return t('Settings')
+    case 'flags':
+      return t('Flagged')
   }
 }

@@ -12,6 +12,7 @@ pub mod deletions;
 pub mod documents;
 pub mod edits;
 pub mod files;
+pub mod flags;
 pub mod follow;
 pub mod identity;
 pub mod layout;

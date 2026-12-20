@@ -398,6 +398,35 @@ await page.waitForTimeout(800) // marks are sent a moment later
   if (l.read.general !== g.last_seq) problems.push(`general should be read to ${g.last_seq}, not ${l.read.general}`)
 }
 
+// Flags (D32): you flag a post for yourself; it shows as your flag at its corner and in the
+// Flagged tab. Someone else's flag is a quiet note, live; taking yours away empties your list.
+{
+  const post = page.locator('.stream .post').filter({ hasText: 'Something new in general.' })
+  await post.getByRole('button', { name: 'Flag', exact: true }).click()
+  await post.locator('.own-flag').waitFor()
+  await page.getByRole('link', { name: 'Flagged' }).click()
+  const pane = page.locator('.pane .flags')
+  await pane.locator('.post').filter({ hasText: 'Something new in general.' }).waitFor()
+  const id = (await post.getAttribute('id')).replace(/^post-/, '')
+  await asAgent(AGENT, 'POST', '/api/me/flags', { post: id, flagged: true })
+  await post.locator('.flagged-by', { hasText: 'flagged by claude-dev' }).waitFor({ timeout: 5000 })
+  await pane.getByRole('button', { name: 'Everyone’s' }).click()
+  await pane.locator('.flag-list h3', { hasText: 'claude-dev' }).waitFor()
+  await step('17a-flags')
+  await pane.getByRole('button', { name: 'Mine' }).click()
+  await post.getByRole('button', { name: 'You flagged this. Take your flag away' }).click()
+  await pane.getByText('Nothing flagged.', { exact: false }).waitFor()
+  await post.locator('.own-flag').waitFor({ state: 'detached' })
+  // Shown at once; the server has it a moment later.
+  let left = ['?']
+  for (let i = 0; i < 50 && left.length; i++) {
+    left = (await (await fetch(`${BASE}/api/me`)).json()).flags
+    if (left.length) await page.waitForTimeout(100)
+  }
+  if (left.length) problems.push(`no flags should be left, not ${left}`)
+  await asAgent(AGENT, 'POST', '/api/me/flags', { post: id, flagged: false })
+}
+
 // Search: posts, scratchpad entries and Markdown documents by their words, ranked together;
 // files of any kind by their names; a file deleted for good is not hits.
 await page.getByRole('link', { name: 'Search', exact: true }).click()
@@ -458,7 +487,11 @@ await page.getByLabel('Name shown to you').fill('(2024) Design')
 await page.locator('.own-name').getByRole('button', { name: 'Save' }).click()
 await page.locator('.channel-head h1', { hasText: '(2024) Design' }).waitFor()
 await page.locator('.channel-head .real-name', { hasText: 'design-review' }).waitFor()
+// Saved before the next step: the rail shows the move at once, and a drag started while it
+// is still settling picks up what was there a moment before.
+const layoutSaved = page.waitForResponse((r) => r.url().endsWith('/api/me/channel-layout') && r.request().method() === 'PUT')
 await page.locator('.own-place').getByLabel('Folder').selectOption('2024')
+await layoutSaved
 await folder2024.getByRole('link', { name: /^\(2024\) Design/ }).waitFor()
 // Dragged into the folder; a subfolder; then the folder removed: what was in it moves up.
 await page.locator('.rail').getByRole('link', { name: /^general/ }).dragTo(folder2024.locator('.folder-row'))

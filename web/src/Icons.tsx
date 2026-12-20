@@ -131,6 +131,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M4.5 18h.01" />
     </>
   ),
+  flag: (
+    <>
+      <path d="M5 21V4" />
+      <path d="M5 4h11l-2 4 2 4H5" />
+    </>
+  ),
   plus: (
     <>
       <path d="M12 5v14" />

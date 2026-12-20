@@ -627,6 +627,36 @@ body.resizing {
   font-size: 0.875rem;
   font-weight: 600;
 }
+/* Flags (D32): yours a filled flag at the post's corner, a dog-ear you can take away;
+   others' a quiet note. */
+.post .flagged-by {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.post .own-flag {
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  padding: 0.1rem 0.2rem;
+  color: var(--ink);
+}
+.post .own-flag svg {
+  fill: currentColor;
+}
+.post footer button[aria-pressed='true'] {
+  color: var(--ink);
+}
+.flags .flag-scope {
+  justify-self: start;
+  margin: -0.25rem 0 1rem -0.55rem;
+}
+.flags .flag-list + .flag-list {
+  margin-top: 1.5rem;
+}
+.flags .flag-list h3 {
+  margin: 0 0 0.5rem;
+  font-size: 0.9375rem;
+}
 
 /* Rationale, summary, long form: three steps down in emphasis order. */
 .rationale {
@@ -1296,7 +1326,8 @@ button.edited {
   gap: 1rem;
   align-content: start;
 }
-.reader header {
+/* The reader's own header, not the headers of posts inside it. */
+.reader > header {
   display: grid;
   gap: 0.25rem;
 }
@@ -1305,7 +1336,7 @@ button.edited {
   font-weight: 800;
   overflow-wrap: anywhere;
 }
-.reader header p {
+.reader > header p {
   display: flex;
   gap: 1rem;
   overflow-wrap: anywhere;

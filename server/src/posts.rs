@@ -718,6 +718,17 @@ pub(crate) async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResu
             }
         }
     }
+    // Who has flagged each (D32): from the profiles, as they are now.
+    let flagged: std::collections::HashMap<String, Vec<String>> = {
+        let dir = app.people.read().unwrap();
+        let mut m: std::collections::HashMap<String, Vec<String>> = Default::default();
+        for p in dir.all() {
+            for f in &p.flags {
+                m.entry(f.clone()).or_default().push(p.handle.clone());
+            }
+        }
+        m
+    };
     let c = app.post_cache.lock().unwrap();
     Ok(entries
         .iter()
@@ -747,6 +758,7 @@ pub(crate) async fn load(app: &App, entries: &[LogEntry], full: bool) -> ApiResu
                             }
                         }
                     }
+                    v["flagged_by"] = json!(flagged.get(&e.id).cloned().unwrap_or_default());
                     if !full {
                         let o = v.as_object_mut().unwrap();
                         o.remove("body");

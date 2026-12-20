@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Kind, Post as PostT } from './api'
 import { Html, type Opener } from './Html'
+import { Icon } from './Icons'
 import { plural, t } from './i18n'
 import { go } from './route'
 import { full, when } from './time'
@@ -25,6 +26,10 @@ export interface PostContext {
   edit?: (p: PostT) => void
   /** Show a post's earlier versions. */
   versions?: (p: PostT) => void
+  /** Who has flagged a post (D32), by handle. */
+  flaggedBy?: (p: PostT) => string[]
+  /** Flag a post for yourself, or take your flag away. */
+  flag?: (p: PostT, flagged: boolean) => void
 }
 
 export function Author({ handle, kind, onOpen }: { handle: string; kind?: Kind; onOpen: () => void }) {
@@ -125,6 +130,10 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
   const [open, setOpen] = useState(!hasSummary)
   const parent = p.reply_to ? ctx.postById(p.reply_to) : undefined
   const mentionsMe = p.mentions.includes(ctx.me)
+  // Flags (D32): yours shows as a flag you can take away; others' as a quiet note.
+  const flaggers = ctx.flaggedBy ? ctx.flaggedBy(p) : (p.flagged_by ?? [])
+  const flaggedByMe = flaggers.includes(ctx.me)
+  const others = flaggers.filter((h) => h !== ctx.me)
   return (
     <article
       className={`post${mentionsMe ? ' mentions-me' : ''}${highlighted ? ' highlighted' : ''}`}
@@ -168,6 +177,22 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               </span>
             ))}
           {mentionsMe && <span className="mention-note">{t('mentions you')}</span>}
+          {others.length > 0 && <span className="flagged-by">{t('flagged by {who}', { who: others.join(', ') })}</span>}
+          {flaggedByMe &&
+            (ctx.flag ? (
+              <button
+                className="quiet own-flag"
+                aria-label={t('You flagged this. Take your flag away')}
+                title={t('You flagged this. Take your flag away')}
+                onClick={() => ctx.flag!(p, false)}
+              >
+                <Icon name="flag" />
+              </button>
+            ) : (
+              <span className="own-flag" role="img" aria-label={t('You flagged this')} title={t('You flagged this')}>
+                <Icon name="flag" />
+              </span>
+            ))}
           {p.moved_from && (
             <span className="moved-from" title={p.moved_from.at ? full(p.moved_from.at) : undefined}>
               {t('moved from {channel} by {who}', { channel: p.moved_from.channel, who: p.moved_from.by })}
@@ -211,6 +236,11 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           <button className="quiet" onClick={() => ctx.reply(p)}>
             {t('Reply')}
           </button>
+          {ctx.flag && (
+            <button className="quiet" aria-pressed={flaggedByMe} onClick={() => ctx.flag!(p, !flaggedByMe)}>
+              {flaggedByMe ? t('Remove flag') : t('Flag')}
+            </button>
+          )}
           {ctx.edit && p.author === ctx.me && (
             <button className="quiet" onClick={() => ctx.edit!(p)}>
               {t('Edit')}

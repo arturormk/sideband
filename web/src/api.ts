@@ -13,6 +13,8 @@ export interface Me {
   settings: Settings | null
   /** Their own folders and names for channels (D24); null until a handle is chosen. */
   channel_layout: ChannelLayout | null
+  /** The posts they have flagged (D32), newest last; null until a handle is chosen. */
+  flags?: string[] | null
 }
 
 /** How a participant files and names a channel for themselves (D24). */
@@ -212,6 +214,16 @@ export interface Post {
   deleted?: string | null
   /** When it was deleted for good: its text, earlier versions and attachments are gone. */
   erased?: string | null
+  /** Who has flagged it for themselves (D32), by handle. */
+  flagged_by?: string[]
+}
+
+/** One participant's flagged posts, newest flag first (D32). A post no longer in the vault
+ * comes as its id with `missing`. */
+export interface FlagList {
+  handle: string
+  kind: Kind
+  posts: (Post | { id: string; missing: true })[]
 }
 
 export interface PostEdit {
@@ -425,6 +437,9 @@ export const api = {
     return request<{ channels: Channel[]; maps: Maps; read: ReadMarks }>('GET', `/api/channels${s ? `?${s}` : ''}`)
   },
   /** Read up to these seqs (D27); marks only move forward. Answers with all your marks. */
+  flag: (post: string, flagged: boolean) => request<{ flags: string[] }>('POST', '/api/me/flags', { post, flagged }),
+  flags: (detail: 'summary' | 'full' = 'summary') =>
+    request<{ participants: FlagList[] }>('GET', `/api/flags?detail=${detail}`),
   markRead: (channels: ReadMarks) => request<{ read: ReadMarks }>('POST', '/api/me/read', { channels }),
   channel: (ch: string) => request<Channel>('GET', `/api/channels/${enc(ch)}`),
   createChannel: (name: string, topic: string, description: string) =>

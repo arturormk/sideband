@@ -21,8 +21,8 @@ use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
 use crate::{
-    channels, documents, files, names, participants, posts, scratchpad, search, tiles, uploads,
-    web, wiki,
+    channels, documents, files, flags, names, participants, posts, scratchpad, search, tiles,
+    uploads, web, wiki,
 };
 
 pub fn router(app: Shared) -> Router {
@@ -33,6 +33,8 @@ pub fn router(app: Shared) -> Router {
         .route("/api/me/settings", put(set_settings))
         .route("/api/me/channel-layout", put(set_layout))
         .route("/api/me/read", post(mark_read))
+        .route("/api/me/flags", post(set_flag))
+        .route("/api/flags", get(list_flags))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
         .route("/api/channels", get(list_channels).post(create_channel))
@@ -145,8 +147,25 @@ async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
         "handle": p.as_ref().map(|p| p.handle.clone()),
         "joined": p.as_ref().map(|p| p.joined.clone()),
         "settings": p.as_ref().map(|p| p.settings()),
-        "channel_layout": p.map(|p| p.channel_layout.to_value()),
+        "channel_layout": p.as_ref().map(|p| p.channel_layout.to_value()),
+        "flags": p.map(|p| p.flags),
     }))
+}
+
+async fn set_flag(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<flags::FlagInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(flags::set(&app, &m, i).await?))
+}
+
+async fn list_flags(
+    State(app): State<Shared>,
+    _c: Caller,
+    Query(q): Query<flags::ListQuery>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(flags::list(&app, q).await?))
 }
 
 async fn set_settings(

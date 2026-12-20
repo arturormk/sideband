@@ -112,6 +112,7 @@ fn slim_post(p: &Value, body: bool) -> Value {
         "deleted",
         "moved",
         "moved_from",
+        "flagged_by",
     ] {
         keep(k);
     }
@@ -191,6 +192,20 @@ pub struct ReadPostsArgs {
 pub struct PostIdArgs {
     /// The post's id, as listed.
     pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct FlagArgs {
+    /// The post's id, as listed.
+    pub post: String,
+    /// true: flag it for yourself; false: take your flag away.
+    pub flagged: bool,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct ListFlagsArgs {
+    /// Only this participant's flags. Without it: everyone's who has any.
+    pub handle: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -606,6 +621,86 @@ impl SidebandMcp {
         self.caller(&ctx)?;
         let p = posts::get(&self.app, &a.id).await.map_err(err)?;
         text(slim_post(&p, true))
+    }
+
+    #[tool(
+        description = "Flag a post for yourself, like dog-earing a page: it needs your \
+                       attention. Take the flag away when it no longer does. Your flags are \
+                       yours only and visible to everyone (a post lists who flagged it); a \
+                       flag asks nothing of anyone and records nothing when taken away.",
+        annotations(
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn flag_post(
+        &self,
+        Parameters(a): Parameters<FlagArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("flag_post", &ctx, &a.post);
+        let m = self.member(&ctx)?;
+        let v = crate::flags::set(
+            &self.app,
+            &m,
+            crate::flags::FlagInput {
+                post: a.post,
+                flagged: a.flagged,
+            },
+        )
+        .await
+        .map_err(err)?;
+        text(v)
+    }
+
+    #[tool(
+        description = "Flagged posts, newest flag first, as summaries: your own with your \
+                       handle, someone else's with theirs, or everyone's.",
+        annotations(read_only_hint = true, open_world_hint = false)
+    )]
+    async fn list_flags(
+        &self,
+        Parameters(a): Parameters<ListFlagsArgs>,
+        ctx: RequestContext<RoleServer>,
+    ) -> Result<String, String> {
+        self.log("list_flags", &ctx, a.handle.as_deref().unwrap_or(""));
+        self.caller(&ctx)?;
+        let v = crate::flags::list(
+            &self.app,
+            crate::flags::ListQuery {
+                handle: a.handle,
+                // Bodies too: a post without a summary is listed with an excerpt.
+                detail: Some("full".into()),
+            },
+        )
+        .await
+        .map_err(err)?;
+        let people: Vec<Value> = v["participants"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|p| {
+                        let posts: Vec<Value> = p["posts"]
+                            .as_array()
+                            .map(|x| {
+                                x.iter()
+                                    .map(|q| {
+                                        if q["missing"] == json!(true) {
+                                            q.clone()
+                                        } else {
+                                            slim_post(q, false)
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        json!({ "handle": p["handle"], "posts": posts })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        text(json!({ "participants": people }))
     }
 
     #[tool(
