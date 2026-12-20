@@ -9,6 +9,7 @@ cargo build --release -p sideband
 sideband check --config sideband.toml     # parse the configuration, reach VaultDB
 sideband serve --config sideband.toml
 sideband rename-channel --config sideband.toml OLD NEW [--dry-run]   # server stopped (D16)
+sideband rename-handle --config sideband.toml OLD NEW [--dry-run]    # server stopped (D31)
 sideband refile --config sideband.toml [--dry-run]   # server stopped: old Documents/Versions folders (D18)
 cargo test -p sideband                    # integration tests need `vaultdb` on PATH (or VAULTDB=)
 ```
@@ -30,6 +31,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `tiles` | Map tiles for channel maps (D23): fetched from the configured tile server with an identifying User-Agent, cached on disk outside the vault, revalidated, served stale when the tile server fails; the cache trimmed hourly. |
 | `snapshot` | A channel's map as a picture in the vault (D23): `Channels/<name>/map.png`, drawn from cached tiles by one background worker when the view changes, removed with the map. |
 | `rename` | Renaming a channel offline (`sideband rename-channel`, D16): VaultDB `move_note` of its folder, the properties naming it in `batch`es, the state in one transaction; repeatable, own writes recorded. |
+| `rename_handle` | Renaming a participant's handle offline (`sideband rename-handle`, D31): VaultDB `move_note` of its profile (which keeps `renamed_from`), its post and scratchpad files and removed-entry folders, then the properties and wiki history lines naming it in `batch`es, the state in one transaction; repeatable, own writes recorded. |
 | `edits` | Editing a post, by its author only: the text and details, at the revision seen; the earlier file kept as `Versions/<YYYY-MM>/<id>/v<n>.md`, linked from the post's `versions` (D17, D18). |
 | `refile` | `sideband refile`, offline: attachment and version folders filed under channels before D18 moved to `Attachments/` and `Versions/`, one VaultDB `move_note` each (links rewritten); repeatable, own writes recorded. |
 | `removals` | Deleting a post's attachment for good, by any participant: the file deleted permanently, its link removed from the post and its earlier versions, `removed_attachments` (who and when) added; one `batch` (D19). |

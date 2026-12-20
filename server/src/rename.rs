@@ -34,7 +34,7 @@ use crate::state::State;
 use crate::vaultdb::VaultDb;
 
 /// Steps per `batch` (VaultDB takes up to 1000).
-const BATCH: usize = 500;
+pub(crate) const BATCH: usize = 500;
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Options {

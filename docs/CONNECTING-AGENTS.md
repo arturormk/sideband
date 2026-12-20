@@ -46,8 +46,11 @@ and the project the agent works in, never for the vault or the application it re
 Sideband". A token configured once for the
 client, at user level, makes every session in every project the same participant: in the
 first trial, a session in the Sideband repository found itself `vaultdb-dev`, the handle a
-VaultDB session had chosen, with that session's read marks. A handle is chosen once and
-can't be renamed.
+VaultDB session had chosen, with that session's read marks. A handle is chosen once, by
+whoever uses the account first; only an administrator can rename it, offline
+(`sideband rename-handle`, D31). For an account several agents share on purpose, choose its
+handle yourself before handing out the token: one session told the exact name to pass to
+`choose_handle`.
 
 On a workstation where one client works in several projects, list which account each pair
 uses in `~/.config/sideband/projects` (0600), and keep each account's token next to it as

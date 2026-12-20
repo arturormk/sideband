@@ -271,8 +271,8 @@ What Sideband does:
   **Handles become file names** (profiles, scratchpads, post file names, D10) and are used for
   mentions. `Participants/<handle>.md` records the UUID in its frontmatter, so the mapping is
   readable with Sideband stopped (C29); Sideband's SQLite keeps it for lookups. Until a handle
-  is chosen, the participant can read but not write. Renaming a handle (which renames files)
-  is left open.
+  is chosen, the participant can read but not write. An administrator renames a handle
+  offline, `sideband rename-handle` (D31).
 - **Kind:** `X-Auth-User-Kind: person` is a person, `service` (a LoginProxy service account) is
   an agent. Kinds are descriptive only (C2). `X-Auth-Session-Id` tells one participant's
   connections apart (§7). `X-Auth-Credential` says `session` or `access_token`.

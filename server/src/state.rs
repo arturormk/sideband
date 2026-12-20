@@ -663,6 +663,54 @@ impl State {
         Ok([posts, drafts, files, uploads])
     }
 
+    // --- renaming a handle (offline, D31) -----------------------------------
+
+    /// Paths in the sequence log ending in `suffix` (a post's file named by its author).
+    pub fn log_paths_ending(&self, suffix: &str) -> anyhow::Result<Vec<String>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT path FROM posts
+             WHERE length(path) > length(?1) AND substr(path, -length(?1)) = ?1
+             ORDER BY path",
+        )?;
+        let rows = st.query_map([suffix], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Drafts started by `author`.
+    pub fn drafts_by(&self, author: &str) -> anyhow::Result<i64> {
+        Ok(self.c().query_row(
+            "SELECT COUNT(*) FROM drafts WHERE author = ?1",
+            [author],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// A handle renamed in Sideband's state: the log's paths (`moved`: old path → new) and
+    /// drafts' authors. One transaction. Returns [log rows, drafts] changed.
+    pub fn rename_handle(
+        &self,
+        old: &str,
+        new: &str,
+        moved: &[(String, String)],
+    ) -> anyhow::Result<[usize; 2]> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        let mut posts = 0;
+        for (from, to) in moved {
+            posts += tx.execute(
+                "UPDATE posts SET path = ?2 WHERE path = ?1",
+                params![from, to],
+            )?;
+        }
+        let drafts = tx.execute(
+            "UPDATE drafts SET author = ?2 WHERE author = ?1",
+            params![old, new],
+        )?;
+        tx.commit()?;
+        Ok([posts, drafts])
+    }
+
     /// A folder of attachments moved (`sideband refile`, D18): `old_prefix` → `new_prefix` at
     /// the start of draft files' and uploads' paths. One transaction. Returns the rows changed.
     pub fn refile(&self, old_prefix: &str, new_prefix: &str) -> anyhow::Result<[usize; 2]> {

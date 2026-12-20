@@ -23,6 +23,7 @@ pub mod posts;
 pub mod refile;
 pub mod removals;
 pub mod rename;
+pub mod rename_handle;
 pub mod render;
 pub mod scratchpad;
 pub mod search;

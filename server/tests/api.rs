@@ -2531,6 +2531,243 @@ async fn channels_are_renamed_offline() {
 }
 
 #[tokio::test]
+async fn handles_are_renamed_offline() {
+    let Some(v) = vault("rename-handle").await else {
+        return;
+    };
+    // A server whose follower doesn't run: its changes are followed after the rename.
+    let (app, _cursor) = sideband::start(config(&v, "state.sqlite")).await.unwrap();
+    let r = sideband::api::router(app.clone());
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let ok = |x: &Resp| assert!(x.status == 200, "{}", x.json());
+    // The agent makes a channel, posts in it (edited once), is mentioned in a reply, keeps a
+    // scratchpad with a removed entry, saves a wiki page and moves Arturo's post.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(AGENT),
+        Some(json!({ "name": "builds", "topic": "Builds" })),
+    )
+    .await;
+    ok(&x);
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(AGENT),
+        Some(json!({ "body": "Build 1 is green." })),
+    )
+    .await;
+    ok(&x);
+    let mine = x.json()["id"].as_str().unwrap().to_string();
+    let rev = call(
+        &r,
+        Method::GET,
+        &format!("/api/posts/{mine}"),
+        Some(AGENT),
+        None,
+    )
+    .await
+    .json()["revision"]
+        .clone();
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{mine}"),
+        Some(AGENT),
+        Some(json!({ "revision": rev, "body": "Build 1 is green, really." })),
+    )
+    .await;
+    ok(&x);
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "Thanks, @builder.", "reply_to": mine, "mentions": ["builder"] })),
+    )
+    .await;
+    ok(&x);
+    let reply = x.json()["id"].as_str().unwrap().to_string();
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(ARTURO),
+        Some(json!({ "body": "About builds." })),
+    )
+    .await;
+    ok(&x);
+    let moved = x.json()["id"].as_str().unwrap().to_string();
+    let x = call(
+        &r,
+        Method::POST,
+        &format!("/api/posts/{moved}/move"),
+        Some(AGENT),
+        Some(json!({ "to": "builds" })),
+    )
+    .await;
+    ok(&x);
+    let pad = "/api/channels/general/scratchpad";
+    for (h, t) in [("Now", "build 2"), ("Old", "build 0")] {
+        let x = call(
+            &r,
+            Method::PUT,
+            pad,
+            Some(AGENT),
+            Some(json!({ "heading": h, "text": t })),
+        )
+        .await;
+        ok(&x);
+    }
+    let x = call(
+        &r,
+        Method::DELETE,
+        pad,
+        Some(AGENT),
+        Some(json!({ "heading": "Old", "history": "keep" })),
+    )
+    .await;
+    ok(&x);
+    let x = call(
+        &r,
+        Method::PUT,
+        &wiki_url("Builds", ""),
+        Some(AGENT),
+        Some(json!({ "text": "How we build.", "revision": null })),
+    )
+    .await;
+    ok(&x);
+    // A note of someone else's linking to the agent's profile.
+    app.db
+        .write(
+            "create_note",
+            json!({ "path": "Notes/Who.md", "body": "Ask [[Participants/builder|the builder]].\n" }),
+        )
+        .await
+        .unwrap();
+    drop(r);
+    drop(app);
+
+    let cfg = config(&v, "state.sqlite");
+    let opts = sideband::rename::Options::default();
+    let rename = |old: &'static str, new: &'static str, opts| {
+        let cfg = cfg.clone();
+        async move { sideband::rename_handle::rename_handle(&cfg, old, new, opts).await }
+    };
+    // Refused: a taken handle, a bad one, a missing participant.
+    assert!(rename("builder", "arturo", opts).await.is_err());
+    assert!(rename("builder", "Builder", opts).await.is_err());
+    assert!(rename("nobody", "helper", opts).await.is_err());
+    // A dry run changes nothing.
+    let dry = sideband::rename::Options {
+        dry_run: true,
+        ..opts
+    };
+    let lines = rename("builder", "helper", dry).await.unwrap();
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.contains("would rename 2 file(s) and 1 folder(s)")),
+        "{lines:?}"
+    );
+    let root = v.dir.join("vault");
+    assert!(root.join("Participants/builder.md").exists());
+
+    let lines = rename("builder", "helper", opts).await.unwrap();
+    assert!(
+        lines.last().unwrap().contains("renamed builder to helper"),
+        "{lines:?}"
+    );
+    assert!(!root.join("Participants/builder.md").exists());
+    assert!(!root.join("Channels/general/Scratchpad/builder.md").exists());
+    assert!(
+        !root
+            .join("Channels/general/Scratchpad/Removed/builder")
+            .exists()
+    );
+    // Once is enough: nothing names builder any more.
+    assert!(rename("builder", "helper", opts).await.is_err());
+
+    // The server again, now following the changes made meanwhile.
+    let (app, r) = server(&v, "state.sqlite").await;
+    let mut ev = app.events.subscribe();
+    let get = |uri: String, user: &'static str| {
+        let r = r.clone();
+        async move { call(&r, Method::GET, &uri, Some(user), None).await.json() }
+    };
+    let me = get("/api/me".into(), AGENT).await;
+    assert_eq!(me["handle"], "helper", "{me}");
+    let profile = std::fs::read_to_string(root.join("Participants/helper.md")).unwrap();
+    assert!(profile.contains("renamed_from: builder"), "{profile}");
+    assert!(profile.contains(AGENT), "{profile}");
+    let note = std::fs::read_to_string(root.join("Notes/Who.md")).unwrap();
+    assert!(
+        note.contains("[[Participants/helper|the builder]]"),
+        "{note}"
+    );
+
+    // Its post: author, file name, earlier version; still its own to edit.
+    let p = get(format!("/api/posts/{mine}"), AGENT).await;
+    assert_eq!(p["author"], "helper", "{p}");
+    assert!(p["path"].as_str().unwrap().ends_with("-helper.md"), "{p}");
+    let versions = get(format!("/api/posts/{mine}/versions"), AGENT).await;
+    assert!(!versions.to_string().contains("builder"), "{versions}");
+    let x = call(
+        &r,
+        Method::PATCH,
+        &format!("/api/posts/{mine}"),
+        Some(AGENT),
+        Some(json!({ "revision": p["revision"], "body": "Build 1 is green, still." })),
+    )
+    .await;
+    ok(&x);
+    // Mentions and who moved what; the text stays as written.
+    let p = get(format!("/api/posts/{reply}"), ARTURO).await;
+    assert_eq!(p["mentions"], json!(["helper"]), "{p}");
+    let text = std::fs::read_to_string(root.join(p["path"].as_str().unwrap())).unwrap();
+    assert!(text.contains("Thanks, @builder."), "{text}");
+    let p = get(format!("/api/posts/{moved}"), ARTURO).await;
+    assert_eq!(p["moved_from"]["by"], "helper", "{p}");
+    let c = get("/api/channels/builds".into(), ARTURO).await;
+    assert_eq!(c["created_by"], "helper", "{c}");
+    // The scratchpad and its removed entry.
+    let s = get(pad.into(), ARTURO).await;
+    let pads = s["scratchpads"].as_array().unwrap();
+    assert_eq!(pads.len(), 1, "{s}");
+    assert_eq!(pads[0]["author"], "helper", "{s}");
+    assert_eq!(pads[0]["entries"][0]["heading"], "Now", "{s}");
+    assert_eq!(pads[0]["removed"][0]["heading"], "Old", "{s}");
+    // The wiki page's history.
+    let h = get(wiki_url("Builds", "/versions"), ARTURO).await;
+    assert!(h.to_string().contains("\"by\":\"helper\""), "{h}");
+    assert!(!h.to_string().contains("builder"), "{h}");
+    // Posts go on under the new name.
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels/general/posts",
+        Some(AGENT),
+        Some(json!({ "body": "Build 2." })),
+    )
+    .await;
+    ok(&x);
+
+    // The rename's own writes are not taken for edits made outside Sideband.
+    let flagged = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if let Ok(Event::External { path, .. }) = ev.recv().await {
+                return path;
+            }
+        }
+    })
+    .await;
+    assert!(flagged.is_err(), "flagged: {flagged:?}");
+}
+
+#[tokio::test]
 async fn old_attachment_and_version_folders_are_refiled() {
     let Some(v) = vault("refile").await else {
         return;

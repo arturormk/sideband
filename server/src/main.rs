@@ -55,6 +55,23 @@ enum Cmd {
         #[arg(long)]
         allow_unfixed_links: bool,
     },
+    /// Rename a participant's handle, with the server stopped: its profile (which keeps
+    /// `renamed_from`), the files it names, the properties and wiki history lines naming it,
+    /// and Sideband's state. Run it again to finish one cut short.
+    RenameHandle {
+        #[arg(long, short)]
+        config: PathBuf,
+        /// The handle now.
+        old: String,
+        /// The new handle.
+        new: String,
+        /// Report what would change; change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// Move even if some links to the files can't be rewritten exactly.
+        #[arg(long)]
+        allow_unfixed_links: bool,
+    },
     /// Move attachments and earlier versions filed under channels (before D18) to
     /// `Attachments/` and `Versions/`, rewriting links to them; with the server stopped.
     /// Run it again to finish one cut short.
@@ -118,6 +135,28 @@ async fn main() -> anyhow::Result<()> {
                 allow_unfixed_links,
             };
             for line in sideband::rename::rename_channel(&cfg, &old, &new, opts).await? {
+                println!("{line}");
+            }
+            Ok(())
+        }
+        Cmd::RenameHandle {
+            config,
+            old,
+            new,
+            dry_run,
+            allow_unfixed_links,
+        } => {
+            let cfg = Config::load(&config)?;
+            let _lock = lock_state(&cfg.server.state).map_err(|e| {
+                e.context(
+                    "stop the server before renaming a handle (systemctl stop sideband@PROJECT)",
+                )
+            })?;
+            let opts = sideband::rename::Options {
+                dry_run,
+                allow_unfixed_links,
+            };
+            for line in sideband::rename_handle::rename_handle(&cfg, &old, &new, opts).await? {
                 println!("{line}");
             }
             Ok(())
