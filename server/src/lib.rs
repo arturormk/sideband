@@ -52,6 +52,13 @@ pub async fn start(cfg: Config) -> anyhow::Result<(Shared, String)> {
     }
     let st = state::State::open(&cfg.server.state)
         .with_context(|| format!("opening {}", cfg.server.state.display()))?;
+    // A handle rename cut short (D31): its old handle is free while posts still name it.
+    if let Some(m) = st.get_meta(rename_handle::UNFINISHED)? {
+        anyhow::bail!(
+            "a handle rename ({m}: old, new) is unfinished: run `sideband rename-handle` with \
+             those names again to finish it, then start the server"
+        );
+    }
     let db = connect(&cfg).await?;
     tracing::info!("VaultDB {} at {}", db.version, cfg.vaultdb.url);
     let app = Arc::new(App::new(cfg, db, st));

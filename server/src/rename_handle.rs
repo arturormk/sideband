@@ -20,6 +20,11 @@
 //! 4. Sideband's state, in one transaction: the sequence log's paths and drafts' authors.
 //!    Read marks and uploads are kept by UUID, and need nothing.
 //!
+//! **Until the last step is done, the server won't start**: the state records the rename under
+//! way ([`UNFINISHED`]), and only its successful end clears it. The old handle is free from
+//! step 1, while posts still name it as their author; a participant choosing it meanwhile
+//! would be taken for their author. Another rename waits for this one to finish.
+//!
 //! LoginProxy is not involved: the account and its UUID stay; from the next request on, the
 //! participant is known by the new handle. Each write's revision is recorded as Sideband's
 //! own, so the server, following `changes` when it starts again, does not flag them as edits
@@ -41,6 +46,9 @@ use crate::scratchpad::REMOVED;
 use crate::state::State;
 use crate::vaultdb::VaultDb;
 use crate::wiki::HISTORY;
+
+/// The state's `meta` key holding `OLD NEW` while a rename is under way.
+pub const UNFINISHED: &str = "rename_handle_unfinished";
 
 const PARTICIPANT: &str = "sideband-participant";
 const POST: &str = "sideband-post";
@@ -353,6 +361,13 @@ pub async fn rename_handle(
         );
     }
 
+    let marker = format!("{old} {new}");
+    if let Some(m) = st.get_meta(UNFINISHED)?
+        && m != marker
+    {
+        bail!("the rename of {m:?} (old, new) is unfinished: run it again to finish it first");
+    }
+
     let mut report = vec![];
     let (old_profile, new_profile) = (profile_path(old), profile_path(new));
     let participant =
@@ -414,6 +429,9 @@ pub async fn rename_handle(
         ));
         return Ok(report);
     }
+
+    // From here until the end, the server won't start (the old handle is free).
+    st.set_meta(UNFINISHED, &marker)?;
 
     // 1. The profile.
     if let Some(rev) = &move_profile {
@@ -522,11 +540,13 @@ pub async fn rename_handle(
         && log.is_empty()
         && drafts == 0
     {
+        st.clear_meta(UNFINISHED)?;
         bail!(
             "there is no participant {old}: {new} was renamed from it, and nothing names it any more"
         );
     }
     let [posts, drafts] = st.rename_handle(old, new, &log)?;
+    st.clear_meta(UNFINISHED)?;
     report.push(format!(
         "Sideband's state: {posts} post(s) in the log, {drafts} draft(s)"
     ));

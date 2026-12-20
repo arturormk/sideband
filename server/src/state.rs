@@ -778,6 +778,11 @@ impl State {
             .optional()?)
     }
 
+    pub fn clear_meta(&self, key: &str) -> anyhow::Result<()> {
+        self.c().execute("DELETE FROM meta WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> anyhow::Result<()> {
         self.c().execute(
             "INSERT INTO meta(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",

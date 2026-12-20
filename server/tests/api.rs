@@ -2676,6 +2676,19 @@ async fn handles_are_renamed_offline() {
     let root = v.dir.join("vault");
     assert!(root.join("Participants/builder.md").exists());
 
+    // A rename cut short: the server won't start, and no other rename begins, until it is
+    // finished by running it again.
+    sideband::state::State::open(&cfg.server.state)
+        .unwrap()
+        .set_meta(sideband::rename_handle::UNFINISHED, "builder helper")
+        .unwrap();
+    let e = sideband::start(config(&v, "state.sqlite"))
+        .await
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("unfinished"), "{e}");
+    assert!(rename("arturo", "ana", opts).await.is_err());
+
     let lines = rename("builder", "helper", opts).await.unwrap();
     assert!(
         lines.last().unwrap().contains("renamed builder to helper"),
