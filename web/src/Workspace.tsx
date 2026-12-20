@@ -583,6 +583,31 @@ export function Workspace({
               >
                 {t('Recent')}
               </a>
+              {newNames.size > 0 && (
+                // The channels with a dot, gathered under Recent: where something new is (D27).
+                <ul className="new-channels" aria-label={t('Channels with new posts')}>
+                  {channels
+                    .filter((c) => newNames.has(c.name))
+                    .sort(byLabel)
+                    .map((c) => (
+                      <li key={c.name}>
+                        <a
+                          href={channelUrl(c.name)}
+                          title={label(c.name) !== c.name ? c.name : undefined}
+                          aria-current={c.name === channel ? 'page' : undefined}
+                          className="new"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            go(channelUrl(c.name))
+                          }}
+                        >
+                          <span className="name">{label(c.name)}</span>
+                          <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />
+                        </a>
+                      </li>
+                    ))}
+                </ul>
+              )}
             </li>
             <li>
               <a

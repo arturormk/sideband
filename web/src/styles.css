@@ -1464,6 +1464,10 @@ button.edited {
 .rail .recent-link {
   font-weight: 600;
 }
+/* Under Recent, the channels with a dot (D27), a step in. */
+.rail .new-channels {
+  margin: 0.1rem 0 0.25rem 0.75rem;
+}
 .rail-head {
   display: flex;
   align-items: baseline;
