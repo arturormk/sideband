@@ -55,14 +55,22 @@ fn text(v: Value) -> Result<String, String> {
 /// Keys only the web client uses: rendered HTML and its URLs.
 const WEB_ONLY: &[&str] = &["html", "description_html", "url", "view", "map_image"];
 
+/// Keys whose value is data that participants wrote, with names of their own choosing: a
+/// channel's own properties (D23) may well be called `url`. Left as they are.
+const DATA: &[&str] = &["properties"];
+
 fn strip_web(v: &mut Value) {
     match v {
         Value::Object(m) => {
             for k in WEB_ONLY {
-                m.remove(*k);
+                // `shift_remove`: with `preserve_order`, `remove` swaps the last key into the
+                // removed one's place.
+                m.shift_remove(*k);
             }
-            for x in m.values_mut() {
-                strip_web(x);
+            for (k, x) in m.iter_mut() {
+                if !DATA.contains(&k.as_str()) {
+                    strip_web(x);
+                }
             }
         }
         Value::Array(a) => a.iter_mut().for_each(strip_web),
@@ -840,5 +848,56 @@ mod tests {
         assert!(geo.is_object(), "{s}");
         assert!(geo.get("default").is_none(), "{geo}");
         assert_eq!(s["properties"]["remove_properties"]["default"], json!([]));
+    }
+
+    /// A channel's own property named like a web-only key stays, and keys keep their order.
+    #[test]
+    fn strip_web_keeps_properties_and_order() {
+        let mut v = json!({
+            "name": "c",
+            "description_html": "<p>x</p>",
+            "properties": { "propietario": "a", "fecha": "b", "url": "https://example.org",
+                            "cines": "c", "n_directorios": 4 },
+            "map_image": "/m.png",
+            "revision": "r1",
+            "posts": [{ "id": "p", "url": "/x", "body": "b" }],
+        });
+        strip_web(&mut v);
+        let keys: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["name", "properties", "revision", "posts"]);
+        let props: Vec<&str> = v["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            props,
+            ["propietario", "fecha", "url", "cines", "n_directorios"]
+        );
+        assert!(v["posts"][0].get("url").is_none());
+    }
+
+    /// change_channel's conflict carries the channel as it is now under `current`: its own
+    /// properties survive there too, in order, while its HTML goes.
+    #[test]
+    fn strip_web_keeps_properties_in_a_conflict() {
+        let mut v = json!({ "current": {
+            "name": "c",
+            "description_html": "<p>x</p>",
+            "properties": { "b": 1, "url": "https://example.org", "a": { "html": "kept" } },
+            "revision": "r2",
+        }});
+        strip_web(&mut v);
+        let c = &v["current"];
+        assert!(c.get("description_html").is_none(), "{v}");
+        let props: Vec<&str> = c["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(props, ["b", "url", "a"]);
+        assert_eq!(c["properties"]["a"]["html"], "kept");
     }
 }
