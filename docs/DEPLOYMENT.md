@@ -135,6 +135,7 @@ install -m 0755 target/release/sideband deploy/sideband-backup deploy/sideband-p
 install -m 0755 ../vaultdb/target/release/vaultdb /usr/local/bin/   # unless installed from its package
 install -d /usr/local/share/sideband && rm -rf /usr/local/share/sideband/web
 cp -r web/dist /usr/local/share/sideband/web
+chmod -R u=rwX,go=rX /usr/local/share/sideband/web   # readable whatever your umask
 install -d -m 0750 -o root -g sideband /etc/sideband
 install -d -m 0700 -o sideband -g sideband /srv/sideband /var/lib/sideband
 install -m 0644 deploy/systemd/*@.service deploy/systemd/*@.timer /etc/systemd/system/

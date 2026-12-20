@@ -301,6 +301,7 @@ web_client() {
   if sudo_ test -e "$dest"; then
     if sudo_ diff -rq "$src" "$dest" >/dev/null 2>&1; then
       ok "$dest is up to date"
+      web_perms "$dest"
       return 0
     fi
     info "$dest differs from $src:"
@@ -308,11 +309,25 @@ web_client() {
     confirm "Replace the web client in $dest? (Takes effect without a restart.)" || return 0
     if sudo_ test -e "$dest.new"; then die "$dest.new exists: a leftover? Look at it and remove it"; fi
     srun cp -r "$src" "$dest.new"
+    srun chmod -R u=rwX,go=rX "$dest.new"
     backup "$dest" move
     srun mv "$dest.new" "$dest"
   else
     confirm "Install the web client in $dest?" || return 0
     srun cp -r "$src" "$dest"
+    srun chmod -R u=rwX,go=rX "$dest"
+  fi
+}
+
+# web_perms DEST: the server (user sideband) must read every file of the web client. A copy
+# made under a strict umask (077) is readable by root only: offer to fix it.
+web_perms() {
+  local bad
+  bad=$(sudo_ find "$1" ! -perm -o+r -print -quit)
+  [[ -z $bad ]] && return 0
+  warn "$bad and maybe more are not readable by others (copied under a strict umask?): the server can't read them"
+  if confirm "Make everything in $1 readable (chmod -R u=rwX,go=rX)?"; then
+    srun chmod -R u=rwX,go=rX "$1"
   fi
 }
 
