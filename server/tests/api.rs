@@ -4900,4 +4900,209 @@ async fn agents_read_and_change_a_channel_over_mcp() {
     )
     .await;
     assert_eq!(x["description"], "Where it **all** goes.");
+
+    // A property of the channel's own may be called `url`, like a key only the web client
+    // uses: it reaches agents, and the order set stays.
+    let rev3 = x["revision"].as_str().unwrap().to_string();
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "change_channel",
+        json!({
+        "channel": "general", "revision": rev3,
+        "set_properties": { "url": "https://example.org", "city": "Dénia" },
+        "property_order": ["floors", "url", "city"] }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "get_channel",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    let keys: Vec<&String> = x["properties"].as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["floors", "url", "city"], "{x}");
+    assert_eq!(x["properties"]["url"], "https://example.org");
+}
+
+#[tokio::test]
+async fn agents_read_and_edit_the_wiki_over_mcp() {
+    let Some(v) = vault("mcp-wiki").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    let vault_file = |p: &str| std::fs::read_to_string(v.dir.join("vault").join(p));
+
+    // Reading needs no handle; writing does.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "list_wiki",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["home"], false);
+    assert_eq!(x["pages"], json!([]));
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Home", "text": "x" }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("choose_handle"), "{x}");
+    mcp(
+        &r,
+        Some(AGENT),
+        "choose_handle",
+        json!({ "handle": "wiki-keeper" }),
+    )
+    .await;
+
+    // New pages need no revision; a second "new" one is told the page is there.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Home",
+                "text": "# Plaza\n\nHours: [[./Opening hours]]." }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["version"], 1);
+    assert!(x.get("html").is_none(), "{x}");
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Home", "text": "again" }),
+    )
+    .await;
+    assert!(e && x.as_str().unwrap().contains("page_exists"), "{x}");
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours", "text": "9 to 5." }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    let rev1 = x["revision"].as_str().unwrap().to_string();
+
+    // A save at the revision read keeps the old text as a version.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours", "text": "9 to 6.",
+                "revision": rev1 }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["version"], 2);
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "read_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["text"], "9 to 6.\n");
+    assert!(x.get("html").is_none(), "{x}");
+    let rev2 = x["revision"].as_str().unwrap().to_string();
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "read_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours", "version": 1 }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["text"], "9 to 5.\n");
+    assert!(
+        x.get("html").is_none() && x.get("revision").is_none(),
+        "{x}"
+    );
+
+    // A stale revision saves nothing and returns the page as it is now, without HTML.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "save_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours", "text": "Stale",
+                "revision": rev1 }),
+    )
+    .await;
+    let s = x.as_str().unwrap();
+    assert!(
+        e && s.contains("page_changed") && s.contains("9 to 6."),
+        "{x}"
+    );
+    assert!(!s.contains("\"html\""), "{x}");
+
+    // History: who did what, newest first, and the pages that link here.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "wiki_page_history",
+        json!({ "channel": "general", "page": "Opening hours" }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(x["history"][0]["by"], "wiki-keeper");
+    assert_eq!(x["history"][0]["what"], "saved v2");
+    assert_eq!(x["versions"][0]["version"], 1);
+    assert_eq!(x["linked_from"], json!(["Channels/general/Wiki/Home.md"]));
+
+    // Retitle rewrites the links to it.
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "retitle_wiki_page",
+        json!({ "channel": "general", "page": "Opening hours", "to": "Hours",
+                "revision": rev2 }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert_eq!(
+        vault_file("Channels/general/Wiki/Home.md").unwrap(),
+        "# Plaza\n\nHours: [[./Hours]].\n"
+    );
+
+    // Delete always keeps the history over MCP: an `erase` slipped in is not obeyed.
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "read_wiki_page",
+        json!({ "channel": "general", "page": "Hours" }),
+    )
+    .await;
+    let (e, x) = mcp(
+        &r,
+        Some(AGENT),
+        "delete_wiki_page",
+        json!({ "channel": "general", "page": "Hours", "revision": x["revision"],
+                "erase": true }),
+    )
+    .await;
+    assert!(!e, "{x}");
+    assert!(!v.dir.join("vault/Channels/general/Wiki/Hours.md").exists());
+    assert_eq!(
+        vault_file("Channels/general/Wiki Versions/Hours/v2.md").unwrap(),
+        "9 to 6.\n"
+    );
+    let (_, x) = mcp(
+        &r,
+        Some(AGENT),
+        "list_wiki",
+        json!({ "channel": "general" }),
+    )
+    .await;
+    assert_eq!(x["deleted"], json!(["Hours"]), "{x}");
+    assert_eq!(x["pages"][0]["name"], "Home", "{x}");
 }
