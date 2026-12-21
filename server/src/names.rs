@@ -77,16 +77,28 @@ pub fn file_name(raw: &str) -> anyhow::Result<String> {
     Ok(out)
 }
 
-/// A tag: 1–40 of letters, digits, `-`, `_`, `/`.
+/// What a tag may be, as [`check_tag`] tells a participant whose tag it refuses.
+pub const TAG_RULE: &str = "a tag is 1 to 40 letters, digits, '-', '_' or '/' \
+     (no dots or spaces), not only digits, and doesn't start with '/'";
+
+/// A tag, valid in Obsidian too (C29): 1–40 bytes of letters, digits, `-`, `_`, `/`, not
+/// only digits (Obsidian doesn't take `#1984` for a tag), not starting with `/`.
 pub fn check_tag(t: &str) -> anyhow::Result<()> {
     let ok = (1..=40).contains(&t.len())
         && t.chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '/'))
+        && !t.chars().all(|c| c.is_numeric())
         && !t.starts_with('/');
     if !ok {
-        bail!("invalid tag {t:?}");
+        bail!("invalid tag {t:?}: {TAG_RULE}");
     }
     Ok(())
+}
+
+/// Whether two tags are the same tag. Tags keep the case they are written in (`#camelCase`),
+/// but, as in Obsidian, `#tag` and `#TAG` are one tag.
+pub fn same_tag(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
 /// A scratchpad entry's heading: one line of 1–120 characters, not itself a heading marker.
@@ -144,6 +156,37 @@ pub fn is_ulid(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags() {
+        for ok in [
+            "idea",
+            "camelCase",
+            "y1984",
+            "inbox/to-read",
+            "snake_case",
+            "ñandú",
+            "v1-0",
+            "-1",
+        ] {
+            assert!(check_tag(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "",
+            "v1.0",
+            "two words",
+            "1984",
+            "/inbox",
+            "#x",
+            "a:b",
+            &"x".repeat(41),
+        ] {
+            let e = check_tag(bad).unwrap_err().to_string();
+            assert!(e.contains(TAG_RULE), "{bad}: {e}");
+        }
+        assert!(same_tag("Release", "release") && same_tag("ÑANDÚ", "ñandú"));
+        assert!(!same_tag("release", "releases"));
+    }
 
     #[test]
     fn page_names() {

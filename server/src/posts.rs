@@ -143,7 +143,8 @@ pub(crate) fn check_text(
     Ok(())
 }
 
-/// Tags without `#` and mentions without `@`, checked and without repeats.
+/// Tags without `#` and mentions without `@`, checked and without repeats (a tag repeated
+/// in another case is a repeat; the first spelling stays).
 pub(crate) fn check_tags_and_mentions(
     app: &App,
     tags_in: &[String],
@@ -153,7 +154,7 @@ pub(crate) fn check_tags_and_mentions(
     for t in tags_in {
         let t = t.trim().trim_start_matches('#');
         names::check_tag(t).map_err(|e| ApiError::bad(e.to_string()))?;
-        if !tags.iter().any(|x: &String| x == t) {
+        if !tags.iter().any(|x: &String| names::same_tag(x, t)) {
             tags.push(t.to_string());
         }
     }

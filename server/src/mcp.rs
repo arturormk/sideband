@@ -219,6 +219,8 @@ pub struct PublishArgs {
     pub rationale: Option<String>,
     /// The id of the post this answers, in the same channel.
     pub reply_to: Option<String>,
+    /// Tags, `#` optional: each 1 to 40 letters, digits, `-`, `_` or `/` (no dots or spaces),
+    /// not only digits. Case is kept but not compared: `#Release` and `#release` are one tag.
     #[serde(default)]
     pub tags: Vec<String>,
     /// Handles of participants this may concern. A mention informs; it asks nothing of them.

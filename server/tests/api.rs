@@ -302,7 +302,7 @@ async fn publish_and_read() {
             "rationale": "Wherzdat sorts by untyped values.",
             "summary": "ORDER BY now sorts numbers numerically.",
             "body": "Details in [[TEST_RESULTS]].\n\n<script>alert(1)</script>",
-            "tags": ["query", "#breaking-change"],
+            "tags": ["query", "#breaking-change", "Query"],
             "mentions": ["@arturo"],
             "documents": [{ "name": "TEST_RESULTS.md", "content": "# Results\n\nall pass" }],
         })),
@@ -361,6 +361,22 @@ async fn publish_and_read() {
     )
     .await;
     assert_eq!(bad.status, 400);
+    for tag in ["v1.0", "1984", "two words"] {
+        let bad = call(
+            &r,
+            Method::POST,
+            "/api/channels/general/posts",
+            Some(ARTURO),
+            Some(json!({ "body": "x", "tags": [tag] })),
+        )
+        .await;
+        assert_eq!(bad.status, 400, "{tag}");
+        let m = bad.json()["error"]["message"].as_str().unwrap().to_string();
+        assert!(
+            m.contains("a tag is 1 to 40 letters"),
+            "the rule, not only the tag: {m}"
+        );
+    }
     let bad = call(
         &r,
         Method::POST,
@@ -3013,7 +3029,7 @@ async fn authors_edit_their_posts_and_versions_are_kept() {
 
     let x = edit(
         ARTURO,
-        json!({ "revision": rev, "body": "Second draft, for @builder.", "tags": ["idea", "#better"],
+        json!({ "revision": rev, "body": "Second draft, for @builder.", "tags": ["idea", "#better", "IDEA"],
                 "mentions": ["builder"], "rationale": "clearer" }),
     )
     .await;

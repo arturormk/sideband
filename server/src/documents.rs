@@ -399,7 +399,7 @@ fn doc_json(app: &App, idx: &Index, chain: &[String], channel: &str, all: bool) 
     let mut authors: Vec<String> = vec![];
     for v in chain.iter().filter_map(|p| idx.version(p)) {
         for t in &v.tags {
-            if !tags.contains(t) {
+            if !tags.iter().any(|x| crate::names::same_tag(x, t)) {
                 tags.push(t.clone());
             }
         }
@@ -584,7 +584,10 @@ pub async fn list(app: &App, q: ListQuery) -> ApiResult<Value> {
             let vs: Vec<&Version> = chain.iter().filter_map(|p| idx.version(p)).collect();
             activity.extend(vs.iter().map(|v| v.published.clone()));
             if author.is_some_and(|a| !vs.iter().any(|v| v.author == a))
-                || tag.is_some_and(|t| !vs.iter().any(|v| v.tags.iter().any(|x| x == t)))
+                || tag.is_some_and(|t| {
+                    !vs.iter()
+                        .any(|v| v.tags.iter().any(|x| crate::names::same_tag(x, t)))
+                })
             {
                 continue;
             }
