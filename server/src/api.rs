@@ -76,6 +76,7 @@ pub fn router(app: Shared) -> Router {
             get(get_post).patch(edit_post).delete(delete_post),
         )
         .route("/api/posts/{id}/versions", get(post_versions))
+        .route("/api/posts/{id}/conversation", get(post_conversation))
         .route("/api/posts/{id}/move", post(move_post))
         .route(
             "/api/posts/{id}/attachments",
@@ -165,7 +166,17 @@ async fn list_flags(
     _c: Caller,
     Query(q): Query<flags::ListQuery>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(flags::list(&app, q).await?))
+    let mut v = flags::list(&app, q).await?;
+    if let Some(ls) = v["participants"].as_array_mut() {
+        let mut ps: Vec<&mut Value> = vec![];
+        for l in ls.iter_mut() {
+            if let Some(a) = l["posts"].as_array_mut() {
+                ps.extend(a.iter_mut());
+            }
+        }
+        posts::add_reply_counts(&app, ps).await?;
+    }
+    Ok(Json(v))
 }
 
 async fn set_settings(
@@ -340,7 +351,11 @@ async fn recent_posts(
     _c: Caller,
     Query(q): Query<posts::RecentQuery>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(posts::recent(&app, q).await?))
+    let mut v = posts::recent(&app, q).await?;
+    if let Some(ps) = v["posts"].as_array_mut() {
+        posts::add_reply_counts(&app, ps.iter_mut()).await?;
+    }
+    Ok(Json(v))
 }
 
 async fn list_posts(
@@ -349,7 +364,11 @@ async fn list_posts(
     Path(ch): Path<String>,
     Query(q): Query<posts::ListQuery>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(posts::list(&app, &ch, q).await?))
+    let mut v = posts::list(&app, &ch, q).await?;
+    if let Some(ps) = v["posts"].as_array_mut() {
+        posts::add_reply_counts(&app, ps.iter_mut()).await?;
+    }
+    Ok(Json(v))
 }
 
 async fn publish(
@@ -403,7 +422,18 @@ async fn get_post(
     _c: Caller,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    Ok(Json(posts::get(&app, &id).await?))
+    let mut v = posts::get(&app, &id).await?;
+    posts::add_reply_counts(&app, std::iter::once(&mut v)).await?;
+    Ok(Json(v))
+}
+
+/// A post's conversation, as an outline (the web client's side pane).
+async fn post_conversation(
+    State(app): State<Shared>,
+    _c: Caller,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(posts::conversation(&app, &id).await?))
 }
 
 /// Any note in the vault, rendered: every member may read the whole vault (D2).

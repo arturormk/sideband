@@ -3,8 +3,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { Attachment, Kind, Post as PostT } from './api'
 import { Html, type Opener } from './Html'
-import { Icon } from './Icons'
-import { plural, t } from './i18n'
+import { Icon, IconButton } from './Icons'
+import { plural, t, wordCount } from './i18n'
 import { go } from './route'
 import { full, when } from './time'
 
@@ -26,6 +26,8 @@ export interface PostContext {
   edit?: (p: PostT) => void
   /** Show a post's earlier versions. */
   versions?: (p: PostT) => void
+  /** Show the conversation a post is part of, in the side pane. */
+  conversation?: (p: PostT) => void
   /** Who has flagged a post (D32), by handle. */
   flaggedBy?: (p: PostT) => string[]
   /** Flag a post for yourself, or take your flag away. */
@@ -166,6 +168,18 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               {parent ? t('replying to {author}, {seq}', { author: parent.author, seq: parent.seq }) : t('replying to an earlier post')}
             </button>
           )}
+          {ctx.conversation && (p.reply_to || (p.replies ?? 0) > 0) && (
+            <IconButton
+              icon="conversation"
+              className="conversation-link"
+              label={
+                p.replies
+                  ? `${t('Show the conversation')} (${plural(p.replies, '{n} reply', '{n} replies')})`
+                  : t('Show the conversation')
+              }
+              onClick={() => ctx.conversation!(p)}
+            />
+          )}
           {p.edited &&
             (ctx.versions ? (
               <button className="edited" onClick={() => ctx.versions!(p)} title={t('Edited {when}. Show the earlier versions.', { when: full(p.edited) })}>
@@ -268,8 +282,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
 }
 
 function words(s: string): string {
-  const n = s.split(/\s+/).filter(Boolean).length
-  return plural(n, '{n} word', '{n} words')
+  return wordCount(s.split(/\s+/).filter(Boolean).length)
 }
 
 /** A body taller than a screenful folds until asked for. */

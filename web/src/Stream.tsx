@@ -10,6 +10,8 @@ export interface StreamHandle {
   /** Posts shown changed in place (moved away): fetch them again. */
   reload: () => void
   reveal: (id: string) => boolean
+  /** Show post `seq` of this channel, loading earlier posts until it is there. */
+  jump: (id: string, seq: number) => void
   /** A post shown here changed (edited): show this copy. */
   update: (p: PostT) => void
 }
@@ -22,6 +24,8 @@ export function Stream({
   ref,
   onError,
   onRead,
+  jumpTo,
+  onJumped,
 }: {
   channel: string
   ctx: Omit<PostContext, 'postById'>
@@ -29,6 +33,10 @@ export function Stream({
   onError: (m: string) => void
   /** The newest post is in view, on a page that is seen: read up to `seq` (D27). */
   onRead?: (seq: number) => void
+  /** A post to show once the channel has loaded (opened from another channel's conversation). */
+  jumpTo?: { id: string; seq: number } | null
+  /** `jumpTo` was taken. */
+  onJumped?: () => void
 }) {
   const [posts, setPosts] = useState<PostT[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -40,6 +48,7 @@ export function Stream({
   const busy = useRef(false)
   const pinned = useRef(true) // following the newest posts
   const restore = useRef<number | null>(null)
+  const toReveal = useRef<string | null>(null) // a post to show once the posts loaded are drawn
   const ready = useRef(false)
   const pending = useRef(0) // the newest seq announced while loading
   const onReadRef = useRef(onRead)
@@ -97,7 +106,7 @@ export function Stream({
           const l = await api.after(channel, last.current)
           if (l.posts.length === 0) break
           last.current = l.posts[l.posts.length - 1].seq
-          setPosts((ps) => [...ps, ...l.posts.filter((p) => !ps.some((q) => q.id === p.id))])
+          setPosts((ps) => withReplies([...ps, ...l.posts.filter((p) => !ps.some((q) => q.id === p.id))], ps.length))
           if (!pinned.current) setUnseen((n) => n + l.posts.length)
           seq = Math.max(seq, l.last_seq)
         }
@@ -148,22 +157,62 @@ export function Stream({
     [],
   )
 
+  // Load earlier posts until `seq` is among them, then show it.
+  const jump = useCallback(
+    async (id: string, seq: number) => {
+      if (reveal(id)) return
+      try {
+        let shown = postsRef.current
+        let more: PostT[] = []
+        let first = shown.length ? shown[0].seq : last.current + 1
+        while (first > seq) {
+          const l = await api.newest(channel, first, Math.max(PAGE, Math.min(200, first - seq + 10)))
+          if (l.posts.length === 0) break
+          more = [...l.posts, ...more]
+          first = l.posts[0].seq
+          if (first <= 1) break
+        }
+        if (more.length) {
+          pinned.current = false
+          toReveal.current = id
+          setEarliest(first <= 1)
+          setPosts((ps) => [...more.filter((p) => !ps.some((q) => q.id === p.id)), ...ps])
+        } else reveal(id)
+      } catch (e) {
+        onError((e as ApiError).message)
+      }
+    },
+    [channel, onError, reveal],
+  )
+
+  // A post to show as the channel opens: taken once it has loaded.
+  useEffect(() => {
+    if (loaded && jumpTo) {
+      onJumped?.()
+      jump(jumpTo.id, jumpTo.seq)
+    }
+  }, [loaded, jumpTo, onJumped, jump])
+
   const update = useCallback((p: PostT) => setPosts((ps) => ps.map((q) => (q.id === p.id ? p : q))), [])
 
-  useImperativeHandle(ref, () => ({ catchUp, reload, reveal, update }), [catchUp, reload, reveal, update])
+  useImperativeHandle(ref, () => ({ catchUp, reload, reveal, jump, update }), [catchUp, reload, reveal, jump, update])
 
   // Keep the newest post in view while following; keep the reading position after loading
   // earlier posts.
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    if (restore.current !== null) {
+    if (toReveal.current) {
+      const id = toReveal.current
+      toReveal.current = null
+      reveal(id)
+    } else if (restore.current !== null) {
       el.scrollTop = el.scrollHeight - restore.current
       restore.current = null
     } else if (pinned.current) {
       el.scrollTop = el.scrollHeight
     }
-  }, [posts])
+  }, [posts, reveal])
 
   const onScroll = () => {
     const el = box.current
@@ -224,4 +273,13 @@ export function Stream({
       )}
     </div>
   )
+}
+
+/** Posts from `from` on that reply to posts shown: one more reply each (a new reply arrived). */
+function withReplies(ps: PostT[], from: number): PostT[] {
+  const add = new Map<string, number>()
+  for (const p of ps.slice(from)) if (p.reply_to) add.set(p.reply_to, (add.get(p.reply_to) ?? 0) + 1)
+  if (!add.size) return ps
+  // Posts that came with the new ones already count them.
+  return ps.map((p, i) => (i < from && add.has(p.id) ? { ...p, replies: (p.replies ?? 0) + add.get(p.id)! } : p))
 }

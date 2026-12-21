@@ -63,3 +63,8 @@ export function t(en: string, vars?: Record<string, string | number>): string {
 export function plural(n: number, one: string, other: string): string {
   return t(n === 1 ? one : other, { n: n.toLocaleString(locale()) })
 }
+
+/** "1 word", "250 words": how long a post's text is. */
+export function wordCount(n: number): string {
+  return plural(n, '{n} word', '{n} words')
+}

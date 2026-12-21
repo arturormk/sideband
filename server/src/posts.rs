@@ -837,6 +837,131 @@ pub async fn recent(app: &App, q: RecentQuery) -> ApiResult<Value> {
     Ok(json!({ "posts": posts }))
 }
 
+/// How many posts reply to each post given (`replies`), in any channel: for the web client,
+/// which offers a post's conversation where there is one. Not for agents (MCP).
+pub async fn add_reply_counts<'a>(
+    app: &App,
+    posts: impl IntoIterator<Item = &'a mut Value>,
+) -> ApiResult<()> {
+    let mut posts: Vec<&mut Value> = posts
+        .into_iter()
+        .filter(|p| p["id"].is_string() && p["missing"].is_null())
+        .collect();
+    let ids: Vec<String> = posts
+        .iter()
+        .filter_map(|p| p["id"].as_str().map(str::to_string))
+        .collect();
+    let mut counts: std::collections::HashMap<String, i64> = Default::default();
+    for chunk in ids.chunks(200) {
+        let r = app
+            .db
+            .query(
+                "SELECT reply_to, COUNT(*) FROM documents
+                 WHERE type = 'sideband-post' AND reply_to IN (:ids) GROUP BY reply_to",
+                json!({ "ids": chunk }),
+            )
+            .await?;
+        for row in r["rows"].as_array().into_iter().flatten() {
+            let n = row[1]
+                .as_i64()
+                .or_else(|| row[1].as_str().and_then(|s| s.parse().ok()))
+                .unwrap_or(0);
+            if let Some(id) = row[0].as_str() {
+                counts.insert(id.to_string(), n);
+            }
+        }
+    }
+    for p in posts.iter_mut() {
+        let n = p["id"].as_str().and_then(|id| counts.get(id)).copied();
+        p["replies"] = json!(n.unwrap_or(0));
+    }
+    Ok(())
+}
+
+/// At most this many posts in a conversation are shown.
+const CONVERSATION_MAX: usize = 500;
+
+/// A post's conversation: the post it replies to, and that one's, up to the first; then every
+/// reply to any of them, in any channel. Oldest first, each with its word count instead of its
+/// body: an outline to find posts by, not to read them in.
+pub async fn conversation(app: &App, id: &str) -> ApiResult<Value> {
+    let start = names::is_ulid(id)
+        .then(|| app.st.post_by_id(id))
+        .transpose()?
+        .flatten()
+        .ok_or_else(|| ApiError::not_found("no such post"))?;
+
+    // Up to the first post. Notes edited outside Sideband could make a loop: each post once.
+    let mut root = start;
+    let mut seen = HashSet::from([root.id.clone()]);
+    loop {
+        let v = load(app, std::slice::from_ref(&root), false).await?;
+        let Some(parent) = v[0]["reply_to"].as_str() else {
+            break;
+        };
+        let Some(e) = names::is_ulid(parent)
+            .then(|| app.st.post_by_id(parent))
+            .transpose()?
+            .flatten()
+        else {
+            break;
+        };
+        if !seen.insert(e.id.clone()) || seen.len() > CONVERSATION_MAX {
+            break;
+        }
+        root = e;
+    }
+
+    // Down from it, a generation at a time.
+    let mut entries = vec![root.clone()];
+    let mut seen = HashSet::from([root.id.clone()]);
+    let mut generation = vec![root.id.clone()];
+    let mut truncated = false;
+    while !generation.is_empty() && !truncated {
+        let mut next = vec![];
+        for chunk in generation.chunks(200) {
+            let rows = app
+                .db
+                .query_all(
+                    "SELECT path, id FROM documents WHERE type = 'sideband-post'
+                     AND reply_to IN (:ids) AND path > :after ORDER BY path",
+                    json!({ "ids": chunk }),
+                )
+                .await?;
+            for r in rows {
+                let Some(rid) = r[1].as_str() else { continue };
+                if seen.contains(rid) {
+                    continue;
+                }
+                if let Some(e) = app.st.post_by_id(rid)? {
+                    if entries.len() >= CONVERSATION_MAX {
+                        truncated = true;
+                        break;
+                    }
+                    seen.insert(e.id.clone());
+                    next.push(e.id.clone());
+                    entries.push(e);
+                }
+            }
+        }
+        generation = next;
+    }
+    entries.sort_by(|a, b| a.published.cmp(&b.published).then(a.id.cmp(&b.id)));
+
+    let mut posts = load(app, &entries, true).await?;
+    for p in &mut posts {
+        if let Some(o) = p.as_object_mut() {
+            let words = o
+                .remove("body")
+                .and_then(|b| b.as_str().map(|s| s.split_whitespace().count()))
+                .unwrap_or(0);
+            o.remove("html");
+            o.insert("words".into(), json!(words));
+        }
+    }
+    Ok(json!({ "root": root.id, "posts": posts, "truncated": truncated }))
+}
+
 pub async fn get(app: &App, id: &str) -> ApiResult<Value> {
     let e = names::is_ulid(id)
         .then(|| app.st.post_by_id(id))

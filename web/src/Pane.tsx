@@ -14,6 +14,7 @@ export type PaneView =
   | { kind: 'file'; url: string; name: string }
   | { kind: 'profile'; handle: string }
   | { kind: 'post'; id: string }
+  | { kind: 'conversation'; id: string }
   | { kind: 'channel' }
   | { kind: 'wiki' }
   | { kind: 'move'; post: PostT }

@@ -190,6 +190,10 @@ export interface Post {
   rationale: string | null
   summary: string | null
   reply_to: string | null
+  /** How many posts reply to it, in any channel (lists and single posts, not search). */
+  replies?: number
+  /** In a conversation's outline, the body's length instead of the body. */
+  words?: number
   mentions: string[]
   tags: string[]
   attachments: Attachment[]
@@ -458,6 +462,9 @@ export const api = {
   post: (id: string) => request<Post>('GET', `/api/posts/${enc(id)}`),
   editPost: (id: string, e: PostEdit) => request<Post>('PATCH', `/api/posts/${enc(id)}`, e),
   versions: (id: string) => request<{ id: string; versions: PostVersion[] }>('GET', `/api/posts/${enc(id)}/versions`),
+  /** The conversation a post is part of: its first post and every reply, oldest first. */
+  conversation: (id: string) =>
+    request<{ root: string; posts: Post[]; truncated: boolean }>('GET', `/api/posts/${enc(id)}/conversation`),
   deletePost: (id: string, history: 'keep' | 'erase') =>
     request<Post>('DELETE', `/api/posts/${enc(id)}`, { history }),
   removeAttachment: (id: string, path: string) =>

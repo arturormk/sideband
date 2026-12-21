@@ -622,6 +622,15 @@ body.resizing {
   text-decoration-color: var(--rule-strong);
   text-underline-offset: 0.15em;
 }
+/* A post's conversation, shown in the side pane on request. */
+.post .conversation-link {
+  align-self: center;
+  padding: 0.1rem 0.2rem;
+  color: var(--muted);
+}
+.post .conversation-link:hover {
+  color: var(--ink);
+}
 .mention-note {
   color: var(--mention);
   font-size: 0.875rem;
@@ -2544,4 +2553,63 @@ pre.diff .same {
 }
 .wiki-log time {
   color: var(--muted);
+}
+
+/* A conversation, as an outline: who and when, then what it is about, each reply indented
+   under the post it answers (to a few levels). Choosing one shows it in its channel. */
+.conversation .outline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.125rem;
+}
+.conversation .outline li {
+  padding-left: calc(var(--depth, 0) * 1rem);
+}
+.conversation .entry {
+  display: grid;
+  gap: 0.125rem;
+  width: 100%;
+  text-align: left;
+  background: none;
+  color: var(--ink);
+  padding: 0.375rem 0.5rem;
+  border-left: 2px solid var(--rule);
+  border-radius: 0;
+  font-weight: 400;
+}
+.conversation .entry:hover {
+  background: var(--wash);
+}
+.conversation .entry[aria-current='true'] {
+  border-left-color: var(--ink);
+  background: var(--wash);
+}
+.conversation .entry .line {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.5rem;
+  align-items: baseline;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+.conversation .entry .by {
+  font-weight: 600;
+  color: var(--ink);
+}
+.conversation .entry time {
+  font-variant-numeric: tabular-nums;
+}
+.conversation .entry .where::before {
+  content: '#';
+}
+.conversation .entry .gist {
+  font-size: 0.875rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }

@@ -2018,6 +2018,134 @@ async fn posts_move_with_their_replies() {
 }
 
 #[tokio::test]
+async fn a_post_shows_its_conversation() {
+    let Some(v) = vault("conversation").await else {
+        return;
+    };
+    let (_app, r) = server(&v, "state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let x = call(
+        &r,
+        Method::POST,
+        "/api/channels",
+        Some(ARTURO),
+        Some(json!({ "name": "ideas" })),
+    )
+    .await;
+    assert_eq!(x.status, 200);
+    let publish = |ch: &'static str, user: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                &format!("/api/channels/{ch}/posts"),
+                Some(user),
+                Some(body),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()["id"].as_str().unwrap().to_string()
+        }
+    };
+    let get = |uri: String| {
+        let r = r.clone();
+        async move {
+            let x = call(&r, Method::GET, &uri, Some(ARTURO), None).await;
+            (x.status, x.json())
+        }
+    };
+
+    // root ← a ← a2, root ← b (in another channel); and one unrelated.
+    let root = publish(
+        "general",
+        ARTURO,
+        json!({ "body": "An idea, in five words.", "rationale": "For whoever builds it." }),
+    )
+    .await;
+    let lone = publish("general", ARTURO, json!({ "body": "unrelated" })).await;
+    let a = publish(
+        "general",
+        AGENT,
+        json!({ "body": "Agreed.", "reply_to": root }),
+    )
+    .await;
+    let b = publish(
+        "ideas",
+        AGENT,
+        json!({ "body": "From elsewhere.", "summary": "Seen from ideas", "reply_to": root }),
+    )
+    .await;
+    let a2 = publish(
+        "general",
+        ARTURO,
+        json!({ "body": "Thanks.", "reply_to": a }),
+    )
+    .await;
+
+    // Reply counts, for the web client: in lists, in Recent and for one post.
+    let (_, l) = get("/api/channels/general/posts".into()).await;
+    let count = |id: &str| {
+        l["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()["replies"]
+            .clone()
+    };
+    assert_eq!(count(&root), 2);
+    assert_eq!(count(&a), 1);
+    assert_eq!(count(&lone), 0);
+    assert_eq!(count(&a2), 0);
+    assert_eq!(get(format!("/api/posts/{root}")).await.1["replies"], 2);
+    let (_, rec) = get("/api/posts".into()).await;
+    assert!(
+        rec["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["replies"].is_number())
+    );
+
+    // The same conversation from any post in it: the first post up, every reply down.
+    for from in [&root, &a, &a2, &b] {
+        let (s, c) = get(format!("/api/posts/{from}/conversation")).await;
+        assert_eq!(s, 200, "{c}");
+        assert_eq!(c["root"], root.as_str());
+        assert_eq!(c["truncated"], false);
+        let ids: Vec<&str> = c["posts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            vec![root.as_str(), a.as_str(), b.as_str(), a2.as_str()]
+        );
+        let first = &c["posts"][0];
+        assert_eq!(first["words"], 5);
+        assert_eq!(first["rationale"], "For whoever builds it.");
+        assert!(first.get("body").is_none() && first.get("html").is_none());
+        assert_eq!(c["posts"][2]["channel"], "ideas");
+        assert_eq!(c["posts"][2]["reply_to"], root.as_str());
+    }
+    // A post on its own is a conversation of one.
+    let (_, c) = get(format!("/api/posts/{lone}/conversation")).await;
+    assert_eq!(c["posts"].as_array().unwrap().len(), 1);
+    // Unknown posts.
+    assert_eq!(get("/api/posts/nope/conversation".into()).await.0, 404);
+    assert_eq!(
+        get("/api/posts/01JF0000000000000000000000/conversation".into())
+            .await
+            .0,
+        404
+    );
+}
+
+#[tokio::test]
 async fn a_move_cut_short_is_undone_at_startup() {
     let Some(v) = vault("move-crash").await else {
         return;

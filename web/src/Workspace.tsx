@@ -27,6 +27,7 @@ import { channelUrl, go, searchUrl, type Route } from './route'
 import { Search, type SearchActions } from './Search'
 import { Scratchpads } from './Scratchpad'
 import { Stream, type StreamHandle } from './Stream'
+import { ConversationView } from './Conversation'
 import { HOME, Wiki } from './Wiki'
 
 const documentsUrl = (name: string) => `${channelUrl(name)}/documents`
@@ -171,6 +172,8 @@ export function Workspace({
   const [docsVersion, setDocsVersion] = useState(0) // posts changed: documents load again
   const [replacing, setReplacing] = useState<Doc | null>(null) // a new version being posted (D22)
   const stream = useRef<StreamHandle>(null)
+  // A post chosen in a conversation, to show once its channel's stream is there.
+  const [jumpTo, setJumpTo] = useState<{ channel: string; id: string; seq: number } | null>(null)
   const recent = useRef<RecentHandle>(null)
 
   // How far you have read each channel (D27). A channel whose last post is past its mark shows
@@ -496,6 +499,7 @@ export function Workspace({
         .catch((e: ApiError) => setProblem(e.message))
     },
     versions: (p: PostT) => show({ kind: 'versions', post: p }),
+    conversation: (p: PostT) => show({ kind: 'conversation', id: p.id }),
     flaggedBy: (p: PostT) => (flagLists ? (flagMap.get(p.id) ?? []) : (p.flagged_by ?? [])),
     // Shown at once; the server's list follows (its participant event loads it again).
     flag: (p: PostT, flagged: boolean) => {
@@ -550,6 +554,14 @@ export function Workspace({
       .catch((e: ApiError) => setProblem(e.message))
   }
   const current = channels.find((c) => c.name === channel)
+  // A post chosen in a conversation: shown in its channel's stream, loaded as far back as needed.
+  const jump = (p: PostT) => {
+    if (p.channel === channel && !onDocuments && stream.current) stream.current.jump(p.id, p.seq)
+    else {
+      setJumpTo({ channel: p.channel, id: p.id, seq: p.seq })
+      go(channelUrl(p.channel))
+    }
+  }
 
   // The pane's tabs: the channel's three when there is a channel, and one more when something
   // was opened. The tab shown is the one chosen, when it is there.
@@ -889,6 +901,8 @@ export function Workspace({
                 ref={stream}
                 onError={reportError}
                 onRead={(seq) => markRead({ [channel]: seq })}
+                jumpTo={jumpTo?.channel === channel ? jumpTo : null}
+                onJumped={() => setJumpTo(null)}
               />
             )}
             {current?.archived ? (
@@ -1015,6 +1029,9 @@ export function Workspace({
               {item.kind === 'profile' && <ProfileView handle={item.handle} open={open} />}
               {item.kind === 'post' && <PostView key={`${item.id}-${edits}`} id={item.id} ctx={ctx} />}
               {item.kind === 'versions' && <VersionsView post={item.post} open={open} />}
+              {item.kind === 'conversation' && (
+                <ConversationView key={item.id} id={item.id} version={docsVersion} channel={onRecent ? null : channel} onJump={jump} />
+              )}
               {item.kind === 'flags' && <FlagsView lists={flagLists} ctx={{ ...recentCtx, postById: () => undefined }} />}
               {item.kind === 'settings' && (
                 <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
@@ -1070,6 +1087,8 @@ function paneIcon(v: ItemView): IconName {
       return 'person'
     case 'post':
       return 'post'
+    case 'conversation':
+      return 'conversation'
     case 'versions':
       return 'history'
     case 'move':
@@ -1097,6 +1116,8 @@ function paneTitle(v: ItemView): string {
       return t('Profile')
     case 'post':
       return t('Post')
+    case 'conversation':
+      return t('Conversation')
     case 'new-channel':
       return t('New channel')
     case 'move':

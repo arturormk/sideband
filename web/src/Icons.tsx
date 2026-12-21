@@ -143,6 +143,12 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 12h14" />
     </>
   ),
+  conversation: (
+    <>
+      <path d="M4 5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H9l-3 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+      <path d="M19 9h1a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-1v3l-3-3h-4a1 1 0 0 1-1-1v-1" />
+    </>
+  ),
 }
 
 export type IconName = keyof typeof paths

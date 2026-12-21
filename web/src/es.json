@@ -473,5 +473,15 @@
   "You flagged this. Take your flag away": "La marcaste. Quitar tu marca",
   "flagged by {who}": "marcada por {who}",
   "{n} post flagged by you": "{n} publicación marcada por ti",
-  "{n} posts flagged by you": "{n} publicaciones marcadas por ti"
+  "{n} posts flagged by you": "{n} publicaciones marcadas por ti",
+  "Choose one to show it in its channel.": "Elige una para verla en su canal.",
+  "Conversation": "Conversación",
+  "Deleted by its author": "Borrada por su autor",
+  "Deleted for good by its author": "Borrada para siempre por su autor",
+  "Show the conversation": "Ver la conversación",
+  "This conversation is too long to show whole.": "Esta conversación es demasiado larga para mostrarla entera.",
+  "{n} attachment": "{n} adjunto",
+  "{n} attachments": "{n} adjuntos",
+  "{n} replies": "{n} respuestas",
+  "{n} reply": "{n} respuesta"
 }
