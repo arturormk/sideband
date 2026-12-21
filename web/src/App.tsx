@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, whenSignedOut, type Me } from './api'
 import { go, useRoute } from './route'
 import { SignIn, ChooseHandle } from './Gate'
@@ -11,13 +11,24 @@ export default function App() {
   const [problem, setProblem] = useState<string | null>(null)
   // The profile's settings once known; until then this device's last ones (main.tsx applied them).
   const [settings, setSettings] = useState<Settings>(cachedSettings)
+  // Changes show at once and are saved one after another; an answer about an earlier state (an
+  // older save's, or a profile read meanwhile) never undoes a newer change.
+  const saves = useRef({
+    last: Promise.resolve() as Promise<unknown>,
+    latest: 0, // the newest change
+    waiting: 0, // changes not answered yet
+    moved: 0, // goes up when a save starts or ends: a profile read across that may be old
+    kept: settings, // as the server last confirmed them
+  })
 
   const load = useCallback(() => {
     setProblem(null)
+    const moved = saves.current.moved
     api
       .me()
       .then((m) => {
-        if (m.settings) {
+        if (m.settings && saves.current.waiting === 0 && saves.current.moved === moved) {
+          saves.current.kept = m.settings
           applySettings(m.settings)
           setSettings(m.settings)
         }
@@ -41,17 +52,26 @@ export default function App() {
   }, [me, route.page])
 
   const changeSettings = async (s: Settings) => {
-    const before = settings
-    applySettings(s)
-    setSettings(s)
+    const q = saves.current
+    const show = (x: Settings) => {
+      applySettings(x)
+      setSettings(x)
+    }
+    const n = ++q.latest
+    q.waiting++
+    q.moved++
+    show(s)
+    const save = q.last.then(() => api.saveSettings(s))
+    q.last = save.catch(() => {})
     try {
-      const saved = await api.saveSettings(s)
-      applySettings(saved)
-      setSettings(saved)
+      q.kept = await save
+      if (n === q.latest) show(q.kept)
     } catch (e) {
-      applySettings(before)
-      setSettings(before)
+      if (n === q.latest) show(q.kept)
       throw e
+    } finally {
+      q.waiting--
+      q.moved++
     }
   }
 

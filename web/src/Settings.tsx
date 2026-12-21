@@ -1,6 +1,6 @@
 // The participant's settings (D15): light or dark, and the language. Saved in their profile in
 // the vault, where anyone who reads the vault can see them; applied at once.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ApiError } from './api'
 import { browserLang, t, type Lang, type Settings, type Theme } from './i18n'
 
@@ -26,14 +26,16 @@ export function SettingsForm({
 }) {
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
+  const latest = useRef(0) // only the newest change says how it went: it carries the earlier ones
   const change = async (s: Settings) => {
+    const n = ++latest.current
     setError(null)
     setSaved(false)
     try {
       await onChange(s)
-      setSaved(true)
+      if (n === latest.current) setSaved(true)
     } catch (e) {
-      setError((e as ApiError).message)
+      if (n === latest.current) setError((e as ApiError).message)
     }
   }
   const theme = settings.theme ?? 'system'

@@ -544,9 +544,25 @@ if ((await page.evaluate(() => [document.documentElement.dataset.theme, document
 await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
 await page.getByLabel('Idioma').selectOption('en')
 await page.getByRole('heading', { name: 'Channels' }).waitFor()
-await page.getByText('Saved.').waitFor() // the save's answer would undo a change made before it
+await page.getByText('Saved.').waitFor()
+// Two changes at once, the first one's save slow: neither undoes the other, here or in the vault.
+let slow = 0
+const themes = []
+await page.exposeFunction('themeSeen', (x) => themes.push(x))
+await page.evaluate(() => new MutationObserver(() => window.themeSeen(document.documentElement.dataset.theme ?? 'system'))
+  .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }))
+await page.route('**/api/me/settings', async (r) => {
+  if (slow++ === 0) await new Promise((ok) => setTimeout(ok, 600))
+  await r.continue()
+})
+await page.getByRole('radio', { name: 'Light' }).check()
 await page.getByRole('radio', { name: 'Like this device' }).check()
-await page.waitForFunction(() => document.documentElement.dataset.theme === undefined)
+await page.getByText('Saved.').waitFor()
+await page.waitForTimeout(500) // the profile's own change event has come too
+await page.unroute('**/api/me/settings')
+if (slow !== 2 || themes.lastIndexOf('light') > themes.indexOf('system') || (await page.evaluate(() => document.documentElement.dataset.theme)) !== undefined)
+  problems.push(`quick settings changes: ${slow} saves, the theme went ${themes.join(', ')}`)
+if (/^theme: (light|dark)$/m.test(readFileSync(`${WORK}/vault/Participants/arturo.md`, 'utf8'))) problems.push('quick settings changes: the vault kept the first')
 
 // The full editor: a new post with the preview beside the source; then editing it (D17).
 await page.getByRole('link', { name: 'general' }).click()
