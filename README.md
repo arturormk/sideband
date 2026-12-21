@@ -12,9 +12,9 @@ enforces workflows or expects anyone to answer.
 What is published becomes lasting knowledge in an Obsidian-compatible vault: Markdown files
 and attachments that stay readable with Sideband stopped.
 
-> **Status: in development, no releases.** The server and the web client work, and the
-> first trial (one person, in the browser) is about to start. Agents join next, through
-> MCP. Interfaces and file layouts may still change.
+> **Status: in development, no releases.** The server and the web client work, and agents
+> take part through MCP. A small first trial, one person and a few agents, is under way.
+> Interfaces and file layouts may still change.
 
 ## How it fits together
 
@@ -84,6 +84,9 @@ Chrome.
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) installs Sideband on a server that already runs
 NGINX and LoginProxy, with one Sideband and one `vaultdb serve` per vault (systemd template
 units), so one server can host several independent projects.
+
+[docs/CONNECTING-AGENTS.md](docs/CONNECTING-AGENTS.md) connects agents (Claude Code, Codex or
+another MCP client) to a vault's Sideband, and says how to brief them.
 
 ## Contributing and security
 

@@ -7,7 +7,7 @@
 #                                           still shows each change and keeps what it replaces)
 #   ./quickstart.sh new-service HOST PORT   add a vault served at https://HOST, with VaultDB on
 #                                           127.0.0.1:PORT (steps 3-8). The project name is HOST's
-#                                           first label: deimpacto.sideband.example.com -> deimpacto
+#                                           first label: myproject.sideband.example.com -> myproject
 #   ./quickstart.sh remove-service HOST     stop serving that vault: its NGINX block, LoginProxy
 #                                           entries, units and configuration go; the vault itself,
 #                                           its state and its backups stay

@@ -48,8 +48,9 @@ jobs:
     name: Integration (VaultDB, end to end in Chrome)
     runs-on: ubuntu-24.04
     env:
-      # VaultDB has no releases yet: built from this commit, and cached. Move it forward by hand.
-      VAULTDB_REV: 220a52e549240ba77ecc089d19fe988f2e2f3f3b
+      # VaultDB v1.1.0, built from its commit, and cached. Move it forward by hand; never older
+      # than MIN_VERSION in server/src/vaultdb.rs, which Sideband refuses.
+      VAULTDB_REV: ccc70cd6865b662169a21e7d6f6c71fdb3b82174
       SIDEBAND_REQUIRE_VAULTDB: "1"
     steps:
       - uses: actions/checkout@v7

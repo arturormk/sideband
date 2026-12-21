@@ -1,6 +1,6 @@
 # Contributing
 
-Sideband is in early development, ahead of its first trial. Issues and pull requests are
+Sideband is in early development, in its first trial. Issues and pull requests are
 welcome, but the design is still settling: for anything larger than a fix, open an issue
 to discuss it first.
 
@@ -12,7 +12,7 @@ Security problems go through [SECURITY.md](SECURITY.md), never a public issue.
   ([BLUEPRINT_INDEX.md](docs/BLUEPRINT_INDEX.md), [BLUEPRINT_TOPICS.md](docs/BLUEPRINT_TOPICS.md))
   find the right section.
 - [docs/BLUEPRINT_REQUIREMENTS.md](docs/BLUEPRINT_REQUIREMENTS.md) lists the hard constraints
-  (C1–C42) and the decision log (D1–D12). A change must keep to them: in particular, Sideband
+  (C1–C42) and the decision log (D1 onwards). A change must keep to them: in particular, Sideband
   distributes information and never orchestrates (no task assignment, workflow enforcement or
   completion tracking: C5, C37).
 - [docs/PLAN.md](docs/PLAN.md) is the plan, and the owner's direction where it differs from
