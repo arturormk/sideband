@@ -11,6 +11,7 @@ import { DetailFields, mentionsIn, SplitEditor, tagsIn } from './Editor'
 import { Html, type Opener } from './Html'
 import { IconButton } from './Icons'
 import { t } from './i18n'
+import { useMobile, useOverlay } from './mobile'
 
 interface Saved {
   draft?: string
@@ -77,7 +78,11 @@ export function Composer({
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [expanded, setExpanded] = useState(false)
+  const { open: expanded, show: expand, hide: collapse } = useOverlay('composer')
+  // On a phone, one line until it is touched, and again once something else is.
+  const mobile = useMobile()
+  const [active, setActive] = useState(false)
+  const section = useRef<HTMLElement>(null)
   const [replaceWith, setReplaceWith] = useState<string | null>(null)
   const draftId = useRef<Promise<string> | null>(s.draft ? Promise.resolve(s.draft) : null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -219,6 +224,17 @@ export function Composer({
   const tags = tagsIn(s.tags)
   const hasContent = !!(s.body.trim() || s.summary.trim() || docs.length || files.length)
   const uploading = uploads.some((u) => !u.error)
+  const folded =
+    mobile && !active && !expanded && !replyTo && !replacing && !busy && !error && preview === null &&
+    attached.length === 0 && uploads.length === 0
+  useEffect(() => {
+    if (!mobile || !active) return
+    const f = (e: PointerEvent) => {
+      if (!section.current?.contains(e.target as Node)) setActive(false)
+    }
+    document.addEventListener('pointerdown', f)
+    return () => document.removeEventListener('pointerdown', f)
+  }, [mobile, active])
 
   const reset = () => {
     setS(blank)
@@ -227,7 +243,8 @@ export function Composer({
     setUploads([])
     setPreview(null)
     setDetails(false)
-    setExpanded(false)
+    collapse()
+    setActive(false)
     draftId.current = null
     setReplaceWith(null)
     clearReply()
@@ -291,7 +308,7 @@ export function Composer({
       publish()
     } else if (e.key === 'Escape' && expanded) {
       e.preventDefault()
-      setExpanded(false)
+      collapse()
     }
   }
   const drop = (e: DragEvent) => {
@@ -308,7 +325,9 @@ export function Composer({
 
   return (
     <section
-      className={`composer${expanded ? ' full' : ''}${dragging ? ' dragging' : ''}`}
+      ref={section}
+      onFocus={() => setActive(true)}
+      className={`composer${folded ? ' folded' : ''}${expanded ? ' full' : ''}${dragging ? ' dragging' : ''}`}
       aria-label={t('Write a post in {channel}', { channel })}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -323,7 +342,7 @@ export function Composer({
         <header className="editor-head">
           <h2>{t('New post in {channel}', { channel })}</h2>
           <span className="spacer" />
-          <IconButton icon="collapse" label={t('Back to the small editor')} onClick={() => setExpanded(false)} />
+          <IconButton icon="collapse" label={t('Back to the small editor')} onClick={() => collapse()} />
         </header>
       )}
       {replyTo && (
@@ -361,7 +380,7 @@ export function Composer({
           </button>
         </div>
       )}
-      {(details || expanded) && <DetailFields v={s} set={(k, v) => set(k)(v)} onKeyDown={keys} />}
+      {(details || expanded) && !folded && <DetailFields v={s} set={(k, v) => set(k)(v)} onKeyDown={keys} />}
       {expanded ? (
         <SplitEditor
           textRef={text}
@@ -382,9 +401,13 @@ export function Composer({
         <textarea
           ref={text}
           className="body-input"
-          rows={3}
+          rows={folded ? 1 : 3}
           value={s.body}
-          placeholder={t('Post to {channel}. Markdown works; drop or paste files to attach them.', { channel })}
+          placeholder={
+            mobile
+              ? t('Post to {channel}', { channel })
+              : t('Post to {channel}. Markdown works; drop or paste files to attach them.', { channel })
+          }
           aria-label={t('Post')}
           onChange={(e) => set('body')(e.target.value)}
           onKeyDown={keys}
@@ -429,10 +452,14 @@ export function Composer({
           {error}
         </p>
       )}
-      <div className="bar">
-        <button className="quiet" onClick={() => fileInput.current?.click()}>
-          {t('Attach files')}
-        </button>
+      <div className="bar" hidden={folded}>
+        {mobile ? (
+          <IconButton icon="attachment" label={t('Attach files')} onClick={() => fileInput.current?.click()} />
+        ) : (
+          <button className="quiet" onClick={() => fileInput.current?.click()}>
+            {t('Attach files')}
+          </button>
+        )}
         <input
           ref={fileInput}
           type="file"
@@ -445,18 +472,30 @@ export function Composer({
         />
         {!expanded && (
           <>
-            <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
-              {details ? t('Hide summary and tags') : t('Add a summary and tags')}
-            </button>
-            <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
-              {preview !== null ? t('Edit') : t('Preview')}
-            </button>
+            {mobile ? (
+              // Its preview is in the full editor.
+              <IconButton
+                icon="tag"
+                label={details ? t('Hide summary and tags') : t('Add a summary and tags')}
+                aria-pressed={details}
+                onClick={() => setDetails((d) => !d)}
+              />
+            ) : (
+              <>
+                <button className="quiet" onClick={() => setDetails((d) => !d)} aria-expanded={details}>
+                  {details ? t('Hide summary and tags') : t('Add a summary and tags')}
+                </button>
+                <button className="quiet" onClick={togglePreview} aria-pressed={preview !== null}>
+                  {preview !== null ? t('Edit') : t('Preview')}
+                </button>
+              </>
+            )}
             <IconButton
               icon="expand"
               label={t('Open the full editor, with a live preview')}
               onClick={() => {
                 setPreview(null)
-                setExpanded(true)
+                expand()
               }}
             />
           </>

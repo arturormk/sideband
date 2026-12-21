@@ -6,6 +6,7 @@ import { DetailFields, mentionsIn, SplitEditor, tagsIn, type DetailValues } from
 import type { Opener } from './Html'
 import { IconButton } from './Icons'
 import { t } from './i18n'
+import { entry, isMobile, pushOver } from './mobile'
 
 export function PostEditor({
   post,
@@ -48,6 +49,19 @@ export function PostEditor({
     tagsIn(v.tags).join(' ') !== tagsIn(initial.tags).join(' ')
   const empty = !v.body.trim() && !v.summary.trim() && post.attachments.length === 0
 
+  // On a phone, Back leaves the editor, asking first as Cancel does. (The entry it leaves was
+  // pushed when the editor opened.)
+  const ended = useRef(false)
+  useEffect(() => {
+    const f = () => {
+      if (!isMobile() || ended.current || entry().over === 'edit') return
+      if (!dirty || confirm(t('Discard your changes to this post?'))) onClose()
+      else pushOver('edit')
+    }
+    window.addEventListener('popstate', f)
+    return () => window.removeEventListener('popstate', f)
+  }, [dirty, onClose])
+
   const save = async () => {
     if (busy || empty) return
     setBusy(true)
@@ -61,6 +75,7 @@ export function PostEditor({
         tags: tagsIn(v.tags),
         mentions: mentionsIn(v.body, kinds),
       })
+      ended.current = true
       onSaved(p)
     } catch (e) {
       const x = e as ApiError
@@ -78,7 +93,10 @@ export function PostEditor({
   }
 
   const cancel = () => {
-    if (!dirty || confirm(t('Discard your changes to this post?'))) onClose()
+    if (!dirty || confirm(t('Discard your changes to this post?'))) {
+      ended.current = true
+      onClose()
+    }
   }
 
   const keys = (e: KeyboardEvent) => {

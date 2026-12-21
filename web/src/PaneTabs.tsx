@@ -32,6 +32,7 @@ export function PaneTabs({
   onSelect,
   closeItem,
   onClose,
+  onBack,
 }: {
   tabs: Tab[]
   active: TabKey
@@ -39,6 +40,8 @@ export function PaneTabs({
   /** The label of the button that closes the third tab; none when there is no third tab. */
   closeItem: { label: string; onClick: () => void } | null
   onClose: () => void
+  /** On a phone the pane is a screen of its own: a Back arrow before the tabs closes it. */
+  onBack?: () => void
 }) {
   const head = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLDivElement>(null)
@@ -86,10 +89,11 @@ export function PaneTabs({
 
   return (
     <header className={`pane-head${compact ? ' compact' : ''}`} ref={head}>
+      {onBack && <IconButton icon="back" label={t('Back')} className="up" onClick={onBack} />}
       <div className="pane-tabs" role="tablist" aria-label={t('Side pane')} onKeyDown={(e) => onArrows(e, tabs, active, onSelect)}>
         {tabs.map((x) => tab(x))}
       </div>
-      <IconButton icon="pane-close" label={t('Close the side pane')} className="close" onClick={onClose} />
+      {!onBack && <IconButton icon="pane-close" label={t('Close the side pane')} className="close" onClick={onClose} />}
       <div className="pane-head measure" ref={measure} aria-hidden="true">
         <div className="pane-tabs">{tabs.map((x) => tab(x, true))}</div>
         <IconButton icon="pane-close" label="" className="close" tabIndex={-1} />

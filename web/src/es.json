@@ -483,5 +483,9 @@
   "{n} attachment": "{n} adjunto",
   "{n} attachments": "{n} adjuntos",
   "{n} replies": "{n} respuestas",
-  "{n} reply": "{n} respuesta"
+  "{n} reply": "{n} respuesta",
+  "Back": "Atrás",
+  "Main views": "Vistas principales",
+  "More actions": "Más acciones",
+  "Post to {channel}": "Publicar en {channel}"
 }

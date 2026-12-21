@@ -30,6 +30,8 @@ export interface PostContext {
   conversation?: (p: PostT) => void
   /** Who has flagged a post (D32), by handle. */
   flaggedBy?: (p: PostT) => string[]
+  /** On a phone: what else can be done to the post (edit, delete, move…), in a sheet. */
+  more?: (p: PostT) => void
   /** Flag a post for yourself, or take your flag away. */
   flag?: (p: PostT, flagged: boolean) => void
 }
@@ -255,26 +257,27 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               {flaggedByMe ? t('Remove flag') : t('Flag')}
             </button>
           )}
-          {ctx.edit && p.author === ctx.me && (
+          {!ctx.more && ctx.edit && p.author === ctx.me && (
             <button className="quiet" onClick={() => ctx.edit!(p)}>
               {t('Edit')}
             </button>
           )}
-          {ctx.delete && p.author === ctx.me && (
+          {!ctx.more && ctx.delete && p.author === ctx.me && (
             <button className="quiet" onClick={() => ctx.delete!(p)}>
               {t('Delete')}
             </button>
           )}
-          {ctx.removeAttachments && p.attachments.length > 0 && (
+          {!ctx.more && ctx.removeAttachments && p.attachments.length > 0 && (
             <button className="quiet" onClick={() => ctx.removeAttachments!(p)}>
               {t('Delete an attachment')}
             </button>
           )}
-          {ctx.move && (
+          {!ctx.more && ctx.move && (
             <button className="quiet" onClick={() => ctx.move!(p)}>
               {t('Move')}
             </button>
           )}
+          {ctx.more && <IconButton icon="more" className="post-more" label={t('More actions')} onClick={() => ctx.more!(p)} />}
         </footer>
       </div>
     </article>

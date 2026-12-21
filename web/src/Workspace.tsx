@@ -10,6 +10,8 @@ import { ChannelAbout, NewChannel } from './Channels'
 import { ChannelTree, OwnPlace, type Naming } from './ChannelTree'
 import { EMPTY, byName, folderOf, shownName } from './layout'
 import { Composer } from './Composer'
+import { ActionSheet, TabBar, type Action, type MobileTab } from './PhoneParts'
+import { back, entry, isMobile, pushOver, useMobile, useOverlay, type PaneEntry } from './mobile'
 import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
 import { DeletePost } from './DeletePost'
@@ -145,6 +147,7 @@ export function Workspace({
   onSettings: (s: Settings) => Promise<void>
   onMeChanged: () => void
 }) {
+  const mobile = useMobile()
   const [channels, setChannels] = useState<Channel[]>([])
   const [maps, setMaps] = useState<Maps | null>(null)
   // Finding channels by their words and properties (D23); `found` is null when not looking.
@@ -175,6 +178,9 @@ export function Workspace({
   // A post chosen in a conversation, to show once its channel's stream is there.
   const [jumpTo, setJumpTo] = useState<{ channel: string; id: string; seq: number } | null>(null)
   const recent = useRef<RecentHandle>(null)
+  // The post whose sheet of actions is open, on a phone.
+  const [acting, setActing] = useState<PostT | null>(null)
+  const sheet = useOverlay('actions')
 
   // How far you have read each channel (D27). A channel whose last post is past its mark shows
   // a dot: something new, nothing owed. Marks go to the server a moment later, a few at once.
@@ -271,9 +277,11 @@ export function Workspace({
   const onSearch = route.page === 'search'
   const onDocuments = route.page === 'channel' && route.documents
   const firstActive = active[0]?.name
+  // On a phone, `/` is the list of channels; wider screens open the first one there.
+  const onHome = mobile && (route.page === 'home' || route.page === 'vault')
   const byLabel = (a: Channel, b: Channel) => byName(label(a.name), label(b.name))
   const channel =
-    route.page === 'channel' ? route.channel : onRecent || onSearch ? null : (lastChannel ?? firstActive ?? null)
+    route.page === 'channel' ? route.channel : onRecent || onSearch || onHome ? null : (lastChannel ?? firstActive ?? null)
 
   const loadChannels = useCallback(() => {
     api
@@ -321,9 +329,52 @@ export function Workspace({
     api.participants().then((r) => setPeople(r.participants)).catch((e: ApiError) => setProblem(e.message))
   }, [loadChannels])
 
+  const show = useCallback((v: PaneView, wiki?: PaneEntry['wiki']) => {
+    const own = v.kind === 'scratchpad' || v.kind === 'channel' || v.kind === 'wiki'
+    if (own) setTab(v.kind)
+    else {
+      setItem(v)
+      setTab('item')
+    }
+    if (wiki) setWikiAt(wiki)
+    setPaneOpen(true)
+    // On a phone the pane is a screen, and Back leads to the one before.
+    if (isMobile()) {
+      const depth = (entry().pane?.depth ?? 0) + 1
+      const pane: PaneEntry = { depth, tab: own ? v.kind : 'item', item: own ? undefined : v, wiki }
+      history.pushState({ inApp: entry().inApp, pane }, '')
+    }
+  }, [])
+  useEffect(() => {
+    if (!mobile) return
+    const f = () => {
+      const p = entry().pane
+      setPaneOpen(!!p)
+      if (!p) return
+      setTab(p.tab)
+      if (p.item) setItem(p.item)
+      if (p.tab === 'wiki') setWikiAt(p.wiki ?? null)
+    }
+    f() // reloaded with the pane open
+    window.addEventListener('popstate', f)
+    return () => window.removeEventListener('popstate', f)
+  }, [mobile])
+  /** Do `then` on the page under the pane: at once beside it, on a phone after closing it. */
+  const leavePane = useCallback((then?: () => void) => {
+    const p = entry().pane
+    if (isMobile() && p) back(p.depth, then)
+    else then?.()
+  }, [])
+
   useEffect(() => {
     if (route.page === 'channel') setLastChannel(route.channel)
-    if (route.page === 'vault') {
+    if (route.page === 'vault' && isMobile()) {
+      // A link to a note: its screen, over its channel or the list of channels.
+      const w = wikiPageOf(route.path)
+      go(w ? channelUrl(w.channel) : '/', true)
+      if (w) show({ kind: 'wiki' }, w)
+      else show({ kind: 'note', path: route.path })
+    } else if (route.page === 'vault') {
       // A wiki page opens in its channel's wiki; any other note in the third tab.
       const w = wikiPageOf(route.path)
       if (w) {
@@ -336,8 +387,8 @@ export function Workspace({
       }
       setPaneOpen(true)
     }
-    if (route.page === 'home' && firstActive) go(channelUrl(firstActive), true)
-  }, [route, firstActive])
+    if (route.page === 'home' && firstActive && !mobile) go(channelUrl(firstActive), true)
+  }, [route, firstActive, mobile, show])
 
   // A reply started in Recent carries over to its channel; anything else starts afresh.
   useEffect(() => setReplyTo((r) => (r && r.channel === channel ? r : null)), [channel])
@@ -345,36 +396,29 @@ export function Workspace({
 
   const kinds = useMemo(() => new Map<string, Kind>(people.map((p) => [p.handle, p.kind])), [people])
 
-  const show = useCallback((v: PaneView) => {
-    if (v.kind === 'scratchpad' || v.kind === 'channel' || v.kind === 'wiki') setTab(v.kind)
-    else {
-      setItem(v)
-      setTab('item')
-    }
-    setPaneOpen(true)
-  }, [])
   const open = useMemo(
     () => ({
       note: (path: string) => {
         const w = wikiPageOf(path)
         if (w) {
           // In its channel's wiki tab.
-          setWikiAt(w)
-          show({ kind: 'wiki' })
-          go(channelUrl(w.channel))
+          // Over the page of its channel; on a phone, one more screen over this one.
+          if (!isMobile() || window.location.pathname !== channelUrl(w.channel)) go(channelUrl(w.channel))
+          show({ kind: 'wiki' }, w)
           return
         }
         show({ kind: 'note', path })
-        history.pushState(null, '', `/vault/${encodePath(path)}`)
+        if (!isMobile()) history.pushState(null, '', `/vault/${encodePath(path)}`)
       },
       file: (url: string, name: string) => show({ kind: 'file', url, name }),
       profile: (handle: string) => show({ kind: 'profile', handle }),
       document: (path: string) => show({ kind: 'document', path }),
       post: (id: string) => {
-        if (!(stream.current?.reveal(id) || recent.current?.reveal(id))) show({ kind: 'post', id })
+        if (stream.current?.reveal(id) || recent.current?.reveal(id)) leavePane()
+        else show({ kind: 'post', id })
       },
     }),
-    [show],
+    [show, leavePane],
   )
   const reportError = useCallback((m: string) => setProblem(m), [])
   const updateChannel = useCallback((c: Channel) => {
@@ -485,7 +529,14 @@ export function Workspace({
     reply: (p: PostT) => {
       setReplyTo(p)
       if (p.channel !== channel) go(channelUrl(p.channel))
+      else leavePane()
     },
+    more: mobile
+      ? (p: PostT) => {
+          setActing(p)
+          sheet.show()
+        }
+      : undefined,
     move: (p: PostT) => show({ kind: 'move', post: p }),
     removeAttachments: (p: PostT) => show({ kind: 'remove', post: p }),
     delete: (p: PostT) => show({ kind: 'delete', post: p }),
@@ -493,10 +544,19 @@ export function Workspace({
     edit: (p: PostT) => {
       if (channels.find((c) => c.name === p.channel)?.archived)
         return setProblem(t('This channel is archived: its posts stay readable, and nothing new can be written in it.'))
-      api
-        .post(p.id)
-        .then(setEditing)
-        .catch((e: ApiError) => setProblem(e.message))
+      const start = () =>
+        void api
+          .post(p.id)
+          .then((now) => {
+            if (isMobile()) pushOver('edit')
+            setEditing(now)
+          })
+          .catch((e: ApiError) => setProblem(e.message))
+      if (!mobile) return start()
+      // The editor covers its channel: go there first.
+      if (p.channel === channel) return leavePane(start)
+      go(channelUrl(p.channel))
+      start()
     },
     versions: (p: PostT) => show({ kind: 'versions', post: p }),
     conversation: (p: PostT) => show({ kind: 'conversation', id: p.id }),
@@ -531,9 +591,8 @@ export function Workspace({
       show({ kind: 'channel' })
     },
     openWiki: (ch, page) => {
-      setWikiAt({ channel: ch, page })
       go(channelUrl(ch))
-      show({ kind: 'wiki' })
+      show({ kind: 'wiki' }, { channel: ch, page })
     },
     openProfile: (handle) => show({ kind: 'profile', handle }),
   }
@@ -542,6 +601,7 @@ export function Workspace({
   const replace = (d: Doc) => {
     setReplacing(d)
     if (d.channel !== channel) go(onDocuments ? documentsUrl(d.channel) : channelUrl(d.channel))
+    else leavePane()
   }
   const replacingStale = () => {
     if (!replacing) return
@@ -556,7 +616,7 @@ export function Workspace({
   const current = channels.find((c) => c.name === channel)
   // A post chosen in a conversation: shown in its channel's stream, loaded as far back as needed.
   const jump = (p: PostT) => {
-    if (p.channel === channel && !onDocuments && stream.current) stream.current.jump(p.id, p.seq)
+    if (p.channel === channel && !onDocuments && stream.current) leavePane(() => stream.current?.jump(p.id, p.seq))
     else {
       setJumpTo({ channel: p.channel, id: p.id, seq: p.seq })
       go(channelUrl(p.channel))
@@ -573,22 +633,42 @@ export function Workspace({
           { key: 'wiki' as const, label: t('Wiki'), icon: 'wiki' as const },
         ]
       : []),
-    ...(item ? [{ key: 'item' as const, label: paneTitle(item), icon: paneIcon(item) }] : []),
+    ...(item && (!mobile || tab === 'item') ? [{ key: 'item' as const, label: paneTitle(item), icon: paneIcon(item) }] : []),
   ]
+  // On a phone what was opened is a screen of its own, and so are the channel's three.
+  const paneTabs = mobile ? tabs.filter((x) => (x.key === 'item') === (tab === 'item' && !!item)) : tabs
   const shownTab: TabKey | null = tabs.some((x) => x.key === tab) ? tab : (tabs[0]?.key ?? null)
   const itemShown = (kind: ItemView['kind']) => paneOpen && shownTab === 'item' && item?.kind === kind
   // Panels stay as they are (an entry being edited, a scroll position) while another tab is
   // shown: each is kept once it has been shown, until the pane closes.
   const [kept, setKept] = useState<Set<TabKey>>(new Set())
+  // On a phone, where Back closes the pane by a slip of the thumb, the channel's own panels are
+  // kept while it is closed too, until another channel is opened.
+  const paneAway = mobile && !paneOpen
   useEffect(() => {
     if (!paneOpen) {
-      if (kept.size) setKept(new Set())
+      if (kept.size && !mobile) setKept(new Set())
     }
     else if (shownTab && !kept.has(shownTab)) setKept(new Set(kept).add(shownTab))
-  }, [paneOpen, shownTab, kept])
-  const keep = (k: TabKey) => k === shownTab || kept.has(k)
+  }, [paneOpen, shownTab, kept, mobile])
+  useEffect(() => {
+    if (isMobile() && !entry().pane) setKept(new Set())
+  }, [channel])
+  const keep = (k: TabKey) => (paneAway ? k !== 'item' && kept.has(k) : k === shownTab || kept.has(k))
   const leaveVault = () => {
     if (route.page === 'vault') go(channel ? channelUrl(channel) : '/recent')
+  }
+  // On a phone the pane's screen changes in its history entry too (a tab is not one more screen).
+  const wikiFor = (k: TabKey) => (k === 'wiki' && wikiAt?.channel === channel ? wikiAt : undefined)
+  const openTab = (k: TabKey) => k !== 'item' && show({ kind: k }, wikiFor(k))
+  const selectTab = (k: TabKey) => {
+    setTab(k)
+    const now = entry()
+    if (mobile && now.pane) history.replaceState({ ...now, pane: { ...now.pane, tab: k, wiki: wikiFor(k) } }, '')
+  }
+  const closeEditor = () => {
+    setEditing(null)
+    if (isMobile() && entry().over === 'edit') back(1)
   }
   const closeItem = () => {
     setItem(null)
@@ -621,15 +701,103 @@ export function Workspace({
     </li>
   )
 
+  // The channels with a dot, gathered under Recent (on a phone, first in the list): where
+  // something new is (D27).
+  const newChannels = newNames.size > 0 && (
+    <ul className="new-channels" aria-label={t('Channels with new posts')}>
+      {channels
+        .filter((c) => newNames.has(c.name))
+        .sort(byLabel)
+        .map((c) => (
+          <li key={c.name}>
+            <a
+              href={channelUrl(c.name)}
+              title={label(c.name) !== c.name ? c.name : undefined}
+              aria-current={c.name === channel ? 'page' : undefined}
+              className="new"
+              onClick={(e) => {
+                e.preventDefault()
+                go(channelUrl(c.name))
+              }}
+            >
+              <span className="name">{label(c.name)}</span>
+              <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />
+            </a>
+          </li>
+        ))}
+    </ul>
+  )
+  const meBar = (
+    <div className="me">
+      <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
+      <span className="me-actions">
+        <IconButton
+          icon="settings"
+          label={t('Settings')}
+          aria-pressed={itemShown('settings')}
+          onClick={() => (itemShown('settings') ? setPaneOpen(false) : show({ kind: 'settings' }))}
+        />
+        <SignOut icon />
+      </span>
+    </div>
+  )
+  const notice = (problem || external) && (
+    <div className="notice" role="status">
+      <p>{problem ?? external}</p>
+      <button
+        className="quiet"
+        onClick={() => {
+          setProblem(null)
+          setExternal(null)
+        }}
+      >
+        {t('Dismiss')}
+      </button>
+    </div>
+  )
+  // What a phone's sheet offers for a post, beyond its Reply and Flag.
+  const actionsFor = (p: PostT): Action[] => {
+    const mine = p.author === me.handle
+    return [
+      ...(mine ? [{ icon: 'edit' as const, label: t('Edit'), run: () => ctx.edit(p) }] : []),
+      { icon: 'move', label: t('Move'), run: () => ctx.move(p) },
+      ...(p.attachments.length ? [{ icon: 'attachment' as const, label: t('Delete an attachment'), danger: true, run: () => ctx.removeAttachments(p) }] : []),
+      ...(mine ? [{ icon: 'trash' as const, label: t('Delete'), danger: true, run: () => ctx.delete(p) }] : []),
+    ]
+  }
+  // A phone's views, at the foot of the screen; Flagged is the pane, over whichever is under it.
+  const flagsShown = mobile && itemShown('flags')
+  const selectView = (k: MobileTab) => {
+    if (k === 'flagged') {
+      if (!flagsShown) show({ kind: 'flags' })
+      return
+    }
+    const url = k === 'channels' ? '/' : k === 'recent' ? '/recent' : searchUrl(route.page === 'search' ? route.q : '', route.page === 'search' ? route.channel : '')
+    if (url === window.location.pathname + window.location.search) leavePane()
+    else go(url)
+  }
+
   return (
     <div
-      className={`workspace${paneOpen && shownTab ? ' with-pane' : shownTab ? ' with-strip' : ''}`}
+      className={`workspace${mobile ? ' mobile' : ''}${paneOpen && shownTab ? ' with-pane' : shownTab ? ' with-strip' : ''}`}
       style={{ '--rail-width': `${railWidth}px`, '--pane-width': `${paneWidth}px` } as CSSProperties}
     >
-      <nav className="rail" aria-label={t('Channels and people')}>
+      <nav className="rail" aria-label={t('Channels and people')} hidden={mobile && !onHome} inert={mobile && paneOpen}>
+        {mobile && (
+          <header className="app-bar">
+            <p className="wordmark">Sideband</p>
+            {meBar}
+          </header>
+        )}
         <div className="rail-scroll">
-          <p className="wordmark">Sideband</p>
-          <ul>
+          {!mobile && <p className="wordmark">Sideband</p>}
+          {mobile && newChannels && (
+            <>
+              <h2>{t('New posts')}</h2>
+              {newChannels}
+            </>
+          )}
+          {!mobile && <ul>
             <li>
               <a
                 href="/recent"
@@ -642,31 +810,7 @@ export function Workspace({
               >
                 {t('Recent')}
               </a>
-              {newNames.size > 0 && (
-                // The channels with a dot, gathered under Recent: where something new is (D27).
-                <ul className="new-channels" aria-label={t('Channels with new posts')}>
-                  {channels
-                    .filter((c) => newNames.has(c.name))
-                    .sort(byLabel)
-                    .map((c) => (
-                      <li key={c.name}>
-                        <a
-                          href={channelUrl(c.name)}
-                          title={label(c.name) !== c.name ? c.name : undefined}
-                          aria-current={c.name === channel ? 'page' : undefined}
-                          className="new"
-                          onClick={(e) => {
-                            e.preventDefault()
-                            go(channelUrl(c.name))
-                          }}
-                        >
-                          <span className="name">{label(c.name)}</span>
-                          <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />
-                        </a>
-                      </li>
-                    ))}
-                </ul>
-              )}
+              {newChannels}
             </li>
             <li>
               <a
@@ -699,7 +843,7 @@ export function Workspace({
                 )}
               </a>
             </li>
-          </ul>
+          </ul>}
           <div className="rail-head">
             <h2>{t('Channels')}</h2>
             {newNames.size > 0 && (
@@ -783,30 +927,21 @@ export function Workspace({
             ))}
           </ul>
         </div>
-        <div className="me">
-          <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
-          <span className="me-actions">
-            <IconButton
-              icon="settings"
-              label={t('Settings')}
-              aria-pressed={itemShown('settings')}
-              onClick={() => (itemShown('settings') ? setPaneOpen(false) : show({ kind: 'settings' }))}
-            />
-            <SignOut icon />
-          </span>
-        </div>
-        <Resize
+        {!mobile && meBar}
+        {!mobile &&         <Resize
           bounds={RAIL}
           side="left"
           width={railWidth}
           onWidth={setRailWidth}
           className="rail-resize"
           label={t('Width of the side bar')}
-        />
+        />}
       </nav>
 
       <main
         className="channel"
+        hidden={onHome}
+        inert={mobile && paneOpen}
         aria-label={onRecent ? t('Recent posts') : onSearch ? t('Search') : (channel ?? t('Channel'))}
       >
         <header className="channel-head">
@@ -822,6 +957,14 @@ export function Workspace({
             </>
           ) : (
             <>
+              {mobile && (
+                <IconButton
+                  icon="back"
+                  label={t('Back')}
+                  className="up"
+                  onClick={() => (entry().inApp ? history.back() : go('/', true))}
+                />
+              )}
               <h1 className="channel-name">{channel ? label(channel) : ''}</h1>
               {channel && label(channel) !== channel && (
                 <span className="real-name" title={t('Everyone else, and every agent, knows it by this name.')}>
@@ -830,6 +973,7 @@ export function Workspace({
               )}
               {current?.archived && <span className="badge">{t('archived')}</span>}
               {current?.topic && <p className="topic">{current.topic}</p>}
+              {mobile && channel && <PaneStrip tabs={tabs.filter((x) => x.key !== 'item')} onOpen={openTab} />}
               {channel && (
                 <nav className="channel-tabs" aria-label={t('Views of the channel')}>
                   <a
@@ -837,7 +981,7 @@ export function Workspace({
                     aria-current={!onDocuments ? 'page' : undefined}
                     onClick={(e) => {
                       e.preventDefault()
-                      go(channelUrl(channel))
+                      go(channelUrl(channel), mobile)
                     }}
                   >
                     {t('Posts')}
@@ -847,7 +991,7 @@ export function Workspace({
                     aria-current={onDocuments ? 'page' : undefined}
                     onClick={(e) => {
                       e.preventDefault()
-                      go(documentsUrl(channel))
+                      go(documentsUrl(channel), mobile)
                     }}
                   >
                     {t('Documents')}
@@ -857,20 +1001,7 @@ export function Workspace({
             </>
           )}
         </header>
-        {(problem || external) && (
-          <div className="notice" role="status">
-            <p>{problem ?? external}</p>
-            <button
-              className="quiet"
-              onClick={() => {
-                setProblem(null)
-                setExternal(null)
-              }}
-            >
-              {t('Dismiss')}
-            </button>
-          </div>
-        )}
+        {!mobile && notice}
         {onRecent && <Recent ctx={recentCtx} ref={recent} onError={reportError} />}
         {route.page === 'search' && (
           <Search
@@ -900,6 +1031,7 @@ export function Workspace({
                 ctx={ctx}
                 ref={stream}
                 onError={reportError}
+                covered={mobile && paneOpen}
                 onRead={(seq) => markRead({ [channel]: seq })}
                 jumpTo={jumpTo?.channel === channel ? jumpTo : null}
                 onJumped={() => setJumpTo(null)}
@@ -934,18 +1066,18 @@ export function Workspace({
             post={editing}
             kinds={kinds}
             open={open}
-            onClose={() => setEditing(null)}
+            onClose={closeEditor}
             onSaved={(p) => {
-              setEditing(null)
+              closeEditor()
               showEdited(p)
             }}
           />
         )}
       </main>
 
-      {paneOpen && shownTab && (
-        <aside className="pane" aria-label={t('Side pane')}>
-          <Resize
+      {shownTab && (paneOpen || (paneAway && channel && kept.size > 0)) && (
+        <aside className={`pane${flagsShown ? ' tabbed' : ''}`} aria-label={t('Side pane')} hidden={paneAway}>
+          {!mobile && <Resize
             bounds={PANE}
             side="right"
             width={paneWidth}
@@ -953,12 +1085,14 @@ export function Workspace({
             onWidth={setPaneWidth}
             className="pane-resize"
             label={t('Width of the side pane')}
-          />
+          />}
           <PaneTabs
-            tabs={tabs}
+            key={mobile ? 'phone' : 'wide'}
+            tabs={paneTabs}
             active={shownTab}
-            onSelect={setTab}
-            closeItem={item ? { label: t('Close this tab'), onClick: closeItem } : null}
+            onSelect={selectTab}
+            onBack={mobile ? () => history.back() : undefined}
+            closeItem={item && !mobile ? { label: t('Close this tab'), onClick: closeItem } : null}
             onClose={() => {
               setPaneOpen(false)
               leaveVault()
@@ -988,7 +1122,10 @@ export function Workspace({
                   peers={channels.filter((c) => folderOf(layout, c.name) === folderOf(layout, current.name))}
                   own={<OwnPlace key={`${current.name}:${layout.channels[current.name]?.name ?? ''}`} channel={current.name} layout={layout} onLayout={saveLayout} />}
                   maps={maps}
-                  onFind={(key, value) => setFind({ q: '', prop: [key, value] })}
+                  onFind={(key, value) => {
+                    setFind({ q: '', prop: [key, value] })
+                    if (mobile) go('/') // where the list is
+                  }}
                   kinds={kinds}
                   open={open}
                   openProfile={(h) => show({ kind: 'profile', handle: h })}
@@ -1006,7 +1143,7 @@ export function Workspace({
                 channel={channel}
                 archived={!!current?.archived}
                 page={wikiAt?.channel === channel ? wikiAt.page : HOME}
-                onPage={(page) => setWikiAt({ channel, page })}
+                onPage={(page) => (mobile ? show({ kind: 'wiki' }, { channel, page }) : setWikiAt({ channel, page }))}
                 version={wikiVersion}
                 open={open}
               />
@@ -1044,6 +1181,7 @@ export function Workspace({
                   taken={channels.map((c) => c.name)}
                   onCreated={(c) => {
                     updateChannel(c)
+                    if (mobile) return go(channelUrl(c.name), true)
                     setItem(null)
                     show({ kind: 'channel' })
                     go(channelUrl(c.name))
@@ -1054,7 +1192,7 @@ export function Workspace({
           )}
         </aside>
       )}
-      {!paneOpen && shownTab && (
+      {!mobile && !paneOpen && shownTab && (
         <PaneStrip
           tabs={tabs}
           onOpen={(k) => {
@@ -1063,6 +1201,15 @@ export function Workspace({
           }}
         />
       )}
+      {mobile && !channel && (
+        <TabBar
+          active={flagsShown ? 'flagged' : onRecent ? 'recent' : onSearch ? 'search' : 'channels'}
+          hasNew={newNames.size > 0}
+          onSelect={selectView}
+        />
+      )}
+      {mobile && sheet.open && acting && <ActionSheet post={acting} actions={actionsFor(acting)} onClose={sheet.hide} />}
+      {mobile && notice}
     </div>
   )
 }

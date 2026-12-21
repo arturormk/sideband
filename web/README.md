@@ -36,6 +36,16 @@ are still in English.
 with a `[dev]` listener (`SIDEBAND=http://127.0.0.1:8822` by default): every request there
 acts as the configured user, standing in for LoginProxy.
 
+## On a phone
+
+A narrow window, or a phone held sideways, gets a layout of its own (`mobile.ts` says when;
+`mobile.css`, all under `.workspace.mobile`, so wider screens never see it): one screen at a
+time, with Channels, Recent, Search and Flagged at the foot. `/` is the list of channels there.
+A channel has the side pane's tabs as icons at the top; the pane, the full editor and a post's
+"More actions" cover the screen, each an entry in the browser's history (`history.state`), so
+the phone's Back closes what is on top. The composer is one line until it is touched. The
+address stays the page's when a note is opened over it.
+
 ## End-to-end test
 
 ```sh
@@ -46,7 +56,9 @@ Builds the server and the client, starts a scratch `vaultdb serve` and Sideband 
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
 document, the scratchpad (including an entry conflict), publishing with an image, a
 Markdown document and a PDF, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
-the sign-in redirect. It fails on any console error, CSP violation or failed request, and
+the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
+a vault and servers of its own (`run.sh phone` runs it alone): nothing wider than the screen, and
+Back closing what is on top. It fails on any console error, CSP violation or failed request, and
 leaves screenshots in `target/web-e2e/shots/`. Needs `vaultdb` on PATH, Chrome
 (`CHROME=`), and `playwright-core` (`PLAYWRIGHT_DIR=`, see `tools/web-lab/README.md`).
 Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
@@ -71,4 +83,5 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `ChannelProperties.tsx` | A channel's own properties (D23): shown (emails, phones, http(s) links become links; a value finds the channels sharing it), and edited with peers' keys, values and types suggested. |
 | `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): still at rest (the vault's `map.png`, or a map that ignores the mouse), live after "Change the map" (Leaflet, loaded with the first map): storing the view; coordinates and map links parsed without a geocoder. |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
+| `mobile.ts`, `PhoneParts.tsx`, `mobile.css` | The phone layout: when it applies and its history entries; the bar at the foot and the sheet of actions; its styles. |
 | `Html.tsx` | Server-rendered HTML; vault links open in the side pane; a wiki's links to missing pages make them. |

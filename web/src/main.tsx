@@ -4,6 +4,7 @@ import '@fontsource-variable/atkinson-hyperlegible-next/wght.css'
 import '@fontsource-variable/atkinson-hyperlegible-next/wght-italic.css'
 import '@fontsource-variable/source-serif-4/wght.css'
 import './styles.css'
+import './mobile.css'
 import App from './App'
 import { applySettings, cachedSettings } from './i18n'
 

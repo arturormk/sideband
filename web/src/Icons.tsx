@@ -143,6 +143,31 @@ const paths: Record<string, ReactNode> = {
       <path d="M5 12h14" />
     </>
   ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M20.5 20.5L16 16" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5" cy="12" r="1" />
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+    </>
+  ),
+  tag: (
+    <>
+      <path d="M3 4v7.5l9.2 9.2a1 1 0 0 0 1.4 0l6.6-6.6a1 1 0 0 0 0-1.4L11.5 4z" />
+      <path d="M7.5 8.5v.01" />
+    </>
+  ),
+  edit: (
+    <>
+      <path d="M4 20h4L19.5 8.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16z" />
+      <path d="M14 6l4 4" />
+    </>
+  ),
   conversation: (
     <>
       <path d="M4 5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H9l-3 3v-3H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />

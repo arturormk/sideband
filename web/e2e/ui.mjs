@@ -544,6 +544,7 @@ if ((await page.evaluate(() => [document.documentElement.dataset.theme, document
 await page.getByRole('button', { name: 'Ajustes', exact: true }).click()
 await page.getByLabel('Idioma').selectOption('en')
 await page.getByRole('heading', { name: 'Channels' }).waitFor()
+await page.getByText('Saved.').waitFor() // the save's answer would undo a change made before it
 await page.getByRole('radio', { name: 'Like this device' }).check()
 await page.waitForFunction(() => document.documentElement.dataset.theme === undefined)
 

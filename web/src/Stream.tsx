@@ -3,6 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { api, ApiError, type Post as PostT } from './api'
 import { Post, type PostContext } from './Post'
 import { plural, t } from './i18n'
+import { isMobile } from './mobile'
 
 export interface StreamHandle {
   /** Something was published in this channel up to `seq`: fetch what's missing. */
@@ -24,6 +25,7 @@ export function Stream({
   ref,
   onError,
   onRead,
+  covered = false,
   jumpTo,
   onJumped,
 }: {
@@ -33,6 +35,8 @@ export function Stream({
   onError: (m: string) => void
   /** The newest post is in view, on a page that is seen: read up to `seq` (D27). */
   onRead?: (seq: number) => void
+  /** Something covers the stream (the side pane, on a phone): nothing is being read. */
+  covered?: boolean
   /** A post to show once the channel has loaded (opened from another channel's conversation). */
   jumpTo?: { id: string; seq: number } | null
   /** `jumpTo` was taken. */
@@ -52,19 +56,39 @@ export function Stream({
   const ready = useRef(false)
   const pending = useRef(0) // the newest seq announced while loading
   const onReadRef = useRef(onRead)
+  const coveredRef = useRef(covered)
   useEffect(() => {
     onReadRef.current = onRead
+    coveredRef.current = covered
   })
   // Read when following the newest posts on a page in view; scrolled up, or in a hidden tab,
   // the channel stays new.
   const read = useCallback(() => {
-    if (ready.current && pinned.current && last.current > 0 && document.visibilityState === 'visible')
+    if (ready.current && pinned.current && last.current > 0 && !coveredRef.current && document.visibilityState === 'visible')
       onReadRef.current?.(last.current)
   }, [])
   useEffect(() => {
     document.addEventListener('visibilitychange', read)
     return () => document.removeEventListener('visibilitychange', read)
   }, [read])
+  useEffect(() => {
+    if (!covered) read()
+  }, [covered, read])
+
+  // On a phone the on-screen keyboard and the composer take height from the stream: what was at
+  // its foot stays there.
+  useEffect(() => {
+    const el = box.current
+    if (!el) return
+    let height = el.clientHeight
+    const ro = new ResizeObserver(() => {
+      const was = height
+      height = el.clientHeight
+      if (isMobile() && was > 0 && height > 0) el.scrollTop += was - height
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   useEffect(() => {
     let gone = false

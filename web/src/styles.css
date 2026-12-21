@@ -1402,90 +1402,6 @@ button.edited {
   }
 }
 
-@media (max-width: 760px) {
-  :root {
-    --gutter: 2.5rem;
-  }
-  .workspace,
-  .workspace.with-pane,
-  .workspace.with-strip {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .pane-strip {
-    position: fixed;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 9;
-    border: 1px solid var(--rule);
-    border-right: 0;
-    border-radius: 8px 0 0 8px;
-    box-shadow: -0.25rem 0 1rem rgb(0 0 0 / 0.08);
-  }
-  .rail,
-  .rail-scroll {
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
-  }
-  .rail {
-    border-right: 0;
-    border-bottom: 1px solid var(--rule);
-    padding: 0.6rem 1rem;
-  }
-  .rail-scroll {
-    padding: 0;
-    overflow: visible;
-  }
-  .rail-resize,
-  .rail li > a .count {
-    display: none;
-  }
-  .rail .wordmark {
-    margin: 0;
-  }
-  .rail h2,
-  .rail .people {
-    display: none;
-  }
-  .rail ul {
-    display: flex;
-    gap: 0.75rem;
-  }
-  .rail .me {
-    margin: 0 0 0 auto;
-    padding: 0;
-    border: 0;
-    gap: 0.5rem;
-  }
-  .channel-head,
-  .notice {
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
-  .stream-inner {
-    padding-right: 1rem;
-    padding-left: 0;
-  }
-  .composer {
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
-  .details,
-  .composer.full .details {
-    grid-template-columns: 1fr;
-  }
-  .composer.full {
-    padding: 0.75rem 1rem;
-  }
-  .split-editor.split {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
-  }
-}
-
 /* Recent: posts of every channel, each saying where it is. */
 .post .in-channel {
   font-size: 0.875rem;
@@ -2285,24 +2201,6 @@ pre.diff .same {
   font-size: 0.875rem;
 }
 
-@media (max-width: 760px) {
-  .documents {
-    flex-direction: column;
-    overflow-y: auto;
-  }
-  .documents-main {
-    overflow: visible;
-    padding: 1rem;
-  }
-  .calendar {
-    width: auto;
-    max-width: 22rem;
-    border-left: 0;
-    border-top: 1px solid var(--rule);
-    overflow: visible;
-  }
-}
-
 /* Your own folders in the rail (D24): only you see them. */
 .rail .channel-tree ul {
   margin-left: 0.7rem;
@@ -2415,19 +2313,6 @@ pre.diff .same {
 .own-name label {
   flex: 1;
 }
-@media (max-width: 760px) {
-  /* A row of channels: folders open into it, their names left out. */
-  .rail .channel-tree,
-  .rail .channel-tree ul,
-  .rail .channel-tree .folder {
-    display: contents;
-  }
-  .rail .folder-row,
-  .rail .folder-name {
-    display: none;
-  }
-}
-
 /* A channel's wiki (D26): a bar with Home, all pages and the page's actions; the page below. */
 .wiki {
   display: grid;

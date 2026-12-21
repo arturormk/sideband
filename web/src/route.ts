@@ -1,6 +1,7 @@
 // The client's few routes: /login (with ?step=… for multi-factor authentication), /recent, /search?q=…, /c/<channel>, /c/<channel>/documents,
 // /vault/<path of a note>.
 import { useEffect, useState } from 'react'
+import { entry } from './mobile'
 
 /**
  * The steps of signing in, as the server's login endpoint redirects to them (LoginProxy's
@@ -62,9 +63,12 @@ export function searchUrl(q: string, channel = ''): string {
 }
 
 export function go(url: string, replace = false) {
-  if (url === window.location.pathname + window.location.search) return
-  if (replace) history.replaceState(null, '', url)
-  else history.pushState(null, '', url)
+  // On a phone, what covers the page is a history entry of its own (mobile.ts): going to the
+  // page under it is going somewhere.
+  const now = entry()
+  if (url === window.location.pathname + window.location.search && !now.pane && !now.over) return
+  if (replace) history.replaceState({ inApp: !!(now.inApp || now.pane) }, '', url)
+  else history.pushState({ inApp: true }, '', url)
   window.dispatchEvent(new PopStateEvent('popstate'))
 }
 

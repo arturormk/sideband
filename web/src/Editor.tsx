@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, t
 import { api, ApiError, type Kind } from './api'
 import { Html, type Opener } from './Html'
 import { t } from './i18n'
+import { useMobile } from './mobile'
 
 /** The handles a body mentions (`@handle`), those of participants only. */
 export function mentionsIn(body: string, kinds: Map<string, Kind>): string[] {
@@ -83,7 +84,10 @@ export function SplitEditor({
   /** A wiki page's source: the preview resolves links from the wiki (D26). */
   wiki?: boolean
 }) {
-  const [layout, setLayoutState] = useState<Layout>(savedLayout)
+  // Side by side needs a wide screen: on a phone, the source or its preview.
+  const mobile = useMobile()
+  const [chosen, setLayoutState] = useState<Layout>(savedLayout)
+  const layout = mobile && chosen === 'split' ? 'source' : chosen
   const setLayout = (l: Layout) => {
     setLayoutState(l)
     if (l === 'split') localStorage.removeItem(LAYOUT_KEY)
@@ -103,7 +107,7 @@ export function SplitEditor({
 
   const choices: [Layout, string][] = [
     ['source', t('Source')],
-    ['split', t('Side by side')],
+    ...(mobile ? [] : [['split', t('Side by side')] as [Layout, string]]),
     ['preview', t('Preview')],
   ]
   return (

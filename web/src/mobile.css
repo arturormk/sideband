@@ -1,0 +1,565 @@
+/* The phone layout (mobile.ts says when): one screen at a time. The list of channels, Recent
+   and Search have a bar of tabs at the foot; a channel has Back, and its panels as icons, at
+   the top; the side pane and the full editor cover the screen. Everything here is under
+   .workspace.mobile, so wider screens never see it. */
+
+.workspace.mobile {
+  --gutter: 2.25rem;
+  --bar: 3.25rem;
+  --tab-bar: calc(3.5rem + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+
+  [hidden] {
+    display: none;
+  }
+  button,
+  a {
+    touch-action: manipulation;
+  }
+  /* Room for a thumb; and a smaller text would make iOS zoom into a field. */
+  button.quiet {
+    min-height: 2.5rem;
+  }
+  button.icon-button {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    font-size: 1.1875rem;
+  }
+  input:not([type='checkbox'], [type='radio']),
+  textarea,
+  select {
+    font-size: 1rem;
+  }
+  select {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .pane-body label:not(.check) {
+    min-width: 0;
+  }
+  .channel-form label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  button.quiet:active,
+  .rail li > a:active,
+  .rail .folder-row:active {
+    background: var(--wash);
+  }
+
+  /* --- the list of channels --- */
+
+  .app-bar,
+  .channel-head,
+  .pane-head:not(.measure) {
+    flex: none;
+    background: var(--surface);
+    border-bottom: 1px solid var(--rule);
+    padding: env(safe-area-inset-top) 0.25rem 0;
+  }
+  .app-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: calc(var(--bar) + env(safe-area-inset-top));
+    padding-left: 1rem;
+  }
+  .rail .wordmark {
+    margin: 0;
+  }
+  .rail .me {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  .rail {
+    flex: 1;
+    border: 0;
+  }
+  .rail-scroll {
+    padding: 0.5rem 1rem 1.5rem;
+    overscroll-behavior: contain;
+  }
+  .rail h2 {
+    font-size: 0.875rem;
+  }
+  .rail-scroll > h2:first-child {
+    margin-top: 0.5rem;
+  }
+  .rail-head {
+    align-items: center;
+    margin-top: 0.5rem;
+  }
+  .rail-head h2 {
+    flex: 1;
+  }
+  .rail .add {
+    min-width: 2.75rem;
+    font-size: 1.25rem;
+  }
+  .rail .new-channels {
+    margin: 0;
+  }
+  .rail li > a {
+    align-items: center;
+    min-height: 2.875rem;
+    font-size: 1.0625rem;
+    border-radius: 8px;
+  }
+  .rail li > a .count {
+    order: 1;
+    font-size: 0.875rem;
+  }
+  .rail .new-dot {
+    width: 0.55rem;
+    height: 0.55rem;
+    background: var(--person);
+  }
+  .rail .folder-toggle {
+    min-height: 2.875rem;
+    align-items: center;
+    font-size: 1rem;
+  }
+  .rail .folder-actions button {
+    min-width: 2.5rem;
+    font-size: 1rem;
+  }
+  .rail .archived summary {
+    padding: 0.75rem 0;
+    font-size: 0.9375rem;
+  }
+  .rail .people .author {
+    min-height: 2.75rem;
+    min-width: 50%;
+  }
+  .channel-find input {
+    padding: 0.55rem 0.75rem;
+    border-radius: 8px;
+  }
+
+  .tab-bar {
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: var(--tab-bar);
+    padding-bottom: env(safe-area-inset-bottom);
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+  }
+  .tab-bar button {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 0.2rem;
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 0.75rem;
+    font-weight: 600;
+  }
+  .tab-bar button[aria-current='page'] {
+    color: var(--person);
+  }
+  .tab-icon {
+    position: relative;
+    font-size: 1.25rem;
+  }
+  .tab-icon .new-dot {
+    position: absolute;
+    top: -0.1rem;
+    right: -0.4rem;
+    width: 0.55rem;
+    height: 0.55rem;
+    border-radius: 50%;
+    background: var(--person);
+    box-shadow: 0 0 0 2px var(--surface);
+  }
+
+  /* --- a channel, Recent, Search --- */
+
+  .channel {
+    flex: 1;
+    height: auto;
+    min-width: 0;
+  }
+  .channel-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-rows: minmax(var(--bar), auto);
+    align-items: center;
+    gap: 0;
+  }
+  .channel-head h1 {
+    grid-area: 1 / 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 1.1875rem;
+  }
+  .channel-head h1:first-child {
+    grid-column: 1 / -1;
+    padding-left: 0.75rem;
+  }
+  .channel-head .topic,
+  .channel-head .real-name,
+  .channel-head .badge {
+    display: none; /* in the channel's own panel */
+  }
+  .channel-head .pane-strip {
+    grid-area: 1 / 3;
+    flex-direction: row;
+    gap: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+  .channel-tabs {
+    grid-column: 1 / -1;
+    gap: 0;
+  }
+  .channel-head .channel-tabs {
+    align-self: stretch;
+  }
+  .channel-tabs a {
+    flex: 1;
+    text-align: center;
+    padding: 0.45rem;
+    border-radius: 0;
+  }
+  .channel-tabs a[aria-current='page'] {
+    background: none;
+  }
+
+  .stream {
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+  }
+  .stream-inner {
+    padding: 0.5rem 1rem 1rem 0;
+  }
+  .post .seq {
+    padding-right: 0.7rem;
+    font-size: 0.75rem;
+  }
+  .post-main {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: 0.9rem;
+  }
+  .summary {
+    font-size: 1.0625rem;
+  }
+  .more {
+    min-height: 2.5rem;
+  }
+  .post .conversation-link,
+  .post .own-flag {
+    /* A big target in a line of text, without making the line taller. */
+    margin-block: -0.6rem;
+    align-items: center;
+  }
+  .post footer {
+    gap: 0 0.5rem;
+  }
+  .post footer .quiet {
+    padding-inline: 0.6rem;
+    margin-left: -0.25rem;
+  }
+  .thumb img {
+    max-width: 100%;
+  }
+  .attachments,
+  .thumbs,
+  .thumb {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .channel-form .entry-actions {
+    margin-left: 0;
+  }
+  .quoted {
+    overflow-wrap: anywhere;
+  }
+  /* A wide table scrolls; its words stay whole. */
+  .prose :is(th, td) {
+    overflow-wrap: normal;
+    min-width: 4rem;
+  }
+
+  .archived-note {
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+  }
+
+  .composer {
+    padding: 0.6rem 0.75rem calc(0.6rem + env(safe-area-inset-bottom));
+    max-height: 75%;
+    overflow-y: auto;
+    flex: none;
+  }
+  .composer > * {
+    max-width: none;
+  }
+  .body-input {
+    border-radius: 12px;
+    padding: 0.6rem 0.85rem;
+  }
+  .composer.folded .body-input {
+    min-height: 2.75rem;
+    height: 2.75rem;
+    resize: none;
+    overflow: hidden;
+    border-radius: 1.375rem;
+    background: var(--paper);
+  }
+  .bar {
+    margin: 0;
+    gap: 0.25rem;
+    flex-wrap: nowrap;
+  }
+  .bar .hint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .publish {
+    min-width: 0;
+    min-height: 2.75rem;
+  }
+  .details,
+  .composer.full .details {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .composer.full {
+    position: fixed;
+    z-index: 20;
+    max-height: none;
+    padding: calc(0.5rem + env(safe-area-inset-top)) 0.75rem calc(0.6rem + env(safe-area-inset-bottom));
+  }
+  .editor-head {
+    align-items: center;
+  }
+  .editor-head .hint {
+    display: none;
+  }
+  .editor-head h2 {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .split-editor .source {
+    font-size: 1rem;
+  }
+
+  .documents {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .documents-main {
+    flex: none;
+    overflow: visible;
+  }
+  .documents-main,
+  .search-main {
+    padding: 1rem;
+  }
+  .search-main,
+  .doc-list,
+  .doc-item {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .search-form {
+    flex-wrap: wrap;
+  }
+  .search-form input[type='search'],
+  .search-form select {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .calendar {
+    width: auto;
+    max-width: 22rem;
+    border-left: 0;
+    border-top: 1px solid var(--rule);
+    overflow: visible;
+  }
+
+  /* --- the side pane: a screen of its own --- */
+
+  .pane {
+    position: fixed;
+    inset: 0;
+    width: auto;
+    height: auto;
+    z-index: 10;
+    border: 0;
+    box-shadow: none;
+    padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  }
+  /* Flagged is one of the tabs at the foot. */
+  .pane.tabbed {
+    bottom: var(--tab-bar);
+  }
+  .pane.tabbed .up {
+    visibility: hidden;
+    width: 0.5rem;
+    min-width: 0;
+    padding: 0;
+  }
+  .pane-head:not(.measure) {
+    align-items: stretch;
+    gap: 0;
+    min-height: calc(var(--bar) + env(safe-area-inset-top));
+  }
+  .up {
+    align-self: center;
+  }
+  .pane-tabs {
+    flex: 1;
+  }
+  .pane-tab {
+    border-radius: 0;
+  }
+  .pane-tab > button[role='tab'] {
+    min-height: var(--bar);
+    min-width: 2.75rem;
+    justify-content: center;
+  }
+  .pane-tab.active {
+    background: none;
+  }
+  /* Something opened: its name is the screen's title. */
+  .pane-tab:only-child {
+    box-shadow: none;
+  }
+  .pane-tab:only-child > button[role='tab'] {
+    font-size: 1.1875rem;
+    font-weight: 800;
+  }
+  .pane-body {
+    padding: 1rem 1rem calc(2rem + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    min-width: 0;
+  }
+  .reader,
+  .wiki,
+  .pads,
+  .pad,
+  .pad-author,
+  .entry,
+  .channel-about,
+  .channel-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A property's key and type on one line, its value on the next. */
+  .prop-row {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+  }
+  .prop-row > :nth-child(4) {
+    grid-area: 2 / 2 / auto / -1;
+  }
+
+  /* --- what floats above --- */
+
+  .notice {
+    position: fixed;
+    z-index: 30;
+    inset: auto 0.75rem calc(var(--tab-bar) + 0.75rem);
+    justify-content: space-between;
+    padding: 0.6rem 0.5rem 0.6rem 1rem;
+    border: 1px solid var(--rule-strong);
+    border-radius: 10px;
+    box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 0.25);
+  }
+  .sheet {
+    width: 100%;
+    max-width: 30rem;
+    max-height: 85%;
+    margin: auto auto 0;
+    padding: 0;
+    border: 0;
+    border-radius: 16px 16px 0 0;
+    color: var(--ink);
+    background: var(--surface);
+  }
+  .sheet::backdrop {
+    background: rgb(0 0 0 / 0.45);
+  }
+  .sheet-body {
+    display: grid;
+    padding: 0.75rem 0.5rem calc(0.5rem + env(safe-area-inset-bottom));
+  }
+  .sheet-body .hint {
+    padding: 0.25rem 0.75rem 0.5rem;
+  }
+  .sheet-body button {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-height: 3.125rem;
+    padding: 0 0.75rem;
+    font-size: 1.0625rem;
+    text-align: left;
+  }
+  .sheet-body button:not(.danger) {
+    color: var(--ink);
+  }
+  .sheet-body .sheet-cancel {
+    justify-content: center;
+    margin-top: 0.25rem;
+    border-top: 1px solid var(--rule);
+    border-radius: 0;
+  }
+}
+
+/* Held sideways: height is dear, so a channel's head is one line. */
+@media (max-height: 500px) {
+  .workspace.mobile {
+    --bar: 2.75rem;
+    .channel-head {
+      grid-template-columns: auto minmax(0, 1fr) auto auto;
+    }
+    .channel-head .channel-tabs {
+      grid-area: 1 / 3;
+      align-items: stretch;
+    }
+    .channel-tabs a {
+      padding-inline: 1rem;
+    }
+    .channel-head .pane-strip {
+      grid-column: 4;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .workspace.mobile {
+    .pane:not(.tabbed) {
+      animation: phone-from-right 0.2s ease-out;
+    }
+    .sheet {
+      animation: phone-from-below 0.2s ease-out;
+    }
+  }
+  @keyframes phone-from-right {
+    from {
+      transform: translateX(30%);
+      opacity: 0;
+    }
+  }
+  @keyframes phone-from-below {
+    from {
+      transform: translateY(100%);
+    }
+  }
+}
