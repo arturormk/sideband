@@ -1,4 +1,4 @@
-// Deleting one of your own posts (D20). Its place in the channel stays, as a note saying it was
+// Deleting one of your own posts (D20), or, as an administrator, someone else's (D36). Its place in the channel stays, as a note saying it was
 // deleted. What it said is either kept in its earlier versions, or deleted for good with its
 // earlier versions and attachments (sensitive information, for instance).
 import { useState, type FormEvent } from 'react'
@@ -7,7 +7,7 @@ import { t } from './i18n'
 
 type History = 'keep' | 'erase'
 
-export function DeletePost({ post, onDeleted }: { post: PostT; onDeleted: (p: PostT) => void }) {
+export function DeletePost({ post, me, onDeleted }: { post: PostT; me: string; onDeleted: (p: PostT) => void }) {
   // A post deleted keeping its history can still be deleted for good.
   const only: History | null = post.deleted ? 'erase' : null
   const [history, setHistory] = useState<History>(only ?? 'keep')
@@ -43,6 +43,9 @@ export function DeletePost({ post, onDeleted }: { post: PostT; onDeleted: (p: Po
         {t('Post {seq} in', { seq: post.seq })} <strong className="channel-name">{post.channel}</strong>
         {post.deleted ? `, ${t('deleted, its history kept')}.` : ':'}
       </p>
+      {post.author !== me && (
+        <p className="notice">{t('{author} wrote this post. You can delete it as an administrator.', { author: post.author })}</p>
+      )}
       {!post.deleted && <blockquote className="quoted">{what.length > 160 ? `${what.slice(0, 160)}…` : what}</blockquote>}
       <p className="hint">
         {t('Its place in the channel stays, saying you deleted it and when, so replies still find what they answered.')}

@@ -3737,6 +3737,107 @@ async fn authors_delete_their_posts() {
     assert_eq!(deleted, 2);
 }
 
+/// An administrator (D36), listed in the configuration, deletes others' posts, and nothing more.
+#[tokio::test]
+async fn administrators_delete_others_posts() {
+    let Some(v) = vault("admin").await else {
+        return;
+    };
+    let mut cfg = config(&v, "state.sqlite");
+    cfg.server.admins = vec![ARTURO.to_uppercase()];
+    let (app, cursor) = sideband::start(cfg).await.unwrap();
+    sideband::spawn_background(&app, cursor);
+    let r = sideband::api::router(app.clone());
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let mut ev = app.events.subscribe();
+    let root = v.dir.join("vault");
+    let req = |method: Method, uri: String, user: &'static str, body: Option<Value>| {
+        let r = r.clone();
+        async move { call(&r, method, &uri, Some(user), body).await }
+    };
+    let post = |user: &'static str, body: &'static str| {
+        let posts = "/api/channels/general/posts".to_string();
+        let sent = req(Method::POST, posts, user, Some(json!({ "body": body })));
+        async move { sent.await.json()["id"].as_str().unwrap().to_string() }
+    };
+    let delete = |user: &'static str, id: &str, history: &str| {
+        let body = Some(json!({ "history": history }));
+        req(Method::DELETE, format!("/api/posts/{id}"), user, body)
+    };
+    let me = |user| req(Method::GET, "/api/me".into(), user, None);
+    assert_eq!(me(ARTURO).await.json()["admin"], true);
+    assert_eq!(me(AGENT).await.json()["admin"], false);
+
+    let kept = post(AGENT, "Test, please ignore.").await;
+    let erased = post(AGENT, "Test 4711.").await;
+    let own = post(ARTURO, "Mine.").await;
+
+    // Others' posts: only an administrator, and deleting only, not editing.
+    assert_eq!(delete(AGENT, &own, "erase").await.status, 403);
+    let p = req(Method::GET, format!("/api/posts/{kept}"), ARTURO, None)
+        .await
+        .json();
+    let edit = json!({ "revision": p["revision"], "body": "Changed." });
+    let x = req(
+        Method::PATCH,
+        format!("/api/posts/{kept}"),
+        ARTURO,
+        Some(edit),
+    )
+    .await;
+    assert_eq!(x.status, 403, "{}", x.json());
+
+    // The note says who deleted it, and still who wrote it.
+    let x = delete(ARTURO, &kept, "keep").await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    assert_eq!(p["deleted_by"], "arturo", "{p}");
+    assert_eq!(p["author"], "builder", "{p}");
+    let on_disk = std::fs::read_to_string(root.join(p["path"].as_str().unwrap())).unwrap();
+    assert!(on_disk.contains("deleted_by: arturo"), "{on_disk}");
+    assert!(
+        on_disk.contains("Deleted by an administrator."),
+        "{on_disk}"
+    );
+    let x = delete(ARTURO, &erased, "erase").await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let p = x.json();
+    assert!(p["erased"].is_string(), "{p}");
+    assert_eq!(p["deleted_by"], "arturo", "{p}");
+    let on_disk = std::fs::read_to_string(root.join(p["path"].as_str().unwrap())).unwrap();
+    assert!(!on_disk.contains("4711"), "{on_disk}");
+    // Their own post: deleted as anyone's own.
+    let p = delete(ARTURO, &own, "keep").await.json();
+    assert!(p["deleted"].is_string() && p["deleted_by"].is_null(), "{p}");
+
+    // Announced with who wrote it and who deleted it.
+    let first = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Ok(Event::Deleted { author, by, .. }) = ev.recv().await {
+                return (author, by);
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(first, ("builder".to_string(), "arturo".to_string()));
+
+    // A handle renamed is renamed there too (D31).
+    drop(r);
+    let plan = sideband::rename_handle::rename_handle(
+        &config(&v, "other.sqlite"),
+        "arturo",
+        "ana",
+        sideband::rename::Options::default(),
+    )
+    .await
+    .unwrap();
+    let path = app.st.post_by_id(&kept).unwrap().unwrap().path;
+    let on_disk = std::fs::read_to_string(root.join(path)).unwrap();
+    assert!(on_disk.contains("deleted_by: ana"), "{plan:?}\n{on_disk}");
+}
+
 #[tokio::test]
 async fn scratchpad_entries_are_removed_kept_or_for_good() {
     let Some(v) = vault("scratch-removed").await else {

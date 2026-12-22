@@ -36,6 +36,7 @@ token_file = "$W/vault/.vaultdb/server.token"
 socket = "$W/run/http.sock"
 state = "$W/state/state.sqlite"
 web = "$ROOT/web/dist"
+admins = ["11111111-1111-4111-8111-111111111111"]
 [maps]
 tiles = "http://127.0.0.1:${P}3/{z}/{x}/{y}.png"
 contact = "https://sideband.example/e2e"

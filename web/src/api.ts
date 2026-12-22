@@ -7,6 +7,8 @@ export type Kind = 'person' | 'service'
 export interface Me {
   user_id: string
   kind: Kind
+  /** An administrator may delete anyone's posts (D36), nothing more. */
+  admin?: boolean
   handle: string | null
   joined: string | null
   /** Null until a handle is chosen: they live in the profile. */
@@ -216,8 +218,10 @@ export interface Post {
   versions?: number
   /** Attachments deleted for good (D19): who and when, never which. */
   removed_attachments?: { by: string; at: string }[]
-  /** When its author deleted it (D20); its place stays. */
+  /** When it was deleted (D20); its place stays. */
   deleted?: string | null
+  /** The administrator who deleted it (D36); null when its author did. */
+  deleted_by?: string | null
   /** When it was deleted for good: its text, earlier versions and attachments are gone. */
   erased?: string | null
   /** Who has flagged it for themselves (D32), by handle. */

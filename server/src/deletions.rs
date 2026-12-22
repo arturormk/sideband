@@ -1,4 +1,4 @@
-//! Deleting a post (D20). Only its author may, in two ways:
+//! Deleting a post (D20). Its author may, and an administrator (D36), in two ways:
 //!
 //! - **Keeping its history**: the post's file as it was is kept, byte for byte, as its next
 //!   earlier version (as an edit keeps it, D17), with its attachments. Anyone can still read
@@ -11,7 +11,8 @@
 //! still `type: sideband-post` with its id, channel, seq, author, publication time and
 //! `reply_to`, plus `deleted` (and `erased` when deleted for good). So the channel's seqs stay
 //! gapless (D8), replies still find what they answered, and links to the post reach the note.
-//! A post deleted keeping its history may later be deleted for good.
+//! A post deleted keeping its history may later be deleted for good. When an administrator
+//! deleted someone else's post, the note says who, as `deleted_by`.
 //!
 //! One `batch` is the commit point, under the channel's lock: the copy or the deletions, and
 //! the post rewritten at the revision just read; all or nothing. Copies outside the vault's
@@ -102,8 +103,15 @@ async fn own_files(app: &App, id: &str) -> ApiResult<Vec<String>> {
         .collect())
 }
 
-/// The deleted post's frontmatter: what it keeps of `p`, then the deletion.
-fn tombstone(p: &Value, deleted: &Value, erased: Option<&str>, keep: &[(&str, Value)]) -> Value {
+/// The deleted post's frontmatter: what it keeps of `p`, then the deletion. `by`: the
+/// administrator who deleted it (D36); None for its author.
+fn tombstone(
+    p: &Value,
+    deleted: &Value,
+    erased: Option<&str>,
+    by: Option<&str>,
+    keep: &[(&str, Value)],
+) -> Value {
     let mut set = Map::new();
     for k in KEPT {
         if !p[k].is_null() {
@@ -113,6 +121,9 @@ fn tombstone(p: &Value, deleted: &Value, erased: Option<&str>, keep: &[(&str, Va
     set.insert("deleted".into(), deleted.clone());
     if let Some(at) = erased {
         set.insert("erased".into(), json!(at));
+    }
+    if let Some(by) = by {
+        set.insert("deleted_by".into(), json!(by));
     }
     for (k, v) in keep {
         set.insert((*k).into(), v.clone());
@@ -141,13 +152,20 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
         .ok_or_else(|| ApiError::new(409, "moved", "the post was moved meanwhile; try again"))?;
     let note = read_post(app, &e.path, id).await?;
     let p = &note["properties"];
-    if p["author"].as_str() != Some(m.handle.as_str()) {
+    let own = p["author"].as_str() == Some(m.handle.as_str());
+    if !own && !app.cfg.is_admin(&m.caller) {
         return Err(ApiError::new(
             403,
             "not_author",
-            "only its author can delete a post",
+            "only its author or an administrator can delete a post",
         ));
     }
+    let by = (!own).then_some(m.handle.as_str());
+    let who = if own {
+        "its author"
+    } else {
+        "an administrator"
+    };
     let already = !p["deleted"].is_null();
     if !p["erased"].is_null() || (already && i.history == History::Keep) {
         return Err(ApiError::new(409, "deleted", "the post is deleted already"));
@@ -179,8 +197,8 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
             }
             keep.push(("versions", json!(versions)));
             (
-                tombstone(p, &deleted, None, &keep),
-                "Deleted by its author. What it said is kept in its earlier versions.\n",
+                tombstone(p, &deleted, None, by, &keep),
+                format!("Deleted by {who}. What it said is kept in its earlier versions.\n"),
             )
         }
         History::Erase => {
@@ -191,8 +209,8 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
                 gone.push(f);
             }
             (
-                tombstone(p, &deleted, Some(&at), &[]),
-                "Deleted for good by its author.\n",
+                tombstone(p, &deleted, Some(&at), by, &[]),
+                format!("Deleted for good by {who}.\n"),
             )
         }
     };
@@ -284,12 +302,14 @@ pub async fn delete(app: &App, m: &Member, id: &str, i: DeleteInput) -> ApiResul
         channel: e.channel.clone(),
         seq: e.seq,
         id: id.into(),
-        author: m.handle.clone(),
+        author: p["author"].as_str().unwrap_or_default().into(),
+        by: m.handle.clone(),
     });
     // The log names the post, not what it said: an administrator purges copies by post id.
     tracing::info!(
-        "{} deleted post {id} ({} seq {}){}",
+        "{}{} deleted post {id} ({} seq {}){}",
         m.handle,
+        if own { "" } else { " (administrator)" },
         e.channel,
         e.seq,
         match i.history {
@@ -333,7 +353,7 @@ mod tests {
                         "author": "ana", "published": "2026-12-18T10:00:00Z",
                         "summary": "secret", "tags": ["a"], "reply_to": "Y",
                         "attachments": ["[[A/x.pdf]]"], "custom": "secret too" });
-        let t = tombstone(&p, &json!("now"), Some("now"), &[]);
+        let t = tombstone(&p, &json!("now"), Some("now"), None, &[]);
         let keys: Vec<&str> = t.as_object().unwrap().keys().map(|k| k.as_str()).collect();
         assert_eq!(
             keys,

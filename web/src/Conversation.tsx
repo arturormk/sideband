@@ -84,6 +84,10 @@ export function ConversationView({
 
 /** What a post is about, in a line or two: its rationale, else its summary, else its length. */
 function gist(p: PostT): string {
+  if (p.deleted_by)
+    return p.erased
+      ? t('Deleted for good by {who}, an administrator', { who: p.deleted_by })
+      : t('Deleted by {who}, an administrator', { who: p.deleted_by })
   if (p.erased) return t('Deleted for good by its author')
   if (p.deleted) return t('Deleted by its author')
   const text = p.rationale?.trim() || p.summary?.trim()

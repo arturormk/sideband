@@ -150,11 +150,7 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
         ));
     }
     if !p["deleted"].is_null() {
-        return Err(ApiError::new(
-            409,
-            "deleted",
-            "the post was deleted by its author",
-        ));
+        return Err(ApiError::new(409, "deleted", "the post was deleted"));
     }
     let revision = note["revision"].as_str().unwrap_or_default().to_string();
     if revision != i.revision {

@@ -139,7 +139,9 @@ export function VersionsView({ post, open }: { post: PostT; open: Opener }) {
         <h2>{t('Post {seq} in {channel}, by {author}', { seq: post.seq, channel: post.channel, author: post.author })}</h2>
         {post.deleted && (
           <p className="hint">
-            {t('Deleted by its author {when}. What it said:', { when: full(post.deleted) })}
+            {post.deleted_by
+              ? t('Deleted by {who}, an administrator, {when}. What it said:', { who: post.deleted_by, when: full(post.deleted) })
+              : t('Deleted by its author {when}. What it said:', { when: full(post.deleted) })}
           </p>
         )}
         {post.edited && !post.deleted && (

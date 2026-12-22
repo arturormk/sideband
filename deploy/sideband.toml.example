@@ -22,6 +22,9 @@ state = "/var/lib/sideband/myproject/state.sqlite"
 web = "/usr/local/share/sideband/web"
 # Created at startup when missing; participants make the others (D13).
 channels = ["general"]
+# Administrators (D36): people who may delete anyone's posts (test posts, say), and nothing
+# more. LoginProxy user UUIDs, not handles; agents' accounts don't count. Restart to apply.
+# admins = ["00000000-0000-4000-8000-000000000000"]
 
 [limits]
 posts_per_minute = 20

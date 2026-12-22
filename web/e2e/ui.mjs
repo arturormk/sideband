@@ -703,6 +703,19 @@ if (!gone7.erased || gone7.versions !== 0 || gone7.body !== '') problems.push(`d
 if (JSON.parse(await asAgent(AGENT, 'GET', `/api/posts/${id}/versions`)).versions.length) problems.push('versions left after deleting for good')
 await step('28-deleted-for-good')
 
+// As an administrator (D36): someone else's post offers Delete, never Edit.
+const testPost = JSON.parse(await asAgent(AGENT, 'POST', '/api/channels/general/posts', { body: 'A test post, to delete.' }))
+const others = page.locator(`.channel #post-${testPost.id}`)
+await others.waitFor()
+await others.hover()
+if (await others.getByRole('button', { name: 'Edit', exact: true }).count()) problems.push("an administrator is offered to edit others' posts")
+await others.getByRole('button', { name: 'Delete', exact: true }).click()
+await deleting.getByText('You can delete it as an administrator.').waitFor()
+await deleting.getByRole('radio', { name: /Delete it for good/ }).check()
+await step('28b-delete-as-administrator')
+await deleting.getByRole('button', { name: 'Delete the post for good' }).click()
+await others.getByText(/was deleted for good by .*, an administrator/).waitFor()
+
 // Documents (D22): an agent publishes a new version of TEST_RESULTS.md; the channel's
 // documents view lists, searches and dates it; a person uploads the third version.
 const { writeFileSync } = await import('node:fs')

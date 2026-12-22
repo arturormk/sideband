@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, bail};
 use serde::Deserialize;
 
+use crate::identity::{Caller, Kind, parse_uuid};
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -140,6 +142,10 @@ pub struct ServerConfig {
     /// others (D13); the vault's `Channels/*/_channel.md` are the list.
     #[serde(default = "default_channels")]
     pub channels: Vec<String>,
+    /// Administrators (D36), by LoginProxy user UUID: people who may delete anyone's posts, and
+    /// nothing more. Only here: nothing reached through Sideband or the vault can add one.
+    #[serde(default)]
+    pub admins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -298,17 +304,32 @@ impl Config {
         for c in &self.server.channels {
             crate::names::check_channel(c)?;
         }
+        for a in &self.server.admins {
+            parse_uuid(a)
+                .with_context(|| format!("[server] admins: {a:?} (a LoginProxy user UUID)"))?;
+        }
         if let Some(d) = &self.dev {
             let addr: std::net::SocketAddr = d.listen.parse().context("[dev] listen")?;
             if !addr.ip().is_loopback() {
                 bail!("[dev] listen must be a loopback address");
             }
-            crate::identity::parse_uuid(&d.user_id).context("[dev] user_id")?;
+            parse_uuid(&d.user_id).context("[dev] user_id")?;
             if !matches!(d.kind.as_str(), "person" | "service") {
                 bail!("[dev] kind is person or service");
             }
         }
         Ok(())
+    }
+
+    /// May `c` delete posts of others (D36)? People only: an agent's account listed by mistake
+    /// gains nothing.
+    pub fn is_admin(&self, c: &Caller) -> bool {
+        c.kind == Kind::Person
+            && self
+                .server
+                .admins
+                .iter()
+                .any(|a| parse_uuid(a).is_ok_and(|a| a == c.user_id))
     }
 
     pub fn socket_mode(&self) -> anyhow::Result<u32> {
@@ -342,6 +363,29 @@ mod tests {
             cfg.maps.tiles,
             "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
         );
+    }
+
+    #[test]
+    fn administrators_are_people_listed_by_uuid() {
+        let t = |admins: &str| {
+            let text = format!(
+                "[vaultdb]\nurl = \"http://127.0.0.1:1\"\ntoken_file = \"t\"\n\
+                 [server]\nsocket = \"s\"\nstate = \"st\"\n{admins}\n"
+            );
+            toml::from_str::<Config>(&text).unwrap()
+        };
+        let caller = |kind| Caller {
+            user_id: "6f9619ff-8b86-d011-b42d-00c04fc964ff".into(),
+            session_id: "1b4e28ba-2fa1-11d2-883f-0016d3cca427".into(),
+            kind,
+        };
+        let none = t("");
+        assert!(none.check().is_ok() && !none.is_admin(&caller(Kind::Person)));
+        let one = t("admins = [\"6F9619FF-8B86-D011-B42D-00C04FC964FF\"]");
+        assert!(one.check().is_ok());
+        assert!(one.is_admin(&caller(Kind::Person)));
+        assert!(!one.is_admin(&caller(Kind::Service)));
+        assert!(t("admins = [\"arturo\"]").check().is_err());
     }
 
     #[test]

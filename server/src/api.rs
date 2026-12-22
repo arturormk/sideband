@@ -151,6 +151,7 @@ async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
         "user_id": c.user_id,
         "session_id": c.session_id,
         "kind": c.kind.as_str(),
+        "admin": app.cfg.is_admin(&c),
         "handle": p.as_ref().map(|p| p.handle.clone()),
         "joined": p.as_ref().map(|p| p.joined.clone()),
         "settings": p.as_ref().map(|p| p.settings()),

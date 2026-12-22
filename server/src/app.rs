@@ -67,12 +67,14 @@ pub enum Event {
         id: String,
         author: String,
     },
-    /// Its author deleted post `id` (D20): fetch it again; its place stays, as a note.
+    /// `by`, its author or an administrator, deleted post `id` (D20, D36): fetch it again; its
+    /// place stays, as a note.
     Deleted {
         channel: String,
         seq: i64,
         id: String,
         author: String,
+        by: String,
     },
     /// An attachment of post `id` was deleted for good, by `by` (D19): fetch it again.
     AttachmentRemoved {

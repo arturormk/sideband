@@ -14,7 +14,7 @@
 //! 3. Properties and history lines naming the old handle, in `batch`es with the revisions
 //!    read: the profile's `handle` (with `renamed_from` and `renamed`, so the old name stays
 //!    explained), `author` in posts, moved-post notes, earlier versions (D17), scratchpads and
-//!    removed entries, `mentions`, `moved_by`, `removed_attachments[].by`, `created_by` and
+//!    removed entries, `mentions`, `moved_by`, `deleted_by`, `removed_attachments[].by`, `created_by` and
 //!    `updated_by` of channels, and the `by` of wiki history lines (D26). Bodies are left as
 //!    written: an `@old` in a post's text is what its author wrote.
 //! 4. Sideband's state, in one transaction: the sequence log's paths and drafts' authors.
@@ -222,7 +222,13 @@ async fn property_plan(
                 set.insert("renamed".into(), json!(now()));
             }
         } else {
-            for k in ["author", "moved_by", "created_by", "updated_by"] {
+            for k in [
+                "author",
+                "moved_by",
+                "deleted_by",
+                "created_by",
+                "updated_by",
+            ] {
                 if is(k) {
                     set.insert(k.into(), json!(new));
                 }

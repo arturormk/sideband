@@ -10,6 +10,8 @@ import { full, when } from './time'
 
 export interface PostContext {
   me: string
+  /** An administrator may delete anyone's posts (D36). */
+  admin?: boolean
   kinds: Map<string, Kind>
   open: Opener & { profile: (h: string) => void; post: (id: string) => void; document?: (path: string) => void }
   reply: (p: PostT) => void
@@ -20,7 +22,7 @@ export interface PostContext {
   removeAttachments?: (p: PostT) => void
   /** Offer to move the post to another channel. */
   move?: (p: PostT) => void
-  /** Delete one of your own posts (D20). */
+  /** Delete one of your own posts (D20), or anyone's as an administrator (D36). */
   delete?: (p: PostT) => void
   /** Edit one of your own posts (D17). */
   edit?: (p: PostT) => void
@@ -93,17 +95,24 @@ function MovedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
   )
 }
 
-/** Where a post its author deleted was: when, and, if kept, what it said before. */
+/** Where a deleted post was: when, and, if kept, what it said before. */
 function DeletedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
   const at = (p.erased ?? p.deleted)!
-  const mine = p.author === ctx.me
+  const mayDelete = ctx.admin || p.author === ctx.me
   return (
     <article className="post moved-note deleted-note" id={`post-${p.id}`} aria-label={t('Post {seq}, deleted', { seq: p.seq })}>
       <span className="seq">{p.seq}</span>
       <div className="post-main">
         <p>
           {t('A post by')} <Author handle={p.author} kind={ctx.kinds.get(p.author)} onOpen={() => ctx.open.profile(p.author)} />{' '}
-          {p.erased ? t('was deleted for good by its author') : t('was deleted by its author')},{' '}
+          {p.deleted_by
+            ? p.erased
+              ? t('was deleted for good by {who}, an administrator', { who: p.deleted_by })
+              : t('was deleted by {who}, an administrator', { who: p.deleted_by })
+            : p.erased
+              ? t('was deleted for good by its author')
+              : t('was deleted by its author')}
+          ,{' '}
           <time dateTime={at} title={full(at)}>
             {when(at)}
           </time>
@@ -113,7 +122,7 @@ function DeletedNote({ p, ctx }: { p: PostT; ctx: PostContext }) {
               {t('What it said')}
             </button>
           )}{' '}
-          {!p.erased && mine && ctx.delete && (
+          {!p.erased && mayDelete && ctx.delete && (
             <button className="quiet danger" onClick={() => ctx.delete!(p)}>
               {t('Delete for good')}
             </button>
@@ -262,7 +271,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               {t('Edit')}
             </button>
           )}
-          {!ctx.more && ctx.delete && p.author === ctx.me && (
+          {!ctx.more && ctx.delete && (ctx.admin || p.author === ctx.me) && (
             <button className="quiet" onClick={() => ctx.delete!(p)}>
               {t('Delete')}
             </button>

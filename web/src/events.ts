@@ -8,7 +8,7 @@ export type LiveEvent =
   | { type: 'ready'; last_seq: Record<string, number> }
   | { type: 'post'; channel: string; seq: number; id: string; author: string }
   | { type: 'edited'; channel: string; seq: number; id: string; author: string }
-  | { type: 'deleted'; channel: string; seq: number; id: string; author: string }
+  | { type: 'deleted'; channel: string; seq: number; id: string; author: string; by: string }
   | { type: 'attachment_removed'; channel: string; seq: number; id: string; by: string }
   | { type: 'scratchpad'; channel: string; author: string }
   | { type: 'participant'; handle: string }

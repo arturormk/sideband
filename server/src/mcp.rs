@@ -110,6 +110,7 @@ fn slim_post(p: &Value, body: bool) -> Value {
         "mentions",
         "edited",
         "deleted",
+        "deleted_by",
         "moved",
         "moved_from",
         "flagged_by",

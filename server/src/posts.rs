@@ -683,8 +683,10 @@ pub(crate) fn post_json(app: &App, e: &LogEntry, note: &Value) -> Value {
         // Attachments deleted for good (D19): who and when, never which.
         "removed_attachments": p["removed_attachments"].as_array().map(|a| a.iter().map(|r| json!({
             "by": r["by"], "at": r["at"] })).collect::<Vec<_>>()).unwrap_or_default(),
-        // Deleted by its author (D20): when; `erased` when deleted for good.
+        // Deleted (D20): when; `erased` when deleted for good; `deleted_by` when it was an
+        // administrator, not its author (D36).
         "deleted": p["deleted"],
+        "deleted_by": p["deleted_by"],
         "erased": p["erased"],
         "body": body,
         "html": app.render(body, dir),

@@ -518,6 +518,7 @@ export function Workspace({
 
   const ctx = {
     me: me.handle,
+    admin: me.admin,
     kinds,
     open,
     reply: (p: PostT) => {
@@ -756,7 +757,7 @@ export function Workspace({
       ...(mine ? [{ icon: 'edit' as const, label: t('Edit'), run: () => ctx.edit(p) }] : []),
       { icon: 'move', label: t('Move'), run: () => ctx.move(p) },
       ...(p.attachments.length ? [{ icon: 'attachment' as const, label: t('Delete an attachment'), danger: true, run: () => ctx.removeAttachments(p) }] : []),
-      ...(mine ? [{ icon: 'trash' as const, label: t('Delete'), danger: true, run: () => ctx.delete(p) }] : []),
+      ...(mine || me.admin ? [{ icon: 'trash' as const, label: t('Delete'), danger: true, run: () => ctx.delete(p) }] : []),
     ]
   }
   // A phone's views, at the foot of the screen; Flagged is the pane, over whichever is under it.
@@ -1180,7 +1181,7 @@ export function Workspace({
               )}
               {item.kind === 'move' && <MovePost key={item.post.id} post={item.post} channels={channels} label={label} />}
               {item.kind === 'remove' && <RemoveAttachments key={item.post.id} post={item.post} onRemoved={showEdited} />}
-              {item.kind === 'delete' && <DeletePost key={item.post.id} post={item.post} onDeleted={showEdited} />}
+              {item.kind === 'delete' && <DeletePost key={item.post.id} post={item.post} me={me.handle} onDeleted={showEdited} />}
               {item.kind === 'new-channel' && (
                 <NewChannel
                   taken={channels.map((c) => c.name)}
