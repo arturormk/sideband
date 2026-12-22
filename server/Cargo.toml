@@ -31,7 +31,7 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ulid = "1"
+ulid = "3"
 url = "2"
 # Web Push (D35): RFC 8291 encryption and RFC 8292 signatures, in Rust only (no OpenSSL).
 web-push-native = { version = "0.6", default-features = false, features = ["vapid"] }
