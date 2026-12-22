@@ -725,6 +725,11 @@ export function Workspace({
   const meBar = (
     <div className="me">
       <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
+      {me.admin && (
+        <span className="me-admin" title={t('You are an administrator: you can delete anyone’s posts')}>
+          {t('admin')}
+        </span>
+      )}
       <span className="me-actions">
         <IconButton
           icon="settings"

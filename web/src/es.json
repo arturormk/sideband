@@ -91,6 +91,8 @@
   "In version {n}:": "En la versión {n}:",
   "It will be called": "Se llamará",
   "Its place in the channel stays, saying you deleted it and when, so replies still find what they answered.": "Su lugar en el canal se queda, diciendo que la borraste y cuándo, para que las respuestas sigan encontrando a qué respondían.",
+  "admin": "admin",
+  "You are an administrator: you can delete anyone’s posts": "Administras Sideband: puedes borrar las publicaciones de cualquiera",
   "{author} wrote this post. You can delete it as an administrator.": "Esta publicación es de {author}. Puedes borrarla porque administras Sideband.",
   "Its text, its earlier versions and its attachments are deleted for good: not to the vault’s trash, and nothing can bring them back. For sensitive information. Copies in backups are removed by an administrator.": "Su texto, sus versiones anteriores y sus adjuntos se borran para siempre: no van a la papelera de la bóveda y nada puede recuperarlos. Para información delicada. Las copias de las copias de seguridad las quita un administrador.",
   "Keep it among removed entries": "Conservarla entre las entradas quitadas",

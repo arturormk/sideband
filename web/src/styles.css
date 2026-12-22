@@ -1838,6 +1838,13 @@ label select {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* An administrator (D36): said quietly, right after the name. */
+.me-admin {
+  flex: none;
+  margin-right: auto;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
 .me-actions {
   display: flex;
   align-items: center;

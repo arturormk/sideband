@@ -77,6 +77,7 @@
   }
   .rail .me {
     padding: 0;
+    min-width: 0;
     border: 0;
     min-width: 0;
   }
@@ -561,5 +562,12 @@
     from {
       transform: translateY(100%);
     }
+  }
+}
+
+/* The narrowest phones: the name and its buttons first. */
+@media (max-width: 359px) {
+  .me-admin {
+    display: none;
   }
 }

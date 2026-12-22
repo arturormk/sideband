@@ -1751,11 +1751,23 @@ print_users() {
   for a in "${problems[@]}"; do warn "$a"; done
 }
 
+# stale_since UNIT FILE...: the files changed after UNIT last started, so it doesn't use them yet.
+stale_since() {
+  local since f at
+  since=$(systemctl show -p ActiveEnterTimestamp "$1" 2>/dev/null | sed 's/^[^=]*=//')
+  [[ -n $since ]] && since=$(LC_ALL=C date -d "$since" +%s 2>/dev/null) || return 0
+  shift
+  for f in "$@"; do
+    at=$(sudo_ stat -c %Y "$f" 2>/dev/null) || continue
+    if ((at > since)); then printf '%s\n' "$f"; fi
+  done
+}
+
 cmd_list_users() {
   (($# == 1)) || usage
   parse_host "$1"
   preflight
-  local toml=/etc/sideband/$P.toml dir=/srv/sideband/$P/Participants
+  local toml=/etc/sideband/$P.toml dir=/srv/sideband/$P/Participants stale
   sudo_ test -d "/srv/sideband/$P" || die "there is no vault /srv/sideband/$P (./quickstart.sh list-services)"
   : >"$TMP/profiles"
   : >"$TMP/admins"
@@ -1768,6 +1780,13 @@ cmd_list_users() {
     warn "no $toml: can't tell who is an administrator"
   fi
   print_users "$TMP/profiles" "$TMP/admins"
+  if unit_active "sideband@$P"; then
+    stale=$(stale_since "sideband@$P" "$toml" /usr/local/bin/sideband | paste -sd ' ')
+    [[ -z $stale ]] ||
+      warn "changed since Sideband started, so not in effect yet: $stale. sudo systemctl restart sideband@$P"
+  else
+    warn "sideband@$P isn't running"
+  fi
   info "Accounts that haven't chosen a handle yet aren't here: sudo -u loginproxy loginproxyctl user list --realm REALM"
 }
 

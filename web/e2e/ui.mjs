@@ -703,7 +703,8 @@ if (!gone7.erased || gone7.versions !== 0 || gone7.body !== '') problems.push(`d
 if (JSON.parse(await asAgent(AGENT, 'GET', `/api/posts/${id}/versions`)).versions.length) problems.push('versions left after deleting for good')
 await step('28-deleted-for-good')
 
-// As an administrator (D36): someone else's post offers Delete, never Edit.
+// As an administrator (D36): said by their name; someone else's post offers Delete, never Edit.
+await page.locator('.rail .me').getByText('admin', { exact: true }).waitFor()
 const testPost = JSON.parse(await asAgent(AGENT, 'POST', '/api/channels/general/posts', { body: 'A test post, to delete.' }))
 const others = page.locator(`.channel #post-${testPost.id}`)
 await others.waitFor()
