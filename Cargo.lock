@@ -2662,7 +2662,7 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "pulldown-cmark-escape",
- "rand 0.9.5",
+ "rand 0.10.5",
  "reqwest",
  "rmcp",
  "rusqlite",
