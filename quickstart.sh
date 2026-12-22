@@ -16,6 +16,9 @@
 #   ./quickstart.sh status-service HOST     check one vault in detail: configuration, folders,
 #                                           services, LoginProxy, NGINX and certificate, the site
 #                                           itself, backups, recent warnings. Exits 1 on a problem
+#   ./quickstart.sh list-users HOST         list who has joined that vault: handle, kind, whether
+#                                           an administrator, since when, and UUID; and entries of
+#                                           the configuration's admins that do nothing
 #
 # Run it from the Sideband checkout as your own user: it uses sudo where root is needed. It
 # asks before every change (install --yes: without asking), shows the difference before replacing a file, and keeps what it
@@ -1666,6 +1669,108 @@ cmd_status_service() {
   fi
 }
 
+# --- list-users -----------------------------------------------------------------------------
+
+# toml_admins < TOML: the entries of `admins` in [server], one per line. The array may span
+# lines; comments don't count.
+toml_admins() {
+  awk '
+  { sub(/#.*/, "") }
+  !inarr && /^[ \t]*\[/ { sec = $0; gsub(/[ \t]/, "", sec); next }
+  !inarr && sec == "[server]" && /^[ \t]*admins[ \t]*=/ { inarr = 1; sub(/^[^=]*=/, "") }
+  inarr {
+    while (match($0, /"[^"]*"|\047[^\047]*\047|\]/)) {
+      t = substr($0, RSTART, RLENGTH); $0 = substr($0, RSTART + RLENGTH)
+      if (t == "]") { inarr = 0; break }
+      print substr(t, 2, length(t) - 2)
+    }
+  }'
+}
+
+# Prints "FILE|TYPE|HANDLE|KIND|JOINED|UUID" for each profile given, from its frontmatter.
+# Anyone who edits the vault can write these: control characters and | become ?.
+# shellcheck disable=SC2016 # awk's $, not the shell's
+PROFILE_AWK='
+function clean(s) { gsub(/[^ -~]|[|]/, "?", s); return s }
+function flush() {
+  if (file != "") print clean(file) "|" v["type"] "|" v["handle"] "|" v["kind"] "|" v["joined"] "|" v["user_id"]
+  split("", v)
+}
+FNR == 1 { flush(); file = FILENAME; sub(/.*\//, "", file); sub(/\.md$/, "", file); fm = 0 }
+{ sub(/\r$/, "") }
+FNR == 1 && /^---[ \t]*$/ { fm = 1; next }
+fm && /^---[ \t]*$/ { fm = 0 }
+fm && /^(type|handle|kind|joined|user_id):/ {
+  k = $0; sub(/:.*/, "", k)
+  x = $0; sub(/^[^:]*:[ \t]*/, "", x); sub(/[ \t]+$/, "", x); gsub(/^["\047]|["\047]$/, "", x)
+  v[k] = clean(x)
+}
+END { flush() }'
+
+UUID_RE='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+
+# print_users PROFILES ADMINS: the table, then what is wrong, from files holding what
+# PROFILE_AWK and toml_admins print.
+print_users() {
+  local file type handle kind joined uuid a mark n=0
+  local -a problems=()
+  local -A admins=() kinds=() names=()
+  while IFS= read -r a; do
+    a=${a,,}
+    if [[ $a =~ $UUID_RE ]]; then
+      admins[$a]=1
+    else
+      problems+=("admins: '${a//[^[:print:]]/?}' is not a UUID: Sideband won't start with it")
+    fi
+  done <"$2"
+  printf '\n%s%-32s %-8s %-6s %-11s %s%s\n' "$B" HANDLE KIND ADMIN JOINED UUID "$N"
+  while IFS='|' read -r file type handle kind joined uuid; do
+    [[ $type == sideband-participant ]] || continue
+    uuid=${uuid,,}
+    if [[ $handle != "$file" || ! $uuid =~ $UUID_RE ]]; then
+      problems+=("Participants/$file.md: its handle or user_id is wrong: Sideband ignores it")
+      continue
+    fi
+    kind=${kind:-person}
+    kinds[$uuid]=$kind
+    names[$uuid]=$handle
+    mark=-
+    if [[ -n ${admins[$uuid]:-} && $kind == person ]]; then mark=yes; fi
+    printf '%-32s %-8s %-6s %-11s %s\n' "$handle" "$kind" "$mark" "${joined:0:10}" "$uuid"
+    n=$((n + 1))
+  done < <(LC_ALL=C sort "$1")
+  echo
+  for a in "${!admins[@]}"; do
+    if [[ -z ${kinds[$a]:-} ]]; then
+      problems+=("admins: $a is nobody who has joined this vault")
+    elif [[ ${kinds[$a]} != person ]]; then
+      problems+=("admins: $a is ${names[$a]}, an agent or service: it gains nothing")
+    fi
+  done
+  info "$n participant(s)"
+  for a in "${problems[@]}"; do warn "$a"; done
+}
+
+cmd_list_users() {
+  (($# == 1)) || usage
+  parse_host "$1"
+  preflight
+  local toml=/etc/sideband/$P.toml dir=/srv/sideband/$P/Participants
+  sudo_ test -d "/srv/sideband/$P" || die "there is no vault /srv/sideband/$P (./quickstart.sh list-services)"
+  : >"$TMP/profiles"
+  : >"$TMP/admins"
+  if sudo_ test -d "$dir"; then
+    sudo_ find "$dir" -maxdepth 1 -type f -name '*.md' -exec awk "$PROFILE_AWK" {} + >"$TMP/profiles"
+  fi
+  if sudo_ test -f "$toml"; then
+    sudo_ cat "$toml" | toml_admins >"$TMP/admins"
+  else
+    warn "no $toml: can't tell who is an administrator"
+  fi
+  print_users "$TMP/profiles" "$TMP/admins"
+  info "Accounts that haven't chosen a handle yet aren't here: sudo -u loginproxy loginproxyctl user list --realm REALM"
+}
+
 main() {
   case ${1:-} in
   install)
@@ -1694,6 +1799,10 @@ main() {
   status-service)
     shift
     cmd_status_service "$@"
+    ;;
+  list-users)
+    shift
+    cmd_list_users "$@"
     ;;
   -h | --help | help) usage 0 ;;
   *) usage ;;
