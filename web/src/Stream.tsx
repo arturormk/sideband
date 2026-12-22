@@ -181,10 +181,16 @@ export function Stream({
     [],
   )
 
-  // Load earlier posts until `seq` is among them, then show it.
+  // Load earlier posts until `seq` is among them, or the newest up to it, then show it.
   const jump = useCallback(
     async (id: string, seq: number) => {
       if (reveal(id)) return
+      if (seq > last.current) {
+        // Newer than what is shown: a phone asleep heard nothing of it. Shown once it is here.
+        toReveal.current = id
+        await catchUp(seq)
+        return
+      }
       try {
         let shown = postsRef.current
         let more: PostT[] = []
@@ -206,7 +212,7 @@ export function Stream({
         onError((e as ApiError).message)
       }
     },
-    [channel, onError, reveal],
+    [channel, onError, reveal, catchUp],
   )
 
   // A post to show as the channel opens: taken once it has loaded.
@@ -226,10 +232,8 @@ export function Stream({
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    if (toReveal.current) {
-      const id = toReveal.current
+    if (toReveal.current && reveal(toReveal.current)) {
       toReveal.current = null
-      reveal(id)
     } else if (restore.current !== null) {
       el.scrollTop = el.scrollHeight - restore.current
       restore.current = null

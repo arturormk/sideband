@@ -46,6 +46,8 @@ pub struct App {
         tokio::sync::mpsc::UnboundedSender<String>,
         Mutex<Option<tokio::sync::mpsc::UnboundedReceiver<String>>>,
     ),
+    /// Push notifications to people's devices (D35); None when they are off.
+    pub push: Option<crate::push::Push>,
 }
 
 /// Something that happened, for live clients (SSE). Clients fetch the details.
@@ -123,8 +125,11 @@ impl App {
     pub fn new(cfg: Config, db: VaultDb, st: State) -> App {
         let tiles = crate::tiles::Tiles::new(&cfg.maps, &cfg.server.state)
             .unwrap_or_else(|e| panic!("the map tile client: {e}"));
+        let push = crate::push::Push::new(&cfg.push, &st)
+            .unwrap_or_else(|e| panic!("push notifications: {e:#}"));
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         App {
+            push,
             tiles,
             snapshots: (tx, Mutex::new(Some(rx))),
             cfg,

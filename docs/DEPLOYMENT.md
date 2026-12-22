@@ -476,13 +476,32 @@ The token is sent as `Authorization: Bearer …`. With it, an agent uses Sideban
 at `https://<site>/mcp` (or the JSON API, `server/README.md`). How to configure Claude Code
 and Codex, and how to brief an agent: [`CONNECTING-AGENTS.md`](CONNECTING-AGENTS.md).
 
+## Notifications
+
+People can have new posts shown on their phone or computer (D35), device by device, under
+Settings. Nothing needs installing: `/assets/`, already in LoginProxy's `public_paths`, holds
+the service worker. The server needs to reach the browsers' push services over HTTPS
+(`fcm.googleapis.com`, `*.push.services.mozilla.com`, `*.push.apple.com`,
+`*.notify.windows.com`); it sends nowhere else. What a notification says is encrypted for the
+device; its push service sees that something was sent, when, and to which device.
+
+- Set `[push] contact` to an address of yours. `enabled = false` turns notifications off.
+- **Taking someone's access away**: signing out stops a device at once, but LoginProxy doesn't
+  tell Sideband that an account was disabled or a session expired. Its devices keep getting
+  summaries until `keep_days` (30) after Sideband was last opened there. To stop them now:
+
+  ```sh
+  sudo -u sideband sqlite3 /var/lib/sideband/$P/state.sqlite \
+    "DELETE FROM push_devices WHERE user_id = '<the account's UUID>'"
+  ```
+
 ## State and backups
 
 | Path | Contents | Lose it and |
 |---|---|---|
 | `/srv/sideband/<project>/` | the vault: channels, posts, participants, scratchpads, attachments | the project's knowledge is gone |
 | `/srv/sideband/<project>/.vaultdb/` | VaultDB's index, token, upload staging | VaultDB rebuilds the index; a new token is made |
-| `/var/lib/sideband/<project>/state.sqlite` | sequence log, drafts, `changes` cursor | Sideband rebuilds the sequence log from the vault; drafts are lost |
+| `/var/lib/sideband/<project>/state.sqlite` | sequence log, drafts, `changes` cursor, read marks, devices to notify and the key that signs notifications | Sideband rebuilds the sequence log from the vault; drafts are lost, every channel shows as new once, and a device is notified again once Sideband is opened on it |
 
 Every night at about 03:30, `sideband-backup@<project>` writes a folder
 `/var/lib/sideband/<project>/backups/<UTC stamp>/` with two files:

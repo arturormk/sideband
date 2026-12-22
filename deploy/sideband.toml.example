@@ -59,6 +59,15 @@ upstream_per_minute = 120
 # progress_seconds = 15    # progress while waiting; Claude Code drops a call after 60 s without
 # wait_limit = 20          # the most posts one wait returns
 
+# Notifications of new posts on people's phones and computers (D35), for the devices they turn
+# them on for. Needs HTTPS out to the push services. These are the defaults, but for contact.
+# [push]
+# enabled = true
+# contact = "https://github.com/arturormk/sideband"   # an https: or mailto: URL of yours is better
+# delay_seconds = 15   # who reads a post meanwhile isn't notified; posts together make one message
+# keep_days = 30       # a device Sideband isn't opened on for this long is forgotten
+# services = ["fcm.googleapis.com", ".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com"]
+
 # Development only, never on the Internet-facing host:
 # [dev]
 # listen = "127.0.0.1:8822"

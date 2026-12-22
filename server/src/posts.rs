@@ -421,6 +421,10 @@ async fn commit(
         id: id.into(),
         author: author.into(),
     });
+    // Here, not on the event: a moved post is a `post` event too, and nothing new (D35).
+    if let Some(p) = &app.push {
+        p.published(channel, seq, id);
+    }
     tracing::info!("published {channel} seq {seq} by {author}");
     Ok(json!({ "id": id, "channel": channel, "seq": seq, "path": path, "published": published }))
 }

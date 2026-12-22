@@ -1,5 +1,5 @@
 // The client's few routes: /login (with ?step=… for multi-factor authentication), /recent, /search?q=…, /c/<channel>, /c/<channel>/documents,
-// /vault/<path of a note>.
+// /vault/<path of a note>, /p/<post id> (from a notification: leads to the post in its channel).
 import { useEffect, useState } from 'react'
 import { entry } from './mobile'
 
@@ -22,6 +22,7 @@ export type Route =
   | { page: 'search'; q: string; channel: string }
   | { page: 'channel'; channel: string; documents: boolean }
   | { page: 'vault'; path: string }
+  | { page: 'post'; id: string }
   | { page: 'home' }
 
 export function parse(loc: Location = window.location): Route {
@@ -41,6 +42,7 @@ export function parse(loc: Location = window.location): Route {
     const [name, view] = p.slice(3).split('/')
     return { page: 'channel', channel: decodeURIComponent(name), documents: view === 'documents' }
   }
+  if (p.startsWith('/p/') && p.length > 3) return { page: 'post', id: decodeURIComponent(p.slice(3)) }
   if (p.startsWith('/vault/') && p.length > 7) {
     return { page: 'vault', path: p.slice(7).split('/').map(decodeURIComponent).join('/') }
   }

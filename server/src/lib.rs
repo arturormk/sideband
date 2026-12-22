@@ -21,6 +21,7 @@ pub mod moves;
 pub mod names;
 pub mod participants;
 pub mod posts;
+pub mod push;
 pub mod refile;
 pub mod removals;
 pub mod rename;
@@ -99,11 +100,12 @@ async fn connect(cfg: &Config) -> anyhow::Result<vaultdb::VaultDb> {
     }
 }
 
-/// The background tasks: following `changes`, expiring drafts.
+/// The background tasks: following `changes`, expiring drafts, notifying devices.
 pub fn spawn_background(app: &Shared, cursor: String) {
     tokio::spawn(follow::run(app.clone(), cursor));
     tokio::spawn(uploads::expire_drafts(app.clone()));
     tokio::spawn(tiles::trim_cache(app.clone()));
     tokio::spawn(snapshot::run(app.clone()));
+    tokio::spawn(push::run(app.clone()));
     snapshot::update_all(app);
 }

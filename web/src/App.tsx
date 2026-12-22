@@ -3,6 +3,7 @@ import { api, ApiError, whenSignedOut, type Me } from './api'
 import { go, useRoute } from './route'
 import { SignIn, ChooseHandle } from './Gate'
 import { Workspace } from './Workspace'
+import { onOpen, renew } from './push'
 import { applySettings, cachedSettings, t, type Settings } from './i18n'
 
 export default function App() {
@@ -42,6 +43,18 @@ export default function App() {
 
   useEffect(load, [load])
   useEffect(() => whenSignedOut(() => setMe('signed-out')), [])
+
+  // A touched notification leads here (D35), and being here keeps this device's coming.
+  useEffect(() => onOpen((path) => go(path)), [])
+  useEffect(() => {
+    if (me === null || me === 'signed-out') return
+    const f = () => {
+      if (document.visibilityState === 'visible') renew(me)
+    }
+    f()
+    document.addEventListener('visibilitychange', f)
+    return () => document.removeEventListener('visibilitychange', f)
+  }, [me])
 
   // Signed out anywhere: the sign-in page, coming back here afterwards.
   useEffect(() => {

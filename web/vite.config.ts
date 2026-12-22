@@ -25,6 +25,8 @@ export default defineConfig({
     assetsInlineLimit: 0,
   },
   server: {
+    // As the server says of the service worker (D35).
+    headers: { 'Service-Worker-Allowed': '/' },
     proxy: {
       '/api': toServer,
       '/files': toServer,

@@ -21,7 +21,7 @@ use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
 use crate::{
-    channels, documents, files, flags, names, participants, posts, scratchpad, search, tiles,
+    channels, documents, files, flags, names, participants, posts, push, scratchpad, search, tiles,
     uploads, web, wiki,
 };
 
@@ -34,6 +34,11 @@ pub fn router(app: Shared) -> Router {
         .route("/api/me/channel-layout", put(set_layout))
         .route("/api/me/read", post(mark_read))
         .route("/api/me/flags", post(set_flag))
+        .route(
+            "/api/me/push",
+            get(get_push).put(put_push).delete(delete_push),
+        )
+        .route("/api/me/push/muted", put(mute_push))
         .route("/api/flags", get(list_flags))
         .route("/api/participants", get(list_participants))
         .route("/api/participants/{handle}", get(get_participant))
@@ -113,6 +118,7 @@ pub fn router(app: Shared) -> Router {
         .route("/login", get(web::index).post(web::login))
         .route("/logout", post(web::logout))
         .route("/c/{*rest}", get(web::index))
+        .route("/p/{id}", get(web::index))
         .route("/recent", get(web::index))
         .route("/search", get(web::index))
         .route("/vault/{*rest}", get(web::index))
@@ -159,6 +165,36 @@ async fn set_flag(
     Json(i): Json<flags::FlagInput>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(flags::set(&app, &m, i).await?))
+}
+
+async fn get_push(State(app): State<Shared>, m: Member) -> ApiResult<Json<Value>> {
+    Ok(Json(push::settings(&app, &m)?))
+}
+
+async fn put_push(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<push::DeviceInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(push::save_device(&app, &m, i)?))
+}
+
+async fn delete_push(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<push::EndpointInput>,
+) -> ApiResult<Json<Value>> {
+    app.st
+        .drop_push_device(&i.endpoint, Some(&m.caller.user_id))?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn mute_push(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<push::MuteInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(push::mute(&app, &m, i)?))
 }
 
 async fn list_flags(

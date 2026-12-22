@@ -16,6 +16,8 @@ import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
 import { DeletePost } from './DeletePost'
 import { plural, t, type Settings } from './i18n'
+import { Notifications } from './Notifications'
+import { clearRead } from './push'
 import { SettingsForm } from './Settings'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
@@ -191,6 +193,7 @@ export function Workspace({
   const markRead = useCallback(
     (marks: ReadMarks) => {
       takeReads(marks)
+      clearRead(marks)
       unsent.current = furthest(unsent.current, marks)
       clearTimeout(sendTimer.current)
       sendTimer.current = setTimeout(() => {
@@ -389,6 +392,28 @@ export function Workspace({
     }
     if (route.page === 'home' && firstActive && !mobile) go(channelUrl(firstActive), true)
   }, [route, firstActive, mobile, show])
+
+  // A post's own address (from a notification, D35): the post in its channel, wherever it is now.
+  const postId = route.page === 'post' ? route.id : null
+  useEffect(() => {
+    if (!postId) return
+    let gone = false
+    api
+      .post(postId)
+      .then((p) => {
+        if (gone) return
+        setJumpTo({ channel: p.channel, id: p.id, seq: p.seq })
+        go(channelUrl(p.channel), true)
+      })
+      .catch((e: ApiError) => {
+        if (gone || e.status === 401) return
+        setProblem(e.message)
+        go('/', true)
+      })
+    return () => {
+      gone = true
+    }
+  }, [postId])
 
   // A reply started in Recent carries over to its channel; anything else starts afresh.
   useEffect(() => setReplyTo((r) => (r && r.channel === channel ? r : null)), [channel])
@@ -1171,7 +1196,18 @@ export function Workspace({
               )}
               {item.kind === 'flags' && <FlagsView lists={flagLists} ctx={{ ...recentCtx, postById: () => undefined }} />}
               {item.kind === 'settings' && (
-                <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
+                <>
+                  <SettingsForm settings={settings} path={`Participants/${me.handle}.md`} onChange={onSettings} />
+                  <div className="channel-form settings">
+                    <Notifications
+                      user={me.user_id}
+                      channels={channels
+                        .filter((c) => !c.archived)
+                        .sort(byLabel)
+                        .map((c) => ({ name: c.name, label: label(c.name) }))}
+                    />
+                  </div>
+                </>
               )}
               {item.kind === 'move' && <MovePost key={item.post.id} post={item.post} channels={channels} label={label} />}
               {item.kind === 'remove' && <RemoveAttachments key={item.post.id} post={item.post} onRemoved={showEdited} />}

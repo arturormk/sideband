@@ -18,6 +18,9 @@ pub struct Config {
     /// MCP for agents (spike 3).
     #[serde(default)]
     pub mcp: McpConfig,
+    /// Push notifications to people's devices (D35).
+    #[serde(default)]
+    pub push: PushConfig,
     /// Development only: also listen on loopback TCP, with every request given this identity.
     #[serde(default)]
     pub dev: Option<DevConfig>,
@@ -201,6 +204,56 @@ impl Default for McpConfig {
     }
 }
 
+/// Web Push (D35): notifications of new posts, for the devices people turn them on for.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct PushConfig {
+    pub enabled: bool,
+    /// Where a push service's operators can reach whoever runs this server, sent with every
+    /// message as RFC 8292 asks: an `https:` or `mailto:` URL.
+    pub contact: String,
+    /// How long to wait after a post before notifying, in seconds: who reads it meanwhile isn't
+    /// notified, and posts that come together make one notification.
+    pub delay_seconds: u32,
+    /// A device is forgotten when Sideband hasn't been opened on it for this many days.
+    pub keep_days: u32,
+    /// The push services devices may name: a host, or `.domain` for every host under it.
+    /// Sideband sends requests only there. For tests, also `http://127.0.0.1:PORT`.
+    pub services: Vec<String>,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        PushConfig {
+            enabled: true,
+            contact: "https://github.com/arturormk/sideband".into(),
+            delay_seconds: 15,
+            keep_days: 30,
+            services: [
+                "fcm.googleapis.com",         // Chrome, Edge on Android, Samsung Internet
+                ".push.services.mozilla.com", // Firefox
+                ".push.apple.com",            // Safari and iOS
+                ".notify.windows.com",        // Edge on Windows
+            ]
+            .map(String::from)
+            .to_vec(),
+        }
+    }
+}
+
+impl PushConfig {
+    fn check(&self) -> anyhow::Result<()> {
+        let u = url::Url::parse(&self.contact).context("[push] contact: a URL")?;
+        if !matches!(u.scheme(), "https" | "mailto") || self.contact.len() > 200 {
+            bail!("[push] contact: an https: or mailto: URL");
+        }
+        if self.keep_days == 0 {
+            bail!("[push] keep_days: at least 1");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DevConfig {
@@ -238,6 +291,7 @@ impl Config {
         }
         self.socket_mode()?;
         self.maps.check()?;
+        self.push.check()?;
         if self.server.channels.is_empty() {
             bail!("[server] channels: at least one");
         }

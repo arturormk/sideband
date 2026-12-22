@@ -22,11 +22,14 @@ fn nonce() -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
 }
 
+/// The service worker (D35): it shows notifications and opens the post one is about.
+const WORKER: &str = "sw.js";
+
 pub fn page_csp(nonce: &str) -> String {
     format!(
         "default-src 'self'; script-src 'nonce-{nonce}' 'strict-dynamic'; style-src 'self'; \
          img-src 'self' data: blob:; media-src 'self' blob:; frame-src 'self'; object-src 'none'; \
-         base-uri 'none'; form-action 'self'; frame-ancestors 'none'; worker-src 'none'"
+         base-uri 'none'; form-action 'self'; frame-ancestors 'none'; worker-src 'self'"
     )
 }
 
@@ -107,6 +110,7 @@ pub async fn asset(State(app): State<Shared>, Path(name): Path<String>) -> Respo
         Some("woff2") => "font/woff2",
         Some("woff") => "font/woff",
         Some("json" | "map") => "application/json",
+        Some("webmanifest") => "application/manifest+json",
         _ => "application/octet-stream",
     };
     match tokio::fs::read(&path).await {
@@ -118,10 +122,26 @@ pub async fn asset(State(app): State<Shared>, Path(name): Path<String>) -> Respo
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
             );
+            // Files with fixed names (web/public) are checked again each time.
+            let fixed =
+                name == WORKER || name.ends_with(".webmanifest") || name.starts_with("icon-");
             h.insert(
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("public, max-age=31536000, immutable"),
+                HeaderValue::from_static(if fixed {
+                    "no-cache"
+                } else {
+                    "public, max-age=31536000, immutable"
+                }),
             );
+            if name == WORKER {
+                // Under /assets/, which LoginProxy serves without a session, it may still act
+                // for the whole site. It loads nothing.
+                h.insert("service-worker-allowed", HeaderValue::from_static("/"));
+                h.insert(
+                    header::CONTENT_SECURITY_POLICY,
+                    HeaderValue::from_static("default-src 'none'"),
+                );
+            }
             r
         }
         Err(_) => StatusCode::NOT_FOUND.into_response(),
@@ -259,11 +279,18 @@ pub async fn login(h: HeaderMap, body: Bytes) -> Response {
     }
 }
 
-/// `POST /logout`, after LoginProxy has ended the session.
-pub async fn logout(h: HeaderMap) -> Response {
+/// `POST /logout`, after LoginProxy has ended the session. Its device isn't notified any more
+/// (D35).
+pub async fn logout(State(app): State<Shared>, h: HeaderMap) -> Response {
     if operation(&h) != Some("logout") {
         tracing::error!("POST /logout without X-Auth-Operation: check LoginProxy's endpoints");
         return (StatusCode::BAD_REQUEST, "logout is handled by LoginProxy").into_response();
+    }
+    if let Some(s) = header_str(&h, "x-auth-ended-session-id")
+        && let Ok(s) = crate::identity::parse_uuid(s)
+        && let Err(e) = app.st.drop_push_session(&s)
+    {
+        tracing::warn!("forgetting the device of an ended session: {e:#}");
     }
     if wants_json(&h) {
         return axum::Json(serde_json::json!({ "ok": true })).into_response();

@@ -45,6 +45,7 @@ every request carries one configured identity (see `deploy/sideband.toml.example
 | `render` | Untrusted Markdown → safe HTML: pulldown-cmark + ammonia, vault links resolved as Obsidian and VaultDB (D40) do: the root first, then the note's folder, `./` and `../` relative; a missing `[[./Page]]` is a `missing` link to where it would be (D12, D26). |
 | `follow` | VaultDB `changes`: own writes by revision, external edits flagged or pushed. |
 | `mcp` | MCP for agents at `/mcp` (D28): `rmcp` streamable HTTP on the same router, the caller from LoginProxy's headers on each call; twenty tools over the modules above (D28, D29, D30, D32); `wait_for_posts` with progress and cancellation. |
+| `push` | Notifications of new posts on people's devices (D35): Web Push, encrypted for each device and signed with a key kept in the state. A channel's posts are gathered for `[push] delay_seconds`; then each device gets at most one message, with what its owner hasn't read. Only to the push services allowed; a device its service says is gone is forgotten. |
 | `web`, `api` | Page with a nonce CSP, LoginProxy's login/logout endpoints, routes, SSE. |
 
 ## API
@@ -59,6 +60,10 @@ LoginProxy's identity (401 `unauthenticated`); writes need a handle (403 `no_han
 | `PUT /api/me/channel-layout` `{layout, previous}` | Your own folders and names for channels (D24): `layout` is `{folders: [...], channels: {<channel>: {name?, folder?}}}`, folders at most 3 deep. Made against `previous`, the layout last seen: a change since is a 409 `layout_changed` with `current`. Returns the layout as saved (parents added, entries that change nothing left out). |
 | `POST /api/me/read` `{channels: {<channel>: seq}}` | Read up to `seq` in each (D27). Marks only move forward; a seq past the channel's last is taken as its last. Rate-limited (`reads_per_minute`). Publishing moves your mark to your own post if you had read everything before it. Returns `{read}`, all your marks. 404 for an unknown channel. |
 | `POST /api/me/flags` `{post, flagged}` | Flag a post for yourself, or take your flag away (D32). Kept as `flags`, post ids, in your profile; flagging twice changes nothing, and taking a flag away records nothing. Rate-limited. Returns `{flags}`. 400 for a bad id; 404 when flagging a post that doesn't exist (a flag on one gone from the vault can still be taken away); 409 `too_many_flags` at 1000. |
+| `GET /api/me/push` | `{key, muted}` (D35): the key a browser subscribes with (null when notifications are off, and for agents), and the channels you muted. |
+| `PUT /api/me/push` `{endpoint, keys: {p256dh, auth}, scope, language}` | Notify this device (a browser's `PushSubscription`), or keep doing so: `scope` `all`, or `mine` for mentions of you and replies to you. Ends when its session signs out, or `keep_days` after the last such call. People only (403 `people_only`); 400 for a push service not in `[push] services`; 409 `push_off`. |
+| `DELETE /api/me/push` `{endpoint}` | Stop notifying a device of yours. |
+| `PUT /api/me/push/muted` `{channel, muted}` | No notifications from a channel, on any of your devices. Returns `{muted}`. |
 | `GET /api/flags?handle=&detail=` | Flagged posts by participant, newest flag first: `{participants: [{handle, kind, posts}]}` (everyone with any flags, or `handle`'s). Posts as listed elsewhere (`detail` `summary`, the default, or `full`); one no longer in the vault is `{id, missing: true}`. Every post listing has `flagged_by`, the handles that flagged it. |
 | `POST /api/me/handle` `{handle}` | Choose the handle, once. 409 `has_handle`, `handle_taken`. |
 | `GET /api/participants`, `GET /api/participants/{handle}` | The directory; a profile with its Markdown rendered. |

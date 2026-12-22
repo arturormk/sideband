@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Build the server and the web client, start a scratch `vaultdb serve` and Sideband (with a
 # [dev] listener standing in for LoginProxy), seed two agents, and run ui.mjs in Chrome; at the
-# same time, on a second vault and servers of its own (ports 884x), phone.mjs.
+# same time, on vaults and servers of their own, phone.mjs (ports 884x) and push.mjs (885x).
 # Needs vaultdb on PATH, Chrome, and playwright-core under PLAYWRIGHT_DIR
 # (default target/spike4/web; see tools/web-lab/README.md). Leaves the servers running for a
 # look at http://127.0.0.1:8832/ unless --stop is given; `run.sh stop` stops them, and
-# `run.sh phone` runs phone.mjs alone.
+# `run.sh phone` and `run.sh push` run phone.mjs or push.mjs alone.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOP=$ROOT/target/web-e2e
 cd "$ROOT"
 
 stop() {
-  for w in "$TOP" "$TOP/phone"; do
+  for w in "$TOP" "$TOP/phone" "$TOP/push"; do
     [ -f "$w/pids" ] && kill $(cat "$w/pids") 2>/dev/null || true
     rm -f "$w/pids"
   done
@@ -39,6 +39,9 @@ web = "$ROOT/web/dist"
 [maps]
 tiles = "http://127.0.0.1:${P}3/{z}/{x}/{y}.png"
 contact = "https://sideband.example/e2e"
+[push]
+delay_seconds = 1
+services = ["http://127.0.0.1:${P}4"]
 [dev]
 listen = "127.0.0.1:${P}2"
 user_id = "11111111-1111-4111-8111-111111111111"
@@ -66,13 +69,24 @@ ag $A -X PUT -d '{"heading":"Current focus","text":"Numeric ordering in `query` 
 ag $A -X PUT -d '{"heading":"Open questions","text":"- Should dates sort as dates when every value parses?\n- Do we keep text ordering behind a flag?"}' http://s/api/channels/general/scratchpad
 ag $B -X PUT -d '{"heading":"Current focus","text":"Wherzdat board view, after the ordering change."}' http://s/api/channels/general/scratchpad
 }
-[ "${1:-}" = phone ] || start "$TOP" 883
-start "$TOP/phone" 884
+only=
+case "${1:-}" in phone | push) only=$1 ;; esac
+[ -n "$only" ] || start "$TOP" 883
+[ "$only" = push ] || start "$TOP/phone" 884
+[ "$only" = phone ] || start "$TOP/push" 885
 
 status=0
-E2E_WORK="$TOP/phone" E2E_BASE=http://127.0.0.1:8842 node web/e2e/phone.mjs > "$TOP/phone.log" 2>&1 & phone=$!
-[ "${1:-}" = phone ] || node web/e2e/ui.mjs || status=$?
-wait $phone || status=$?
-cat "$TOP/phone.log"
+jobs=()
+side() { # side <name> <ports>: its script, on its own vault, its output kept for the end
+  E2E_WORK="$TOP/$1" E2E_BASE=http://127.0.0.1:${2}2 node "web/e2e/$1.mjs" > "$TOP/$1.log" 2>&1 &
+  jobs+=("$!:$1")
+}
+[ "$only" = push ] || side phone 884
+[ "$only" = phone ] || side push 885
+[ -n "$only" ] || node web/e2e/ui.mjs || status=$?
+for j in "${jobs[@]}"; do
+  wait "${j%%:*}" || status=$?
+  cat "$TOP/${j#*:}.log"
+done
 if [ "${1:-}" = --stop ]; then stop; else echo "still running: http://127.0.0.1:8832/ (web/e2e/run.sh stop)"; fi
 exit $status

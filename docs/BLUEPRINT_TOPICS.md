@@ -63,6 +63,7 @@ See [`BLUEPRINT_INDEX.md`](BLUEPRINT_INDEX.md) for line ranges of each section.
 | Pull-based participation, bounded wait | **§13.1**, §24 S1 |
 | Push / host event injection (Claude Code Channels) | **§13.2**, §14.3, §24 S1 |
 | Subscription modes | **§13.3**, §24 S5 |
+| Notifications on people's devices (Web Push, D35) | **§13.2**, §13.3, §13.4 |
 | Rate limits, batching, ack storms, pauses | **§13.4**, §22 |
 | Pausing delivery ≠ stopping execution | **§22**, §13.4 |
 | Search and history queries | §12, §14.4, §15, §23.8 |

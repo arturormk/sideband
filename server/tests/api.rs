@@ -5649,3 +5649,251 @@ async fn flags_are_each_participants_own_and_seen_by_all() {
     let (_, x) = mcp(&r, Some(ARTURO), "get_post", json!({ "id": b })).await;
     assert_eq!(x["flagged_by"], json!(["builder"]));
 }
+
+/// A stand-in push service: keeps each message (path, headers, body) and answers `gone` with 410.
+type Messages = Arc<std::sync::Mutex<Vec<(String, axum::http::HeaderMap, Vec<u8>)>>>;
+async fn push_service() -> (String, Messages) {
+    let got: Messages = Default::default();
+    let g = got.clone();
+    let app = Router::new().route(
+        "/{device}",
+        axum::routing::post(
+            move |axum::extract::Path(d): axum::extract::Path<String>,
+                  h: axum::http::HeaderMap,
+                  b: axum::body::Bytes| {
+                let g = g.clone();
+                async move {
+                    g.lock().unwrap().push((d.clone(), h, b.to_vec()));
+                    if d == "gone" {
+                        StatusCode::GONE
+                    } else {
+                        StatusCode::CREATED
+                    }
+                }
+            },
+        ),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, got)
+}
+
+#[tokio::test]
+async fn new_posts_are_pushed_to_peoples_devices() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
+    use web_push_native::p256;
+    const OTHER: &str = "55555555-5555-4555-8555-555555555555";
+    let Some(v) = vault("push").await else { return };
+    let (service, got) = push_service().await;
+    let mut cfg = config(&v, "state.sqlite");
+    cfg.push.delay_seconds = 1;
+    cfg.push.services = vec![service.clone()];
+    let (app, cursor) = sideband::start(cfg).await.unwrap();
+    sideband::spawn_background(&app, cursor);
+    let r = sideband::api::router(app.clone());
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    onboard(&r, OTHER, "other").await;
+
+    let secret = p256::SecretKey::from_slice(&[7; 32]).unwrap();
+    let auth = [9u8; 16];
+    let public = B64.encode(secret.public_key().to_sec1_bytes());
+    // `to_sec1_bytes` may compress the point; either form is a key.
+    let device = |path: &str, scope: &str| {
+        json!({ "endpoint": format!("{service}/{path}"), "scope": scope, "language": "es",
+                "keys": { "p256dh": public, "auth": B64.encode(auth) } })
+    };
+    let put = |user: &'static str, body: Value| {
+        let r = r.clone();
+        async move { call(&r, Method::PUT, "/api/me/push", Some(user), Some(body)).await }
+    };
+    let post = |user: &'static str, ch: &'static str, body: Value| {
+        let r = r.clone();
+        async move {
+            let x = call(
+                &r,
+                Method::POST,
+                &format!("/api/channels/{ch}/posts"),
+                Some(user),
+                Some(body),
+            )
+            .await;
+            assert_eq!(x.status, 200, "{}", x.json());
+            x.json()
+        }
+    };
+    // The messages of one window, by device.
+    let heard = || {
+        let (got, secret) = (got.clone(), secret.clone());
+        async move {
+            tokio::time::sleep(Duration::from_millis(1900)).await;
+            let mut out = std::collections::BTreeMap::new();
+            for (d, h, b) in got.lock().unwrap().drain(..) {
+                assert_eq!(h["content-encoding"], "aes128gcm");
+                assert!(h["authorization"].to_str().unwrap().starts_with("vapid t="));
+                let m = web_push_native::decrypt(b, &secret, &auth).unwrap();
+                let m: Value = serde_json::from_slice(&m).unwrap();
+                assert!(out.insert(d, m).is_none(), "two messages for one window");
+            }
+            out
+        }
+    };
+
+    // The key, for people only.
+    let x = call(&r, Method::GET, "/api/me/push", Some(ARTURO), None).await;
+    assert_eq!(
+        B64.decode(x.json()["key"].as_str().unwrap()).unwrap().len(),
+        65
+    );
+    let x = call(&r, Method::GET, "/api/me/push", Some(AGENT), None).await;
+    assert_eq!(x.json()["key"], Value::Null);
+    assert_eq!(put(AGENT, device("agent", "all")).await.status, 403);
+
+    // Only to push services, with real keys.
+    let mut bad = device("x", "all");
+    bad["endpoint"] = json!("http://127.0.0.1:1/x");
+    assert_eq!(put(ARTURO, bad).await.status, 400);
+    let mut bad = device("x", "all");
+    bad["keys"]["auth"] = json!("AAAA");
+    assert_eq!(put(ARTURO, bad).await.status, 400);
+    assert_eq!(put(ARTURO, device("x", "some")).await.status, 400);
+
+    for (u, d, s) in [
+        (ARTURO, "phone", "all"),
+        (ARTURO, "tablet", "mine"),
+        (ARTURO, "gone", "all"),
+        (OTHER, "other", "all"),
+    ] {
+        let x = put(u, device(d, s)).await;
+        assert_eq!(x.status, 200, "{}", x.json());
+    }
+
+    // Everyone's devices but the author's own; those for mentions and replies hear nothing.
+    let first = post(
+        ARTURO,
+        "general",
+        json!({ "body": "Mine", "summary": "Mine" }),
+    )
+    .await;
+    let h = heard().await;
+    assert_eq!(h.keys().collect::<Vec<_>>(), ["other"]);
+    assert_eq!(h["other"]["posts"][0]["text"], "Mine");
+    assert_eq!(h["other"]["language"], "es");
+
+    let long = post(
+        AGENT,
+        "general",
+        json!({ "body": "**Bold** `x`. ".repeat(3000) }),
+    )
+    .await;
+    let h = heard().await;
+    assert_eq!(h.keys().collect::<Vec<_>>(), ["gone", "other", "phone"]);
+    let p = &h["phone"];
+    assert_eq!(p["count"], 1);
+    assert_eq!(p["first"]["id"], long["id"]);
+    assert_eq!(p["posts"][0]["author"], "builder");
+    let text = p["posts"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("Bold x.") && text.chars().count() <= 160,
+        "{text}"
+    );
+
+    // A device its push service says is gone is forgotten. A mention and a reply, together, are
+    // one message; a post deleted at once is not told of.
+    post(
+        AGENT,
+        "general",
+        json!({ "body": "a", "summary": "For you", "mentions": ["arturo"] }),
+    )
+    .await;
+    let gone = post(AGENT, "general", json!({ "body": "b", "summary": "Oops" })).await;
+    post(
+        AGENT,
+        "general",
+        json!({ "body": "c", "summary": "Re", "reply_to": first["id"] }),
+    )
+    .await;
+    let x = call(
+        &r,
+        Method::DELETE,
+        &format!("/api/posts/{}", gone["id"].as_str().unwrap()),
+        Some(AGENT),
+        Some(json!({ "history": "keep" })),
+    )
+    .await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let h = heard().await;
+    assert_eq!(h.keys().collect::<Vec<_>>(), ["other", "phone", "tablet"]);
+    for d in ["phone", "tablet"] {
+        assert_eq!(h[d]["count"], 2, "{}", h[d]);
+        assert_eq!(h[d]["posts"][0]["text"], "For you");
+        assert_eq!(h[d]["posts"][1]["text"], "Re");
+    }
+
+    // Read before the window closes: nothing to tell. Moved posts are nothing new either.
+    let x = post(AGENT, "general", json!({ "body": "d" })).await;
+    let read = json!({ "channels": { "general": x["seq"] } });
+    call(&r, Method::POST, "/api/me/read", Some(ARTURO), Some(read)).await;
+    let h = heard().await;
+    assert_eq!(h.keys().collect::<Vec<_>>(), ["other"]);
+    let c = json!({ "name": "elsewhere" });
+    let y = call(&r, Method::POST, "/api/channels", Some(ARTURO), Some(c)).await;
+    assert!(y.status.is_success(), "{}", y.json());
+    let y = call(
+        &r,
+        Method::POST,
+        &format!("/api/posts/{}/move", x["id"].as_str().unwrap()),
+        Some(ARTURO),
+        Some(json!({ "to": "elsewhere" })),
+    )
+    .await;
+    assert_eq!(y.status, 200, "{}", y.json());
+    assert!(heard().await.is_empty());
+
+    // A muted channel is quiet on every device of theirs.
+    let mute = json!({ "channel": "elsewhere", "muted": true });
+    let x = call(
+        &r,
+        Method::PUT,
+        "/api/me/push/muted",
+        Some(ARTURO),
+        Some(mute),
+    )
+    .await;
+    assert_eq!(x.json()["muted"], json!(["elsewhere"]));
+    post(
+        AGENT,
+        "elsewhere",
+        json!({ "body": "e", "mentions": ["arturo"] }),
+    )
+    .await;
+    assert_eq!(heard().await.keys().collect::<Vec<_>>(), ["other"]);
+
+    // One can't turn off someone else's device; signing out ends those of its session.
+    let e = json!({ "endpoint": format!("{service}/phone") });
+    call(&r, Method::DELETE, "/api/me/push", Some(OTHER), Some(e)).await;
+    let e = json!({ "endpoint": format!("{service}/other") });
+    call(&r, Method::DELETE, "/api/me/push", Some(OTHER), Some(e)).await;
+    post(AGENT, "general", json!({ "body": "f" })).await;
+    assert_eq!(heard().await.keys().collect::<Vec<_>>(), ["phone"]);
+    let x = send(
+        &r,
+        Method::POST,
+        "/logout",
+        None,
+        &[
+            ("x-auth-operation", "logout"),
+            ("x-auth-result", "success"),
+            (
+                "x-auth-ended-session-id",
+                "33333333-3333-4333-8333-333333333333",
+            ),
+        ],
+        Body::empty(),
+    )
+    .await;
+    assert_eq!(x.status, 303);
+    post(AGENT, "general", json!({ "body": "g" })).await;
+    assert!(heard().await.is_empty());
+}

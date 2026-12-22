@@ -37,6 +37,17 @@ are still in English.
 with a `[dev]` listener (`SIDEBAND=http://127.0.0.1:8822` by default): every request there
 acts as the configured user, standing in for LoginProxy.
 
+## Notifications
+
+Under Settings, each person turns on notifications of new posts for the device they are on
+(D35): every post, or only mentions and replies, less the channels they mute. `src/push.ts`
+subscribes the browser and renews the server's record of it whenever Sideband is opened;
+`public/assets/sw.js`, a service worker that does nothing else (no cache), shows one
+notification per channel. Touching it opens `/p/<post id>`, which leads to the post in its
+channel, after signing in if need be. Files in `public/assets/` keep their names, so the server
+has browsers check them again each time. Notifications need HTTPS (or localhost); on an iPhone
+or iPad, also Sideband on the Home Screen.
+
 ## On a phone
 
 A narrow window, or a phone held sideways, gets a layout of its own (`mobile.ts` says when;
@@ -59,7 +70,8 @@ document, the scratchpad (including an entry conflict), publishing with an image
 Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
 a vault and servers of its own (`run.sh phone` runs it alone): nothing wider than the screen, and
-Back closing what is on top. It fails on any console error, CSP violation or failed request, and
+Back closing what is on top; and `push.mjs` (`run.sh push`) goes through notifications, with a
+stand-in push service, from turning them on to touching one. It fails on any console error, CSP violation or failed request, and
 leaves screenshots in `target/web-e2e/shots/`. Needs `vaultdb` on PATH, Chrome
 (`CHROME=`), and `playwright-core` (`PLAYWRIGHT_DIR=`, see `tools/web-lab/README.md`).
 Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.

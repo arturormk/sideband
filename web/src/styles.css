@@ -2527,3 +2527,14 @@ pre.diff .same {
   overflow: hidden;
   overflow-wrap: anywhere;
 }
+
+/* Notifications on this device (D35). */
+.settings + .settings {
+  margin-top: 1.25rem;
+}
+.notifications details {
+  margin-top: 0.35rem;
+}
+.notifications summary {
+  cursor: pointer;
+}

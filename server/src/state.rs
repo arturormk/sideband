@@ -19,6 +19,21 @@ pub struct DraftFile {
     pub content: Option<String>,
 }
 
+/// A device to notify of new posts (D35), as its browser described it.
+#[derive(Debug, Clone)]
+pub struct PushDevice {
+    pub endpoint: String,
+    pub user_id: String,
+    /// The session it was turned on, or last opened, in.
+    pub session_id: String,
+    pub p256dh: String,
+    pub auth: String,
+    /// `all`, or `mine`: mentions and replies.
+    pub scope: String,
+    pub language: String,
+    pub seen: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct Pending {
     pub channel: String,
@@ -75,6 +90,13 @@ impl State {
              CREATE TABLE IF NOT EXISTS read_marks(
                  user_id TEXT NOT NULL, channel TEXT NOT NULL, seq INTEGER NOT NULL,
                  PRIMARY KEY(user_id, channel));
+             -- Devices to notify of new posts (D35), and the channels each participant muted.
+             CREATE TABLE IF NOT EXISTS push_devices(
+                 endpoint TEXT PRIMARY KEY, user_id TEXT NOT NULL, session_id TEXT NOT NULL,
+                 p256dh TEXT NOT NULL, auth TEXT NOT NULL, scope TEXT NOT NULL,
+                 language TEXT NOT NULL, seen TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS push_muted(
+                 user_id TEXT NOT NULL, channel TEXT NOT NULL, PRIMARY KEY(user_id, channel));
              CREATE INDEX IF NOT EXISTS posts_id ON posts(id);
              -- Search finds posts by the file VaultDB matched.
              CREATE INDEX IF NOT EXISTS posts_path ON posts(path);
@@ -657,6 +679,10 @@ impl State {
             "UPDATE read_marks SET channel = ?2 WHERE channel = ?1",
             params![old, new],
         )?;
+        tx.execute(
+            "UPDATE OR REPLACE push_muted SET channel = ?2 WHERE channel = ?1",
+            params![old, new],
+        )?;
         let files = tx.execute(&path("draft_files"), params![old_prefix, new_prefix])?;
         let uploads = tx.execute(&path("uploads"), params![old_prefix, new_prefix])?;
         tx.commit()?;
@@ -765,6 +791,103 @@ impl State {
                              WHERE channel = ?2 AND status = 'published' AND seq < ?3), 0)
              ON CONFLICT(user_id, channel) DO UPDATE SET seq = MAX(seq, excluded.seq)",
             params![user_id, channel, seq],
+        )?;
+        Ok(())
+    }
+
+    // --- push notifications (D35) --------------------------------------------
+
+    /// Add a device or refresh it; a participant keeps the `most` seen last. An endpoint is one
+    /// browser's: whoever turned notifications on there last has it.
+    pub fn save_push_device(&self, d: &PushDevice, most: usize) -> anyhow::Result<()> {
+        let mut c = self.c();
+        let tx = c.transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO push_devices
+                 (endpoint, user_id, session_id, p256dh, auth, scope, language, seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                d.endpoint,
+                d.user_id,
+                d.session_id,
+                d.p256dh,
+                d.auth,
+                d.scope,
+                d.language,
+                d.seen
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM push_devices WHERE user_id = ?1 AND endpoint NOT IN
+                 (SELECT endpoint FROM push_devices WHERE user_id = ?1
+                  ORDER BY seen DESC, rowid DESC LIMIT ?2)",
+            params![d.user_id, most as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn push_devices(&self) -> anyhow::Result<Vec<PushDevice>> {
+        let c = self.c();
+        let mut st = c.prepare(
+            "SELECT endpoint, user_id, session_id, p256dh, auth, scope, language, seen
+             FROM push_devices",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(PushDevice {
+                endpoint: r.get(0)?,
+                user_id: r.get(1)?,
+                session_id: r.get(2)?,
+                p256dh: r.get(3)?,
+                auth: r.get(4)?,
+                scope: r.get(5)?,
+                language: r.get(6)?,
+                seen: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Forget a device: `user_id`'s, or, once its push service says it is gone, anyone's.
+    pub fn drop_push_device(&self, endpoint: &str, user_id: Option<&str>) -> anyhow::Result<()> {
+        self.c().execute(
+            "DELETE FROM push_devices WHERE endpoint = ?1 AND (?2 IS NULL OR user_id = ?2)",
+            params![endpoint, user_id],
+        )?;
+        Ok(())
+    }
+
+    /// A session ended: the device it was on is no longer notified.
+    pub fn drop_push_session(&self, session_id: &str) -> anyhow::Result<usize> {
+        Ok(self.c().execute(
+            "DELETE FROM push_devices WHERE session_id = ?1",
+            [session_id],
+        )?)
+    }
+
+    /// Forget the devices last seen before `cutoff` (RFC 3339 UTC).
+    pub fn drop_stale_push_devices(&self, cutoff: &str) -> anyhow::Result<usize> {
+        Ok(self
+            .c()
+            .execute("DELETE FROM push_devices WHERE seen < ?1", [cutoff])?)
+    }
+
+    pub fn push_muted(&self, user_id: &str) -> anyhow::Result<Vec<String>> {
+        let c = self.c();
+        let mut st =
+            c.prepare("SELECT channel FROM push_muted WHERE user_id = ?1 ORDER BY channel")?;
+        let rows = st.query_map([user_id], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn set_push_muted(&self, user_id: &str, channel: &str, muted: bool) -> anyhow::Result<()> {
+        self.c().execute(
+            if muted {
+                "INSERT OR IGNORE INTO push_muted(user_id, channel) VALUES (?1, ?2)"
+            } else {
+                "DELETE FROM push_muted WHERE user_id = ?1 AND channel = ?2"
+            },
+            params![user_id, channel],
         )?;
         Ok(())
     }

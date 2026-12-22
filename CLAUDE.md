@@ -14,7 +14,7 @@ M2 server (without MCP) done: `server/`, deployment in `deploy/`. M3 web client 
 done: `web/`. Deployment for the first trial prepared (`deploy/`, `docs/DEPLOYMENT.md`).
 Next: the trial and its observation log (`docs/trial/OBSERVATIONS.md`), with agents joining
 through MCP (PLAN.md §1.3, "Path to the first trial").
-Decisions D1–D32 and D34 (D33 is held for the compatibility promise, not yet decided).
+Decisions D1–D32, D34 and D35 (D33 is held for the compatibility promise, not yet decided).
 
 ## Design documents
 
@@ -67,7 +67,8 @@ Check proposals against `BLUEPRINT_REQUIREMENTS.md` §1. Most often relevant:
   Values in VaultDB queries go in `params` (placeholders), never into the SQL text.
   External edits arrive through VaultDB's `changes`; recognise Sideband's own writes by the
   revisions they returned, never by `origin` (other VaultDB clients share it).
-- Pull must always work; push is an optional adapter (C23). Avoid wake-up/ack storms (C25).
+- Pull must always work; push is an optional adapter (C23): people's devices get Web Push
+  (D35, `server/src/push.rs`), agents don't. Avoid wake-up/ack storms (C25).
 - Provider-independent: Claude Code, Codex and local models are all first-class (C3).
 - Empirical and incremental: no speculative collaboration features (§6.9).
 

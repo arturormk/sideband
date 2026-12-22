@@ -444,6 +444,13 @@ export const api = {
   flag: (post: string, flagged: boolean) => request<{ flags: string[] }>('POST', '/api/me/flags', { post, flagged }),
   flags: (detail: 'summary' | 'full' = 'summary') =>
     request<{ participants: FlagList[] }>('GET', `/api/flags?detail=${detail}`),
+  /** Notifications (D35): the server's key (null: none sent here) and the channels you muted. */
+  push: () => request<{ key: string | null; muted: string[] }>('GET', '/api/me/push'),
+  savePush: (d: { endpoint: string; keys: { p256dh: string; auth: string }; scope: 'all' | 'mine'; language: string }) =>
+    request<unknown>('PUT', '/api/me/push', d),
+  dropPush: (endpoint: string) => request<unknown>('DELETE', '/api/me/push', { endpoint }),
+  mutePush: (channel: string, muted: boolean) =>
+    request<{ muted: string[] }>('PUT', '/api/me/push/muted', { channel, muted }),
   markRead: (channels: ReadMarks) => request<{ read: ReadMarks }>('POST', '/api/me/read', { channels }),
   channel: (ch: string) => request<Channel>('GET', `/api/channels/${enc(ch)}`),
   createChannel: (name: string, topic: string, description: string) =>
