@@ -993,6 +993,35 @@ body.resizing {
   min-width: 6.5rem;
 }
 
+/* Pasted text on its way to being an attachment. */
+.paste-document {
+  width: min(48rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: calc(100dvh - 2rem);
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--surface);
+}
+.paste-document::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+.paste-document form {
+  display: grid;
+  gap: 0.75rem;
+}
+.paste-document h2 {
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+.paste-document textarea {
+  height: min(50dvh, calc(100dvh - 23rem));
+  min-height: 6rem;
+  resize: none;
+  font: 0.9375rem/1.55 var(--mono);
+}
+
 /* The full editor: over the whole work area (the rail and the side pane stay), the Markdown
    source beside its preview. Writing a new post expanded, or editing one (D17). */
 .composer.full {

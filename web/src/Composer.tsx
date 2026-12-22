@@ -1,7 +1,8 @@
 // Writing a post: the body, optionally a summary and rationale (§10), tags, a reply, and
 // attachments. Small at the foot of the stream, or expanded over the whole work area with the
 // Markdown source beside its preview. Files go to a draft through tus (resumable) before publishing; Markdown files
-// are sent with the post as documents, which become notes in the vault. A post can carry a new
+// are sent with the post as documents, which become notes in the vault; so is text pasted as an
+// attachment, which never was a file. A post can carry a new
 // version of a document (D22): one of its attachments then replaces the document's current
 // version.
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
@@ -12,6 +13,7 @@ import { Html, type Opener } from './Html'
 import { IconButton } from './Icons'
 import { t } from './i18n'
 import { useMobile, useOverlay } from './mobile'
+import { PasteDocument, type Doc } from './PasteDocument'
 
 interface Saved {
   draft?: string
@@ -30,19 +32,25 @@ interface Uploading {
   upload: tus.Upload
 }
 
-interface Doc {
-  name: string
-  content: string
-}
-
 const blank: Saved = { body: '', summary: '', rationale: '', tags: '' }
 const store = (ch: string) => `sideband.compose.${ch}`
+/** Markdown attachments, apart from the text: too large to keep, they must not cost it. */
+const docStore = (ch: string) => `sideband.compose-docs.${ch}`
 
 function loadSaved(ch: string): Saved {
   try {
     return { ...blank, ...JSON.parse(localStorage.getItem(store(ch)) ?? '{}') }
   } catch {
     return blank
+  }
+}
+
+function loadDocs(ch: string): Doc[] {
+  try {
+    const list: unknown = JSON.parse(localStorage.getItem(docStore(ch)) ?? '[]')
+    return Array.isArray(list) ? list.filter((d) => typeof d?.name === 'string' && typeof d?.content === 'string') : []
+  } catch {
+    return []
   }
 }
 
@@ -72,7 +80,12 @@ export function Composer({
   const [s, setS] = useState<Saved>(() => loadSaved(channel))
   const [files, setFiles] = useState<DraftFile[]>([])
   const [uploads, setUploads] = useState<Uploading[]>([])
-  const [docs, setDocs] = useState<Doc[]>([])
+  const [docs, setDocs] = useState<Doc[]>(() => loadDocs(channel))
+  /** The browser had no room to keep the Markdown attachments. */
+  const [unkept, setUnkept] = useState(false)
+  /** The text being pasted as an attachment, or the attachment being changed. */
+  const [pasting, setPasting] = useState<{ name: string | null; content: string }>({ name: null, content: '' })
+  const { open: pasteOpen, show: showPaste, hide: hidePaste } = useOverlay('paste')
   const [details, setDetails] = useState(() => !!(s.summary || s.rationale || s.tags))
   const [preview, setPreview] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -106,9 +119,30 @@ export function Composer({
 
   useEffect(() => {
     const empty = !s.body && !s.summary && !s.rationale && !s.tags && !s.draft
-    if (empty) localStorage.removeItem(store(channel))
-    else localStorage.setItem(store(channel), JSON.stringify(s))
+    if (empty) return localStorage.removeItem(store(channel))
+    try {
+      localStorage.setItem(store(channel), JSON.stringify(s))
+    } catch {
+      // The browser's storage is full: the text goes before the attachments.
+      localStorage.removeItem(docStore(channel))
+      setUnkept(true)
+      try {
+        localStorage.setItem(store(channel), JSON.stringify(s))
+      } catch {
+        // Not kept either; it is still on the screen.
+      }
+    }
   }, [s, channel])
+  useEffect(() => {
+    setUnkept(false)
+    if (!docs.length) return localStorage.removeItem(docStore(channel))
+    try {
+      localStorage.setItem(docStore(channel), JSON.stringify(docs))
+    } catch {
+      localStorage.removeItem(docStore(channel))
+      setUnkept(true)
+    }
+  }, [docs, channel])
 
   useEffect(() => {
     if (replyTo) text.current?.focus()
@@ -191,6 +225,23 @@ export function Composer({
         upload.start()
       })
     }
+  }
+
+  // The clipboard's text, if the browser lets us read it; otherwise the box to paste it into.
+  const pasteAttachment = async () => {
+    let content = ''
+    try {
+      content = await navigator.clipboard.readText()
+    } catch {
+      // refused, or not available here
+    }
+    setPasting({ name: null, content })
+    showPaste()
+  }
+  const saveDoc = (d: Doc) => {
+    setDocs((x) => (pasting.name === null ? [...x, d] : x.map((y) => (y.name === pasting.name ? d : y))))
+    if (replaceWith !== null && replaceWith === pasting.name) setReplaceWith(d.name)
+    hidePaste()
   }
 
   const cancelUpload = (u: Uploading) => {
@@ -419,6 +470,16 @@ export function Composer({
           {docs.map((d) => (
             <li key={`doc-${d.name}`}>
               <span className="file md">{d.name}</span>
+              <button
+                className="quiet"
+                aria-label={t('Edit {name}', { name: d.name })}
+                onClick={() => {
+                  setPasting(d)
+                  showPaste()
+                }}
+              >
+                {t('Edit')}
+              </button>
               <button className="quiet" onClick={() => setDocs((x) => x.filter((y) => y !== d))}>
                 {t('Remove')}
               </button>
@@ -447,6 +508,19 @@ export function Composer({
           ))}
         </ul>
       )}
+      {unkept && (
+        <p className="hint" role="status">
+          {t('The Markdown attachments are too large for this browser to keep: publish before you reload or close the page.')}
+        </p>
+      )}
+      {pasteOpen && (
+        <PasteDocument
+          initial={pasting}
+          taken={attached.filter((n) => n !== pasting.name)}
+          onSave={saveDoc}
+          onClose={() => hidePaste()}
+        />
+      )}
       {error && (
         <p role="alert" className="error">
           {error}
@@ -460,6 +534,7 @@ export function Composer({
             {t('Attach files')}
           </button>
         )}
+        <IconButton icon="paste" label={t('Paste as attachment')} onClick={pasteAttachment} />
         <input
           ref={fileInput}
           type="file"

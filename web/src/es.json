@@ -487,5 +487,17 @@
   "Back": "Atrás",
   "Main views": "Vistas principales",
   "More actions": "Más acciones",
-  "Post to {channel}": "Publicar en {channel}"
+  "Post to {channel}": "Publicar en {channel}",
+  "Paste as attachment": "Pegar como adjunto",
+  "Paste as an attachment": "Pegar como adjunto",
+  "Edit the attachment": "Editar el adjunto",
+  "Edit {name}": "Editar {name}",
+  "File name": "Nombre del archivo",
+  "Text (Markdown)": "Texto (Markdown)",
+  "Paste the text here.": "Pega el texto aquí.",
+  "Attach": "Adjuntar",
+  "pasted": "pegado",
+  "Discard your changes to this text?": "¿Descartar los cambios de este texto?",
+  "Everyone here will be able to read it: take out what they shouldn’t see. Images and files in the original don’t come along; attach them separately.": "Todos los participantes podrán leerlo: quita lo que no deban ver. Las imágenes y los archivos del original no se incluyen; adjúntalos aparte.",
+  "The Markdown attachments are too large for this browser to keep: publish before you reload or close the page.": "Los adjuntos Markdown son demasiado grandes para que este navegador los conserve: publica antes de recargar o cerrar la página."
 }

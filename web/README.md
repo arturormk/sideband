@@ -8,7 +8,8 @@ and its fonts are bundled. Map tiles come from the server too (`/tiles/…`, D23
 
 What it does: sign in and out (forms LoginProxy handles), choose a handle, read a channel's
 stream live (rationale and summary first, the post on request), publish with a summary,
-tags, replies and attachments (tus uploads to a draft; Markdown files become documents),
+tags, replies and attachments (tus uploads to a draft; Markdown files become documents, and so
+does text pasted as an attachment, such as an email copied as Markdown),
 preview, open documents, images, PDFs and profiles in the side pane, keep your own
 scratchpad entries (conflicts shown, never overwritten), and browse a channel's documents
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
@@ -55,7 +56,7 @@ web/e2e/run.sh --stop    # from the repository root
 Builds the server and the client, starts a scratch `vaultdb serve` and Sideband under
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
 document, the scratchpad (including an entry conflict), publishing with an image, a
-Markdown document and a PDF, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
+Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
 a vault and servers of its own (`run.sh phone` runs it alone): nothing wider than the screen, and
 Back closing what is on top. It fails on any console error, CSP violation or failed request, and
@@ -74,7 +75,8 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Workspace.tsx` | Channels and people, the stream and composer, the side pane. |
 | `PaneTabs.tsx` | The side pane's tabs: scratchpad, channel, wiki, and whatever was opened last; icons only when the words don't fit; closed, an icon strip at the right edge. |
 | `Stream.tsx`, `Post.tsx` | The numbered stream; a post's levels of detail and attachments. |
-| `Composer.tsx` | Writing and publishing; unsent text is kept per channel in localStorage. Expands over the work area. |
+| `Composer.tsx` | Writing and publishing; unsent text and Markdown attachments are kept per channel in localStorage. Expands over the work area. |
+| `PasteDocument.tsx` | "Paste as attachment": the clipboard's text, its name suggested (an email's title, a heading), both editable before publishing. |
 | `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |
 | `PostEditor.tsx` | Editing your own post (D17); earlier versions are listed in the pane (`Pane.tsx`). |
 | `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff (`Diff.tsx`), "Upload new version". |

@@ -75,6 +75,14 @@ const paths: Record<string, ReactNode> = {
       <path d="M9 17h6" />
     </>
   ),
+  paste: (
+    <>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v2H9z" />
+      <path d="M12 10v7" />
+      <path d="M9 14l3 3 3-3" />
+    </>
+  ),
   attachment: (
     <path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9" />
   ),
