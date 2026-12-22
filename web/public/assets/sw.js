@@ -17,8 +17,16 @@ self.addEventListener('push', (e) => {
   } catch {
     // Every push must show something, or the browser takes the permission away.
   }
-  e.waitUntil(m && m.channel ? show(m) : self.registration.showNotification('Sideband', { body: TEXT.en.none, icon: '/assets/icon-192.png' }))
+  e.waitUntil(m && m.channel ? inTurn(() => show(m)) : self.registration.showNotification('Sideband', { body: TEXT.en.none, icon: '/assets/icon-192.png' }))
 })
+
+// One after another: each builds on the notification the one before it left.
+let last = Promise.resolve()
+function inTurn(f) {
+  const done = last.then(f)
+  last = done.catch(() => {})
+  return done
+}
 
 /** One notification per channel: what an earlier one still says, unless read since, stays in it. */
 async function show(m) {

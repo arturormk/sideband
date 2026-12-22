@@ -932,6 +932,24 @@ async fn state_is_rebuilt_from_the_vault() {
 #[tokio::test]
 async fn pages_and_login() {
     let Some(v) = vault("web").await else { return };
+    {
+        // The service worker (D35) acts for the whole site, is never kept stale, and may load
+        // its notifications' icons.
+        let web = v.dir.join("web");
+        std::fs::create_dir_all(web.join("assets")).unwrap();
+        std::fs::write(web.join("assets/sw.js"), "//").unwrap();
+        let mut cfg = config(&v, "worker.sqlite");
+        cfg.server.web = Some(web);
+        let (app, _) = sideband::start(cfg).await.unwrap();
+        let r = sideband::api::router(app);
+        let x = call(&r, Method::GET, "/assets/sw.js", None, None).await;
+        assert_eq!(x.header("service-worker-allowed"), "/");
+        assert_eq!(x.header("cache-control"), "no-cache");
+        assert!(
+            x.header("content-security-policy")
+                .contains("img-src 'self'")
+        );
+    }
     let (_app, r) = server(&v, "state.sqlite").await;
     let page = call(&r, Method::GET, "/login", None, None).await;
     assert_eq!(page.status, 200);

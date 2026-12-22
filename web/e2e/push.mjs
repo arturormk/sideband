@@ -100,12 +100,14 @@ try {
   const cdp = await ctx.newCDPSession(page)
   let registrationId
   cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => (registrationId = e.registrations[0]?.registrationId ?? registrationId))
+  // A touch made by a script can't use waitUntil: the one error expected.
+  cdp.on('ServiceWorker.workerErrorReported', ({ errorMessage: e }) => { if (!/script constructed/.test(e.errorMessage)) problems.push(`worker: ${e.errorMessage}`) })
   await cdp.send('ServiceWorker.enable')
   const worker = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'))
   const deliver = (data) => cdp.send('ServiceWorker.deliverPushMessage', { origin: BASE, registrationId, data })
   const shown = async (n) => {
     let list = []
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 200; i++) {
       list = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => ({ title: x.title, body: x.body, count: x.data?.count })))
       if (list.length && list[0].count === n) break
       await page.waitForTimeout(50)

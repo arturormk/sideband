@@ -135,11 +135,11 @@ pub async fn asset(State(app): State<Shared>, Path(name): Path<String>) -> Respo
             );
             if name == WORKER {
                 // Under /assets/, which LoginProxy serves without a session, it may still act
-                // for the whole site. It loads nothing.
+                // for the whole site. It loads only its notifications' icons.
                 h.insert("service-worker-allowed", HeaderValue::from_static("/"));
                 h.insert(
                     header::CONTENT_SECURITY_POLICY,
-                    HeaderValue::from_static("default-src 'none'"),
+                    HeaderValue::from_static("default-src 'none'; img-src 'self'"),
                 );
             }
             r
