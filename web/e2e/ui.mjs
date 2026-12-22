@@ -519,6 +519,75 @@ await page.getByLabel('Name shown to you').fill('')
 await page.locator('.own-name').getByRole('button', { name: 'Save' }).click()
 await page.locator('.channel-head h1', { hasText: /^design-review$/ }).waitFor()
 
+// Changes faster than their answers, which are held here: an older save's answer, or a profile
+// read before the last save, never undoes a newer change; and one made elsewhere is kept.
+{
+  const held = { puts: [], reads: [] }
+  const hold = (list) => async (r) => {
+    const response = await r.fetch()
+    await new Promise((go) => list.push(go))
+    await r.fulfill({ response }).catch(() => {})
+  }
+  const release = async (list) => {
+    for (let i = 0; i < 100 && !list.length; i++) await page.waitForTimeout(50)
+    if (!list.length) throw new Error('no answer to release')
+    list.shift()()
+    await page.waitForTimeout(150)
+  }
+  const heading = () => page.locator('.channel-head h1').textContent()
+  const name = async (n) => {
+    await page.getByLabel('Name shown to you').fill(n)
+    await page.locator('.own-name').getByRole('button', { name: 'Save' }).click()
+  }
+  const stored = async () => (await (await fetch(`${BASE}/api/me`)).json()).channel_layout
+  await page.waitForTimeout(300) // the last change's own read
+  const puts = hold(held.puts), reads = hold(held.reads)
+  await page.route('**/api/me/channel-layout', puts)
+  await page.route('**/api/me', reads)
+
+  await page.getByRole('button', { name: 'New folder (only you see it)' }).click()
+  await page.locator('.rail').getByLabel('Folder name').fill('Fast')
+  await page.locator('.rail').getByLabel('Folder name').press('Enter')
+  await name('Quick')
+  await release(held.puts) // the folder's answer, which knows nothing of the name
+  if (!(await heading()).includes('Quick')) problems.push('layout: an older answer undid a newer name')
+  await page.locator('.own-place').getByLabel('Folder').selectOption('Fast')
+  await release(held.puts)
+  await release(held.puts)
+  while (held.reads.length) await release(held.reads) // read before the last save
+  await page.waitForTimeout(300)
+  while (held.reads.length) await release(held.reads)
+  const entry = (await stored()).channels['design-review']
+  if (entry?.name !== 'Quick' || entry?.folder !== 'Fast') problems.push(`layout: a quick change was lost: ${JSON.stringify(entry)}`)
+  if (!(await heading()).includes('Quick') || (await page.locator('.own-place').getByLabel('Folder').inputValue()) !== 'Fast')
+    problems.push('layout: a late read undid a change')
+
+  // Changed elsewhere, unknown here: the save is refused, and so is one waiting behind it.
+  const was = await stored()
+  await fetch(`${BASE}/api/me/channel-layout`, { method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ previous: was, layout: { ...was, folders: [...was.folders, 'Elsewhere'] } }) })
+  const before = problems.length
+  await name('Refused')
+  await page.locator('.own-place').getByLabel('Folder').selectOption('')
+  await release(held.puts)
+  await page.waitForTimeout(300)
+  while (held.puts.length) await release(held.puts)
+  if (!(await stored()).folders.includes('Elsewhere')) problems.push('layout: a change made elsewhere was overwritten')
+  await page.locator('.rail').getByRole('button', { name: 'Elsewhere', exact: true }).waitFor({ timeout: 3000 })
+    .catch(() => problems.push('layout: a change made elsewhere is not shown'))
+  await page.unroute('**/api/me/channel-layout', puts)
+  await page.unroute('**/api/me', reads)
+  while (held.reads.length) await release(held.reads)
+  // The refusal is the point here.
+  problems.push(...problems.splice(before).filter((p) => !/409/.test(p)))
+  const dismiss = page.locator('.notice').getByRole('button', { name: 'Dismiss' })
+  if (await dismiss.count()) await dismiss.click()
+  else problems.push('layout: a refused change should be told of')
+  await fetch(`${BASE}/api/me/channel-layout`, { method: 'PUT', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ previous: await stored(), layout: { folders: [], channels: {} } }) })
+  await page.locator('.channel-head h1', { hasText: /^design-review$/ }).waitFor()
+}
+
 // Archived: listed apart, readable, closed to new posts.
 await page.getByRole('button', { name: 'Archive' }).click()
 await page.locator('.archived-note').waitFor()

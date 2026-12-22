@@ -2,13 +2,13 @@
 // of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, its wiki,
 // and whatever was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { api, ApiError, encodePath, wikiPageOf, type Channel, type ChannelLayout, type Doc, type FlagList, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
+import { api, ApiError, encodePath, wikiPageOf, type Channel, type Doc, type FlagList, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
 import { Documents } from './Documents'
 import { FlagsView } from './Flags'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
 import { ChannelTree, OwnPlace, type Naming } from './ChannelTree'
-import { EMPTY, byName, folderOf, shownName } from './layout'
+import { byName, folderOf, shownName } from './layout'
 import { Composer } from './Composer'
 import { ActionSheet, TabBar, type Action, type MobileTab } from './PhoneParts'
 import { back, entry, isMobile, pushOver, useMobile, useOverlay, type PaneEntry } from './mobile'
@@ -19,6 +19,7 @@ import { plural, t, type Settings } from './i18n'
 import { Notifications } from './Notifications'
 import { clearRead } from './push'
 import { SettingsForm } from './Settings'
+import { useLayout } from './useLayout'
 import { useLiveEvents, type LiveEvent } from './events'
 import { SignOut } from './Gate'
 import { IconButton, type IconName } from './Icons'
@@ -237,40 +238,8 @@ export function Workspace({
     return m
   }, [flagLists])
 
-  // Your own folders and names for channels (D24), as last saved; changes show at once and are
-  // saved one after another, each against the one before.
-  const [layout, setLayout] = useState<ChannelLayout>(me.channel_layout ?? EMPTY)
-  const savedLayout = useRef<ChannelLayout>(me.channel_layout ?? EMPTY)
-  const saving = useRef<Promise<boolean>>(Promise.resolve(true))
+  const [layout, saveLayout] = useLayout(me, setProblem, onMeChanged)
   const [naming, setNaming] = useState<Naming | null>(null)
-  useEffect(() => {
-    // Changed in another tab, or in the vault.
-    const l = me.channel_layout ?? EMPTY
-    savedLayout.current = l
-    setLayout(l)
-  }, [me.channel_layout])
-  const saveLayout = useCallback((l: ChannelLayout): Promise<boolean> => {
-    setLayout(l)
-    const run = async () => {
-      try {
-        const saved = await api.saveLayout(l, savedLayout.current)
-        savedLayout.current = saved
-        setLayout(saved)
-        return true
-      } catch (err) {
-        const x = err as ApiError
-        if (x.kind === 'layout_changed' && x.extra.current) {
-          savedLayout.current = x.extra.current as ChannelLayout
-          setProblem(t('Your folders were changed elsewhere (in another tab, or in the vault): here they are as they are now. Make your change again.'))
-        } else setProblem(x.message)
-        setLayout(savedLayout.current)
-        return false
-      }
-    }
-    const next = saving.current.then(run)
-    saving.current = next
-    return next
-  }, [])
   const label = useCallback((name: string) => shownName(layout, name), [layout])
 
   const listed = found ? channels.filter((c) => found.has(c.name)) : channels

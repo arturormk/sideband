@@ -25,6 +25,7 @@ export default function App() {
   const load = useCallback(() => {
     setProblem(null)
     const moved = saves.current.moved
+    const read_at = performance.now()
     api
       .me()
       .then((m) => {
@@ -33,7 +34,7 @@ export default function App() {
           applySettings(m.settings)
           setSettings(m.settings)
         }
-        setMe(m)
+        setMe({ ...m, read_at })
       })
       .catch((e: ApiError) => {
         if (e.status === 401) setMe('signed-out')

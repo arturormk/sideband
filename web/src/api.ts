@@ -15,6 +15,8 @@ export interface Me {
   channel_layout: ChannelLayout | null
   /** The posts they have flagged (D32), newest last; null until a handle is chosen. */
   flags?: string[] | null
+  /** When this page asked (performance.now()): what was saved since isn't in it. */
+  read_at?: number
 }
 
 /** How a participant files and names a channel for themselves (D24). */

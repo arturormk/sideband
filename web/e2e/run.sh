@@ -5,7 +5,7 @@
 # Needs vaultdb on PATH, Chrome, and playwright-core under PLAYWRIGHT_DIR
 # (default target/spike4/web; see tools/web-lab/README.md). Leaves the servers running for a
 # look at http://127.0.0.1:8832/ unless --stop is given; `run.sh stop` stops them, and
-# `run.sh phone` and `run.sh push` run phone.mjs or push.mjs alone.
+# `run.sh ui`, `run.sh phone` and `run.sh push` run one of them alone.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 TOP=$ROOT/target/web-e2e
@@ -70,10 +70,11 @@ ag $A -X PUT -d '{"heading":"Open questions","text":"- Should dates sort as date
 ag $B -X PUT -d '{"heading":"Current focus","text":"Wherzdat board view, after the ordering change."}' http://s/api/channels/general/scratchpad
 }
 only=
-case "${1:-}" in phone | push) only=$1 ;; esac
-[ -n "$only" ] || start "$TOP" 883
-[ "$only" = push ] || start "$TOP/phone" 884
-[ "$only" = phone ] || start "$TOP/push" 885
+case "${1:-}" in ui | phone | push) only=$1 ;; esac
+runs() { [ -z "$only" ] || [ "$only" = "$1" ]; }
+if runs ui; then start "$TOP" 883; fi
+if runs phone; then start "$TOP/phone" 884; fi
+if runs push; then start "$TOP/push" 885; fi
 
 status=0
 jobs=()
@@ -81,12 +82,12 @@ side() { # side <name> <ports>: its script, on its own vault, its output kept fo
   E2E_WORK="$TOP/$1" E2E_BASE=http://127.0.0.1:${2}2 node "web/e2e/$1.mjs" > "$TOP/$1.log" 2>&1 &
   jobs+=("$!:$1")
 }
-[ "$only" = push ] || side phone 884
-[ "$only" = phone ] || side push 885
-[ -n "$only" ] || node web/e2e/ui.mjs || status=$?
-for j in "${jobs[@]}"; do
+if runs phone; then side phone 884; fi
+if runs push; then side push 885; fi
+if runs ui; then node web/e2e/ui.mjs || status=$?; fi
+for j in ${jobs[@]+"${jobs[@]}"}; do
   wait "${j%%:*}" || status=$?
   cat "$TOP/${j#*:}.log"
 done
-if [ "${1:-}" = --stop ]; then stop; else echo "still running: http://127.0.0.1:8832/ (web/e2e/run.sh stop)"; fi
+if [ "${1:-}" = --stop ] || [ "${2:-}" = --stop ]; then stop; else echo "still running: http://127.0.0.1:8832/ (web/e2e/run.sh stop)"; fi
 exit $status

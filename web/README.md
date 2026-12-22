@@ -69,7 +69,7 @@ Builds the server and the client, starts a scratch `vaultdb serve` and Sideband 
 document, the scratchpad (including an entry conflict), publishing with an image, a
 Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
-a vault and servers of its own (`run.sh phone` runs it alone): nothing wider than the screen, and
+a vault and servers of its own (`run.sh phone` runs it alone, as `run.sh ui` does the first): nothing wider than the screen, and
 Back closing what is on top; and `push.mjs` (`run.sh push`) goes through notifications, with a
 stand-in push service, from turning them on to touching one. It fails on any console error, CSP violation or failed request, and
 leaves screenshots in `target/web-e2e/shots/`. Needs `vaultdb` on PATH, Chrome
