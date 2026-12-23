@@ -59,7 +59,7 @@ export function t(en: string, vars?: Record<string, string | number>): string {
   return vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s
 }
 
-/** "1 reply", "3 replies": `one` when n is 1, else `other`, both with {n}. */
+/** "1 word", "3 words": `one` when n is 1, else `other`, both with {n}. */
 export function plural(n: number, one: string, other: string): string {
   return t(n === 1 ? one : other, { n: n.toLocaleString(locale()) })
 }

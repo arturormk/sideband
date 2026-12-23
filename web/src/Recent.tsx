@@ -1,5 +1,5 @@
 // What happened lately, anywhere: the newest posts of every channel, newest first. Read-only:
-// a post is written in its channel, and "Reply" goes there.
+// a post is written in its channel, and "Post about this" goes there.
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
 import { api, ApiError, type Post as PostT } from './api'
 import { Post, type PostContext } from './Post'

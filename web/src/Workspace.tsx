@@ -753,7 +753,7 @@ export function Workspace({
       </button>
     </div>
   )
-  // What a phone's sheet offers for a post, beyond its Reply and Flag.
+  // What a phone's sheet offers for a post, beyond its "Post about this" and Flag.
   const actionsFor = (p: PostT): Action[] => {
     const mine = p.author === me.handle
     return [

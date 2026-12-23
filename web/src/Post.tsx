@@ -176,7 +176,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
           </time>
           {p.reply_to && (
             <button className="reply-to" onClick={() => ctx.open.post(p.reply_to!)}>
-              {parent ? t('replying to {author}, {seq}', { author: parent.author, seq: parent.seq }) : t('replying to an earlier post')}
+              {parent ? t('about {seq}, by {author}', { author: parent.author, seq: parent.seq }) : t('about an earlier post')}
             </button>
           )}
           {ctx.conversation && (p.reply_to || (p.replies ?? 0) > 0) && (
@@ -185,7 +185,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
               className="conversation-link"
               label={
                 p.replies
-                  ? `${t('Show the conversation')} (${plural(p.replies, '{n} reply', '{n} replies')})`
+                  ? `${t('Show the conversation')} (${plural(p.replies, '{n} post about this', '{n} posts about this')})`
                   : t('Show the conversation')
               }
               onClick={() => ctx.conversation!(p)}
@@ -259,7 +259,7 @@ function FullPost({ p, ctx, highlighted }: { p: PostT; ctx: PostContext; highlig
             </button>
           )}
           <button className="quiet" onClick={() => ctx.reply(p)}>
-            {t('Reply')}
+            {t('Post about this')}
           </button>
           {ctx.flag && (
             <button className="quiet" aria-pressed={flaggedByMe} onClick={() => ctx.flag!(p, !flaggedByMe)}>

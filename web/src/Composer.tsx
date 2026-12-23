@@ -398,9 +398,9 @@ export function Composer({
       )}
       {replyTo && (
         <p className="replying">
-          {t('Replying to {author}, post {seq}', { author: replyTo.author, seq: replyTo.seq })}
+          {t('Posting about {seq}, by {author}', { author: replyTo.author, seq: replyTo.seq })}
           <button className="quiet" onClick={clearReply}>
-            {t('Cancel reply')}
+            {t('Remove this link')}
           </button>
         </p>
       )}

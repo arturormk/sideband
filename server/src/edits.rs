@@ -146,7 +146,7 @@ pub async fn edit(app: &App, m: &Member, id: &str, i: EditInput) -> ApiResult<Va
         return Err(ApiError::new(
             403,
             "not_author",
-            "only its author can edit a post; reply to it instead",
+            "only its author can edit a post; post about it instead",
         ));
     }
     if !p["deleted"].is_null() {

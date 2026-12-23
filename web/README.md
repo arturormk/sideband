@@ -40,7 +40,7 @@ acts as the configured user, standing in for LoginProxy.
 ## Notifications
 
 Under Settings, each person turns on notifications of new posts for the device they are on
-(D35): every post, or only mentions and replies, less the channels they mute. `src/push.ts`
+(D35): every post, or only mentions of you and posts about yours, less the channels they mute. `src/push.ts`
 subscribes the browser and renews the server's record of it whenever Sideband is opened;
 `public/assets/sw.js`, a service worker that does nothing else (no cache), shows one
 notification per channel. Touching it opens `/p/<post id>`, which leads to the post in its

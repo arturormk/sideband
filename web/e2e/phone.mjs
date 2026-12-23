@@ -180,7 +180,7 @@ async function run(name, opts, full) {
   await mine.getByRole('button', { name: 'Flag', exact: true }).tap()
 
   // A reply, and its conversation, from which a post is shown in the channel.
-  await mine.getByRole('button', { name: 'Reply', exact: true }).tap()
+  await mine.getByRole('button', { name: 'Post about this', exact: true }).tap()
   await page.getByLabel('Post', { exact: true }).fill('A reply')
   await page.getByRole('button', { name: 'Publish' }).tap()
   const reply = page.locator('.stream .post', { hasText: 'A reply' }).last()
@@ -221,10 +221,10 @@ async function run(name, opts, full) {
   await tab('Flagged').tap()
   await seen('.pane .post')
   await look('flagged')
-  await page.locator('.pane').getByRole('button', { name: 'Reply', exact: true }).first().tap()
+  await page.locator('.pane').getByRole('button', { name: 'Post about this', exact: true }).first().tap()
   await gone('.pane')
   await page.locator('.replying').waitFor()
-  await page.getByRole('button', { name: 'Cancel reply' }).tap()
+  await page.getByRole('button', { name: 'Remove this link' }).tap()
   await page.goBack()
   await seen('.pane.tabbed .post')
   await tab('Channels').tap()

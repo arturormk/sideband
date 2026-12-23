@@ -48,7 +48,7 @@ export function DeletePost({ post, me, onDeleted }: { post: PostT; me: string; o
       )}
       {!post.deleted && <blockquote className="quoted">{what.length > 160 ? `${what.slice(0, 160)}…` : what}</blockquote>}
       <p className="hint">
-        {t('Its place in the channel stays, saying you deleted it and when, so replies still find what they answered.')}
+        {t('Its place in the channel stays, saying you deleted it and when, so posts about it still lead there.')}
       </p>
       <fieldset>
         <legend>{t('What it said')}</legend>

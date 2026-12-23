@@ -49,7 +49,7 @@ export function Notifications({ user, channels }: { user: string; channels: { na
   const options: { value: Scope | null; label: string }[] = [
     { value: null, label: t('None') },
     { value: 'all', label: t('Every new post') },
-    { value: 'mine', label: t('Only mentions of you and replies to you') },
+    { value: 'mine', label: t('Only mentions of you and posts about yours') },
   ]
   return (
     <fieldset className="notifications" disabled={busy}>

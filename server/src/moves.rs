@@ -135,7 +135,7 @@ pub async fn move_post(app: &App, m: &Member, id: &str, i: MoveInput) -> ApiResu
         next += 1;
         if posts.len() > MAX_POSTS {
             return Err(ApiError::bad(format!(
-                "this post has too many replies to move at once (at most {MAX_POSTS} posts)"
+                "too many posts are about this one to move them at once (at most {MAX_POSTS} posts)"
             )));
         }
     }

@@ -44,7 +44,7 @@ export function MovePost({
     return (
       <div className="channel-form" role="status">
         <p>
-          {n === 1 ? t('The post was moved to') : plural(n - 1, 'The post and {n} reply were moved to', 'The post and {n} replies were moved to')}{' '}
+          {n === 1 ? t('The post was moved to') : plural(n - 1, 'The post and {n} post about it were moved to', 'The post and {n} posts about it were moved to')}{' '}
           <strong className="channel-name">{done.channel}</strong>.
         </p>
         <div className="entry-actions">
@@ -78,7 +78,7 @@ export function MovePost({
         </select>
       </label>
       <p className="hint">
-        {t('Replies to it in {channel}, and replies to those, move with it. It keeps its id, so links and replies elsewhere still find it. Where it was, a note says where it went and who moved it.', { channel: post.channel })}
+        {t('Posts about it in {channel}, and posts about those, move with it. It keeps its id, so links and posts about it elsewhere still find it. Where it was, a note says where it went and who moved it.', { channel: post.channel })}
       </p>
       {error && <p role="alert" className="error">{error}</p>}
       <div className="entry-actions">
