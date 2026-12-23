@@ -464,6 +464,8 @@
   "Your account needs an authenticator app, and the time to set one up has passed. Ask an administrator to reopen it.": "Tu cuenta necesita una app de autenticación y el plazo para configurarla terminó. Pide a un administrador que lo vuelva a abrir.",
   "Your authenticator app is set up.": "Tu app de autenticación está configurada.",
   "New posts": "Publicaciones nuevas",
+  "{n} unread post": "{n} publicación sin leer",
+  "{n} unread posts": "{n} publicaciones sin leer",
   "Mark every channel read": "Marcar todos los canales como leídos",
   "A post no longer in the vault.": "Una publicación que ya no está en la bóveda.",
   "Everyone’s": "De todos",

@@ -380,16 +380,25 @@ await page.locator('.recent .post').first().locator('.in-channel', { hasText: 'd
 await asAgent(AGENT, 'POST', '/api/channels/general/posts', { body: 'Something new in general.' })
 await page.locator('.recent .post').first().getByText('Something new in general.').waitFor({ timeout: 5000 })
 await step('17-recent')
-// Read marks (D27): general was posted in while elsewhere, so the rail shows it as new (a dot,
-// no count); opening it at its newest post reads it, here and on the server.
+// Read marks (D27): general was posted in while elsewhere, so the rail shows how many posts
+// are unread (D37); opening it at its newest post reads it, here and on the server.
 // It is also listed under Recent while it is new.
 const generalLink = page.locator('.rail a[href="/c/general"]').last()
 const generalUnderRecent = page.locator('.rail .new-channels a[href="/c/general"]')
-await generalLink.locator('.new-dot').waitFor({ timeout: 5000 })
-await generalUnderRecent.locator('.new-dot').waitFor({ timeout: 5000 })
+await generalLink.locator('.unread').waitFor({ timeout: 5000 })
+await generalUnderRecent.locator('.unread').waitFor({ timeout: 5000 })
+{
+  const l = await (await fetch(`${BASE}/api/channels`)).json()
+  const due = String(l.channels.find((c) => c.name === 'general').last_seq - (l.read.general ?? 0))
+  for (const a of [generalLink, generalUnderRecent]) {
+    const shown = await a.locator('.count').allTextContents()
+    if (shown.join() !== due) problems.push(`general should show ${due} unread, not "${shown}"`)
+  }
+  await step('17-unread')
+}
 await page.locator('.recent .post').first().getByRole('button', { name: 'Reply' }).click()
 await page.waitForURL(/\/c\/general$/)
-await generalLink.locator('.new-dot').waitFor({ state: 'detached', timeout: 5000 })
+await generalLink.locator('.count').waitFor({ state: 'detached', timeout: 5000 })
 await generalUnderRecent.waitFor({ state: 'detached', timeout: 5000 })
 await page.waitForTimeout(800) // marks are sent a moment later
 {

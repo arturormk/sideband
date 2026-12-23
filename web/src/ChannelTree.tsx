@@ -3,7 +3,7 @@
 // into folders (or out, to the rail's top level); the channel's pane does the same by keyboard.
 import { useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react'
 import type { ChannelLayout } from './api'
-import { t } from './i18n'
+import { plural, t } from './i18n'
 import {
   MAX_DEPTH,
   MAX_NAME,
@@ -91,12 +91,23 @@ function FolderName({
   )
 }
 
+/** How many posts are new to you (D27), in a channel or a closed folder; nothing for none. */
+export function UnreadCount({ n }: { n: number }) {
+  if (n <= 0) return null
+  const words = plural(n, '{n} unread post', '{n} unread posts')
+  return (
+    <span className="count unread" role="img" aria-label={words} title={words}>
+      {n}
+    </span>
+  )
+}
+
 export function ChannelTree({
   layout,
   channels,
   naming,
   setNaming,
-  isNew,
+  unread,
   onLayout,
   channelLink,
 }: {
@@ -105,8 +116,8 @@ export function ChannelTree({
   channels: string[]
   naming: Naming | null
   setNaming: (n: Naming | null) => void
-  /** Posted in since you last read it (D27): a closed folder holding one shows a dot. */
-  isNew: (name: string) => boolean
+  /** How many posts a channel has that you haven't read (D27): a closed folder shows the sum. */
+  unread: (name: string) => number
   onLayout: (l: ChannelLayout) => void
   channelLink: (name: string, label: string, drag: (e: DragEvent) => void) => ReactNode
 }) {
@@ -166,7 +177,8 @@ export function ChannelTree({
     if (!full || confirm(t('Remove the folder {name}? What is in it moves up one level.', { name: n.name }))) onLayout(removeFolder(layout, n.path))
   }
 
-  const holdsNew = (n: FolderNode): boolean => n.channels.some(isNew) || n.folders.some(holdsNew)
+  const unreadIn = (n: FolderNode): number =>
+    n.channels.reduce((a, c) => a + unread(c), 0) + n.folders.reduce((a, f) => a + unreadIn(f), 0)
 
   const folder = (n: FolderNode): ReactNode => {
     const open = !closed.has(n.path)
@@ -190,7 +202,7 @@ export function ChannelTree({
                 {open ? '▾' : '▸'}
               </span>
               <span className="name">{n.name}</span>
-              {!open && holdsNew(n) && <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />}
+              {!open && <UnreadCount n={unreadIn(n)} />}
             </button>
             <span className="folder-actions">
               {depth(n.path) < MAX_DEPTH && (

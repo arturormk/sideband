@@ -400,7 +400,8 @@ body.resizing {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rail li > a .count {
+.rail li > a .count,
+.rail .folder-toggle .count {
   flex: none;
   font-size: 0.75rem;
   font-weight: 500;
@@ -410,19 +411,19 @@ body.resizing {
 .rail li > a:hover {
   background: var(--wash);
 }
-/* Posted in since you last read it (D27): a quiet dot, never a count of what is owed. */
+/* Posted in since you last read it (D27): how many posts, and the name in bold. */
 .rail li > a.new .name,
-.rail .folder-toggle:has(.new-dot) .name {
+.rail .folder-toggle:has(.unread) .name {
   font-weight: 700;
   color: var(--ink);
 }
-.rail .new-dot {
-  flex: none;
-  align-self: center;
-  width: 0.45rem;
-  height: 0.45rem;
-  border-radius: 50%;
-  background: var(--ink);
+.rail li > a .unread,
+.rail .folder-toggle .unread {
+  font-weight: 700;
+  color: var(--ink);
+}
+.rail .folder-toggle .unread {
+  margin-left: auto;
 }
 .rail li > a[aria-current='page'] {
   font-weight: 700;
@@ -1454,7 +1455,7 @@ button.edited {
 .rail .recent-link {
   font-weight: 600;
 }
-/* Under Recent, the channels with a dot (D27), a step in. */
+/* Under Recent, the channels with unread posts (D27), a step in. */
 .rail .new-channels {
   margin: 0.1rem 0 0.25rem 0.75rem;
 }

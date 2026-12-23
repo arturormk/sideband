@@ -115,14 +115,10 @@
     font-size: 1.0625rem;
     border-radius: 8px;
   }
-  .rail li > a .count {
+  .rail li > a .count,
+  .rail .folder-toggle .count {
     order: 1;
     font-size: 0.875rem;
-  }
-  .rail .new-dot {
-    width: 0.55rem;
-    height: 0.55rem;
-    background: var(--person);
   }
   .rail .folder-toggle {
     min-height: 2.875rem;

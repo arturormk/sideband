@@ -7,7 +7,7 @@ import { Documents } from './Documents'
 import { FlagsView } from './Flags'
 import { DocumentView } from './DocumentView'
 import { ChannelAbout, NewChannel } from './Channels'
-import { ChannelTree, OwnPlace, type Naming } from './ChannelTree'
+import { ChannelTree, OwnPlace, UnreadCount, type Naming } from './ChannelTree'
 import { byName, folderOf, shownName } from './layout'
 import { Composer } from './Composer'
 import { ActionSheet, TabBar, type Action, type MobileTab } from './PhoneParts'
@@ -265,8 +265,11 @@ export function Workspace({
       })
       .catch((e: ApiError) => setProblem(e.message))
   }, [takeReads])
-  const isNew = useCallback((c: Channel) => c.last_seq > (reads[c.name] ?? 0), [reads])
-  const newNames = useMemo(() => new Set(channels.filter(isNew).map((c) => c.name)), [channels, isNew])
+  // How many posts each channel has past your mark (D27); only the channels that have some.
+  const unread = useMemo(
+    () => new Map(channels.map((c) => [c.name, c.last_seq - (reads[c.name] ?? 0)] as const).filter(([, n]) => n > 0)),
+    [channels, reads],
+  )
 
   const looking = find.q.trim() !== '' || find.prop !== null
   useEffect(() => {
@@ -679,29 +682,24 @@ export function Workspace({
         onDragStart={drag}
         title={label(c.name) !== c.name ? c.name : undefined}
         aria-current={c.name === channel ? 'page' : undefined}
-        className={newNames.has(c.name) ? 'new' : undefined}
+        className={unread.has(c.name) ? 'new' : undefined}
         onClick={(e) => {
           e.preventDefault()
           go(channelUrl(c.name))
         }}
       >
         <span className="name">{label(c.name)}</span>
-        {newNames.has(c.name) && <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />}
-        {c.posts > 0 && (
-          <span className="count" title={t(c.posts === 1 ? '{n} post' : '{n} posts', { n: c.posts })}>
-            {c.posts}
-          </span>
-        )}
+        <UnreadCount n={unread.get(c.name) ?? 0} />
       </a>
     </li>
   )
 
-  // The channels with a dot, gathered under Recent (on a phone, first in the list): where
+  // The channels with unread posts, gathered under Recent (on a phone, first in the list): where
   // something new is (D27).
-  const newChannels = newNames.size > 0 && (
+  const newChannels = unread.size > 0 && (
     <ul className="new-channels" aria-label={t('Channels with new posts')}>
       {channels
-        .filter((c) => newNames.has(c.name))
+        .filter((c) => unread.has(c.name))
         .sort(byLabel)
         .map((c) => (
           <li key={c.name}>
@@ -716,7 +714,7 @@ export function Workspace({
               }}
             >
               <span className="name">{label(c.name)}</span>
-              <span className="new-dot" role="img" aria-label={t('New posts')} title={t('New posts')} />
+              <UnreadCount n={unread.get(c.name) ?? 0} />
             </a>
           </li>
         ))}
@@ -846,12 +844,12 @@ export function Workspace({
           </ul>}
           <div className="rail-head">
             <h2>{t('Channels')}</h2>
-            {newNames.size > 0 && (
+            {unread.size > 0 && (
               <button
                 className="quiet add"
                 aria-label={t('Mark every channel read')}
                 title={t('Mark every channel read')}
-                onClick={() => markRead(Object.fromEntries(channels.filter(isNew).map((c) => [c.name, c.last_seq])))}
+                onClick={() => markRead(Object.fromEntries(channels.filter((c) => unread.has(c.name)).map((c) => [c.name, c.last_seq])))}
               >
                 <span aria-hidden="true">✓</span>
               </button>
@@ -904,7 +902,7 @@ export function Workspace({
               channels={active.map((c) => c.name)}
               naming={naming}
               setNaming={setNaming}
-              isNew={(name) => newNames.has(name)}
+              unread={(name) => unread.get(name) ?? 0}
               onLayout={(l) => void saveLayout(l)}
               channelLink={(name, _label, drag) => {
                 const c = channels.find((x) => x.name === name)
@@ -1215,7 +1213,7 @@ export function Workspace({
       {mobile && !channel && (
         <TabBar
           active={flagsShown ? 'flagged' : onRecent ? 'recent' : onSearch ? 'search' : 'channels'}
-          hasNew={newNames.size > 0}
+          hasNew={unread.size > 0}
           onSelect={selectView}
         />
       )}

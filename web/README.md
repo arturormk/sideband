@@ -15,8 +15,8 @@ scratchpad entries (conflicts shown, never overwritten), and browse a channel's 
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
 see and compare their versions, and upload a new version, which the composer publishes as a
 post. A channel's own properties and its map (D23) are shown and edited in its "Channel" tab,
-and the rail finds channels by their words and properties, with a dot on those posted in since
-you last read them to the end (D27; no count, and one button marks all read). Its "Wiki" tab (D26) holds pages
+and the rail finds channels by their words and properties, with the number of posts
+added since you last read each to the end (D27, D37; one button marks all read). Its "Wiki" tab (D26) holds pages
 anyone edits: linked as `[[./Page]]` (a link to a page not written yet makes it), saved
 against the version seen, with their history, a comparison, retitling and deleting.
 
