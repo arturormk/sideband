@@ -3737,6 +3737,153 @@ async fn authors_delete_their_posts() {
     assert_eq!(deleted, 2);
 }
 
+fn png(side: u32, shade: u8) -> Vec<u8> {
+    let mut out = vec![];
+    let mut e = png::Encoder::new(&mut out, side, side);
+    e.set_color(png::ColorType::Grayscale);
+    let mut w = e.write_header().unwrap();
+    w.write_image_data(&vec![shade; (side * side) as usize])
+        .unwrap();
+    w.finish().unwrap();
+    out
+}
+
+/// The installed app's name and icon (D39): set by an administrator, kept in the vault, served
+/// without signing in, and followed when changed outside Sideband.
+#[tokio::test]
+async fn an_administrator_names_the_app() {
+    let Some(v) = vault("branding").await else {
+        return;
+    };
+    let web = v.dir.join("web");
+    std::fs::create_dir_all(web.join("assets")).unwrap();
+    let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../web");
+    std::fs::copy(public.join("index.html"), web.join("index.html")).unwrap();
+    std::fs::copy(
+        public.join("public/assets/sideband.webmanifest"),
+        web.join("assets/sideband.webmanifest"),
+    )
+    .unwrap();
+    let start = async |state: &str| {
+        let mut cfg = config(&v, state);
+        cfg.server.admins = vec![ARTURO.into()];
+        cfg.server.web = Some(web.clone());
+        let (app, cursor) = sideband::start(cfg).await.unwrap();
+        sideband::spawn_background(&app, cursor);
+        (app.clone(), sideband::api::router(app))
+    };
+    let (app, r) = start("state.sqlite").await;
+    onboard(&r, ARTURO, "arturo").await;
+    onboard(&r, AGENT, "builder").await;
+    let get = async |uri: &str| call(&r, Method::GET, uri, None, None).await;
+    let page = async || String::from_utf8(get("/login").await.body).unwrap();
+    let set_name = async |user, name: &str| {
+        let b = Some(json!({ "name": name }));
+        call(&r, Method::PUT, "/api/app", Some(user), b).await
+    };
+    let set_icon = async |user, b: Vec<u8>| {
+        let h = [("content-type", "image/png")];
+        let u = Some(user);
+        send(&r, Method::PUT, "/api/app/icon", u, &h, Body::from(b)).await
+    };
+    const MANIFEST: &str = "/assets/sideband.webmanifest";
+
+    // Until then, Sideband's own.
+    let m = get(MANIFEST).await;
+    assert_eq!(m.header("content-type"), "application/manifest+json");
+    assert_eq!(m.json()["name"], "Sideband");
+    assert_eq!(m.json()["icons"].as_array().unwrap().len(), 3);
+    assert_eq!(get("/assets/app-icon.png").await.status, 404);
+
+    // Administrators only.
+    assert_eq!(set_name(AGENT, "Mine").await.status, 403);
+    assert_eq!(set_icon(AGENT, png(512, 1)).await.status, 403);
+    let x = call(&r, Method::DELETE, "/api/app/icon", Some(AGENT), None).await;
+    assert_eq!(x.status, 403);
+    assert!(!v.dir.join("vault/Sideband").exists());
+
+    let mut ev = app.events.subscribe();
+    let x = set_name(ARTURO, " Sideband Deimpacto ").await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert_eq!(x.json()["name"], "Sideband Deimpacto");
+    assert!(matches!(ev.recv().await.unwrap(), Event::App));
+    assert_eq!(set_name(ARTURO, "two\nlines").await.status, 400);
+    assert_eq!(set_name(ARTURO, &"x".repeat(46)).await.status, 400);
+    let x = set_icon(ARTURO, png(512, 1)).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    let first = x.json()["icon"].as_str().unwrap().to_string();
+    assert_eq!(set_icon(ARTURO, png(512, 1)).await.json()["icon"], first);
+    assert_eq!(set_icon(ARTURO, png(64, 1)).await.status, 400);
+    assert_eq!(set_icon(ARTURO, b"<svg/>".to_vec()).await.status, 400);
+
+    let m = get(MANIFEST).await.json();
+    assert_eq!(m["name"], "Sideband Deimpacto");
+    assert_eq!(m["short_name"], "Sideband Deimpacto");
+    assert_eq!(m["id"], "/");
+    assert_eq!(
+        m["icons"],
+        json!([{ "src": first, "sizes": "512x512", "type": "image/png" }])
+    );
+    let i = get(&first).await;
+    assert_eq!(i.header("content-type"), "image/png");
+    assert!(i.header("cache-control").contains("immutable"));
+    assert_eq!(i.body, png(512, 1));
+    let html = page().await;
+    assert!(html.contains("<title>Sideband Deimpacto</title>"), "{html}");
+    assert!(html.contains(&format!(r#"rel="apple-touch-icon" href="{first}""#)));
+    assert!(html.contains("favicon.svg"));
+    // Another icon has another address, so browsers notice.
+    let second = set_icon(ARTURO, png(256, 9)).await.json()["icon"].clone();
+    assert_ne!(second, first);
+
+    // In the vault, so a server with a new state has them.
+    let note = v.dir.join("vault/Sideband/app.md");
+    let text = std::fs::read_to_string(&note).unwrap();
+    assert!(text.contains("name: Sideband Deimpacto"), "{text}");
+    let (_app2, r2) = start("other.sqlite").await;
+    let x = call(&r2, Method::GET, "/api/app", Some(AGENT), None).await;
+    assert_eq!(x.json()["name"], "Sideband Deimpacto");
+    assert_eq!(x.json()["icon"], second);
+
+    // Changed in Obsidian: followed. An icon that won't do is left out.
+    std::fs::write(
+        &note,
+        text.replace("Sideband Deimpacto", "Edited <outside>"),
+    )
+    .unwrap();
+    std::fs::write(v.dir.join("vault/Sideband/icon.png"), png(20, 1)).unwrap();
+    let mut now = Value::Null;
+    for _ in 0..200 {
+        now = call(&r, Method::GET, "/api/app", Some(AGENT), None)
+            .await
+            .json();
+        if now["name"] == "Edited <outside>" && now["icon"].is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(now["name"], "Edited <outside>");
+    assert!(now["icon"].is_null(), "{now}");
+    assert!(
+        page()
+            .await
+            .contains("<title>Edited &lt;outside&gt;</title>")
+    );
+
+    // Back to Sideband's own.
+    assert_eq!(set_icon(ARTURO, png(512, 3)).await.status, 200);
+    let x = call(&r, Method::DELETE, "/api/app/icon", Some(ARTURO), None).await;
+    assert_eq!(x.status, 200, "{}", x.json());
+    assert!(x.json()["icon"].is_null());
+    assert!(!v.dir.join("vault/Sideband/icon.png").exists());
+    let x = set_name(ARTURO, "").await.json();
+    assert_eq!(
+        (x["name"].as_str(), x["default_name"].as_bool()),
+        (Some("Sideband"), Some(true))
+    );
+    assert_eq!(get(MANIFEST).await.json()["name"], "Sideband");
+}
+
 /// An administrator (D36), listed in the configuration, deletes others' posts, and nothing more.
 #[tokio::test]
 async fn administrators_delete_others_posts() {

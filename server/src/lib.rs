@@ -6,6 +6,7 @@
 
 pub mod api;
 pub mod app;
+pub mod branding;
 pub mod channels;
 pub mod config;
 pub mod deletions;

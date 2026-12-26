@@ -2,7 +2,7 @@
 // of every channel, or a search of the vault), and a side pane in tabs: the scratchpad, about the channel, its wiki,
 // and whatever was opened last.
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { api, ApiError, encodePath, wikiPageOf, type Channel, type Doc, type FlagList, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
+import { api, ApiError, encodePath, wikiPageOf, type AppInfo, type Channel, type Doc, type FlagList, type Me, type Kind, type Maps, type Participant, type Post as PostT, type ReadMarks } from './api'
 import { Documents } from './Documents'
 import { FlagsView } from './Flags'
 import { DocumentView } from './DocumentView'
@@ -16,6 +16,7 @@ import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
 import { DeletePost } from './DeletePost'
 import { plural, t, type Settings } from './i18n'
+import { AppIdentity } from './AppIdentity'
 import { Notifications } from './Notifications'
 import { clearRead } from './push'
 import { SettingsForm } from './Settings'
@@ -157,6 +158,16 @@ export function Workspace({
   const [find, setFind] = useState<{ q: string; prop: [string, string] | null }>({ q: '', prop: null })
   const [found, setFound] = useState<Set<string> | null>(null)
   const [people, setPeople] = useState<Participant[]>([])
+  // This Sideband's name and icon (D39); the page came with its name as the title.
+  const [app, setApp] = useState<AppInfo | null>(null)
+  const showApp = useCallback((a: AppInfo) => {
+    document.title = a.name
+    setApp(a)
+  }, [])
+  const loadApp = useCallback(() => {
+    api.app().then(showApp).catch(() => {})
+  }, [showApp])
+  useEffect(loadApp, [loadApp])
   const [problem, setProblem] = useState<string | null>(null)
   // The tab chosen, and what the third tab holds (whatever was opened last).
   const [tab, setTab] = useState<TabKey>('scratchpad')
@@ -460,6 +471,9 @@ export function Workspace({
       case 'flags':
         loadFlags(true)
         break
+      case 'app':
+        loadApp()
+        break
       case 'participant':
         api.participants().then((r) => setPeople(r.participants)).catch(() => {})
         // Your settings changed in another tab, or in the vault.
@@ -724,7 +738,7 @@ export function Workspace({
     <div className="me">
       <Author handle={me.handle} kind={me.kind} onOpen={() => show({ kind: 'profile', handle: me.handle })} />
       {me.admin && (
-        <span className="me-admin" title={t('You are an administrator: you can delete anyone’s posts')}>
+        <span className="me-admin" title={t('You are an administrator: you can delete anyone’s posts, and set this Sideband’s name and icon')}>
           {t('admin')}
         </span>
       )}
@@ -1180,6 +1194,7 @@ export function Workspace({
                         .map((c) => ({ name: c.name, label: label(c.name) }))}
                     />
                   </div>
+                  {me.admin && app && <AppIdentity app={app} onChange={showApp} />}
                 </>
               )}
               {item.kind === 'move' && <MovePost key={item.post.id} post={item.post} channels={channels} label={label} />}

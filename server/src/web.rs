@@ -63,6 +63,7 @@ pub async fn index(State(app): State<Shared>) -> Response {
         },
         None => PLACEHOLDER.to_string(),
     };
+    let html = app.branding.read().unwrap().apply_to_page(html);
     let mut r = html.into_response();
     let h = r.headers_mut();
     h.insert(

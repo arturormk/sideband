@@ -7,7 +7,7 @@ export type Kind = 'person' | 'service'
 export interface Me {
   user_id: string
   kind: Kind
-  /** An administrator may delete anyone's posts (D36), nothing more. */
+  /** An administrator may delete anyone's posts (D36) and name the app (D39), nothing more. */
   admin?: boolean
   handle: string | null
   joined: string | null
@@ -19,6 +19,15 @@ export interface Me {
   flags?: string[] | null
   /** When this page asked (performance.now()): what was saved since isn't in it. */
   read_at?: number
+}
+
+/** This Sideband's name and icon as an installed app (D39). */
+export interface AppInfo {
+  name: string
+  /** No name of its own: `name` is "Sideband". */
+  default_name: boolean
+  /** Its URL; null for Sideband's own icon. */
+  icon: string | null
 }
 
 /** How a participant files and names a channel for themselves (D24). */
@@ -384,8 +393,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   try {
     r = await fetch(url, {
       method,
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: body === undefined ? {} : { 'content-type': body instanceof Blob ? body.type : 'application/json' },
+      body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body),
       credentials: 'same-origin',
       // Sideband's API never redirects. LoginProxy does, without a session: it sends a GET to
       // the sign-in page (and answers other methods with 401). Followed, that redirect would
@@ -432,6 +441,11 @@ export function wikiPageOf(path: string): { channel: string; page: string } | nu
 
 export const api = {
   me: () => request<Me>('GET', '/api/me'),
+  app: () => request<AppInfo>('GET', '/api/app'),
+  /** Administrators only; empty: Sideband's own name again. */
+  setAppName: (name: string) => request<AppInfo>('PUT', '/api/app', { name }),
+  setAppIcon: (png: Blob) => request<AppInfo>('PUT', '/api/app/icon', png),
+  removeAppIcon: () => request<AppInfo>('DELETE', '/api/app/icon'),
   saveSettings: (s: Partial<Settings>) => request<Settings>('PUT', '/api/me/settings', s),
   /** Made against the layout last seen: a change made since is a 409 `layout_changed` with `current`. */
   saveLayout: (layout: ChannelLayout, previous: ChannelLayout) =>

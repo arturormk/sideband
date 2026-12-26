@@ -726,6 +726,37 @@ await step('28b-delete-as-administrator')
 await deleting.getByRole('button', { name: 'Delete the post for good' }).click()
 await others.getByText(/was deleted for good by .*, an administrator/).waitFor()
 
+// The installed app's name and icon (D39), set by the administrator in the settings.
+{
+  if ((await page.title()) !== 'Sideband') problems.push(`title: ${await page.title()}`)
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const form = page.locator('.app-identity')
+  await form.getByLabel('Name', { exact: true }).fill('Sideband Deimpacto')
+  await form.getByLabel('Image for the icon').setInputFiles({ name: 'logo.svg', mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="#b42318"/></svg>') })
+  await form.getByText('This image is 300 × 200, not square').waitFor()
+  await form.getByText('This image is only 300 × 200').waitFor()
+  await form.scrollIntoViewIfNeeded()
+  await step('28c-app-identity')
+  await form.getByRole('button', { name: 'Save' }).click()
+  await form.getByText('Saved.').waitFor()
+  await form.locator('img[src^="/assets/app-icon.png?v="]').waitFor()
+  if ((await page.title()) !== 'Sideband Deimpacto') problems.push(`title after saving: ${await page.title()}`)
+  await page.reload()
+  await page.locator('.rail .me').waitFor()
+  if ((await page.title()) !== 'Sideband Deimpacto') problems.push(`title after reloading: ${await page.title()}`)
+  // As Chrome reads it: what an installed app would be called, and no complaints.
+  const cdp = await page.context().newCDPSession(page)
+  const m = await cdp.send('Page.getAppManifest')
+  const parsed = JSON.parse(m.data)
+  if (m.errors.length || parsed.name !== 'Sideband Deimpacto' || parsed.icons.length !== 1) problems.push(`manifest: ${JSON.stringify(m)}`)
+  const { installabilityErrors } = await cdp.send('Page.getInstallabilityErrors')
+  const real = installabilityErrors.filter((e) => e.errorId !== 'in-incognito')
+  if (real.length) problems.push(`not installable: ${JSON.stringify(real)}`)
+  const favicon = await page.locator('link[rel=icon]').getAttribute('href')
+  if (!favicon.endsWith('.svg')) problems.push(`the tab's icon is ${favicon}`)
+}
+
 // Documents (D22): an agent publishes a new version of TEST_RESULTS.md; the channel's
 // documents view lists, searches and dates it; a person uploads the third version.
 const { writeFileSync } = await import('node:fs')

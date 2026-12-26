@@ -142,8 +142,8 @@ pub struct ServerConfig {
     /// others (D13); the vault's `Channels/*/_channel.md` are the list.
     #[serde(default = "default_channels")]
     pub channels: Vec<String>,
-    /// Administrators (D36), by LoginProxy user UUID: people who may delete anyone's posts, and
-    /// nothing more. Only here: nothing reached through Sideband or the vault can add one.
+    /// Administrators (D36), by LoginProxy user UUID: people who may delete anyone's posts and
+    /// set the installed app's name and icon (D39), nothing more. Only here: nothing reached through Sideband or the vault can add one.
     #[serde(default)]
     pub admins: Vec<String>,
 }

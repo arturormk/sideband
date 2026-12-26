@@ -37,6 +37,12 @@ are still in English.
 with a `[dev]` listener (`SIDEBAND=http://127.0.0.1:8822` by default): every request there
 acts as the configured user, standing in for LoginProxy.
 
+## The installed app
+
+Administrators set its name and icon under Settings (`src/AppIdentity.tsx`, D39), so that several
+Sidebands can be told apart. The server puts them in the manifest and the page's title; the files
+in `public/assets/` are the defaults.
+
 ## Notifications
 
 Under Settings, each person turns on notifications of new posts for the device they are on

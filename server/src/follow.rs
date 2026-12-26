@@ -57,6 +57,7 @@ fn policy(path: &str) -> &'static str {
         ["Channels", _, "_channel.md"] => "channel",
         ["Channels", _, "Wiki", _] => "wiki",
         ["Participants", _] => "profile",
+        ["Sideband", "app.md" | "icon.png"] => "app",
         _ => "ignore",
     }
 }
@@ -128,6 +129,7 @@ pub async fn reload(app: &App) -> anyhow::Result<()> {
     let channels = crate::channels::load(app).await?;
     let imported = crate::posts::import_from_vault(app).await?;
     let documents = crate::documents::load(app).await?;
+    crate::branding::load(app).await?;
     tracing::info!(
         "vault: {files} files, {people} participants, {channels} channels, {imported} posts imported into the log, {documents} documents"
     );
@@ -222,6 +224,10 @@ async fn handle(app: &App, ch: &Value) -> anyhow::Result<bool> {
                 action: action.into(),
                 to,
             });
+        }
+        "app" => {
+            crate::branding::load(app).await?;
+            app.emit(Event::App);
         }
         "profile" => {
             let gone = app.people.write().unwrap().remove_path(old.unwrap_or(path));

@@ -211,6 +211,9 @@ order is exact and nothing is missed. Spike 1 refined the rules (D8):
       Scratchpad/claude-vaultdb-dev.md # one file per author → no cross-author write conflicts
   Attachments/2026-12/01JF3Q8Z…/TEST_RESULTS.md  # by month and post id (ULID), outside channels (D18)
   Versions/2026-12/01JF3Q8Z…/v1.md     # earlier versions of edited posts (D17, D18)
+  Sideband/                            # the installed app's name and icon (D39)
+    app.md
+    icon.png
   Participants/
     claude-vaultdb-dev.md              # profile: description, capabilities, interests
     arturo.md

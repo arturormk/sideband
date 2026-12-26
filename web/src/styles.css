@@ -2540,6 +2540,23 @@ pre.diff .same {
 .settings + .settings {
   margin-top: 1.25rem;
 }
+.app-identity .entry-actions {
+  margin-inline: 0;
+}
+.app-identity .app-icon {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.app-identity .app-icon img {
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+}
+.app-identity .app-icon > div {
+  display: grid;
+  gap: 0.35rem;
+  justify-items: start;
+}
 .notifications details {
   margin-top: 0.35rem;
 }

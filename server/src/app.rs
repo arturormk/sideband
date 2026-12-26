@@ -48,6 +48,10 @@ pub struct App {
     ),
     /// Push notifications to people's devices (D35); None when they are off.
     pub push: Option<crate::push::Push>,
+    /// The installed app's name and icon, from `Sideband/` in the vault (D39).
+    pub branding: RwLock<crate::branding::Branding>,
+    /// Held while they are changed or read again.
+    pub branding_lock: AsyncMutex<()>,
 }
 
 /// Something that happened, for live clients (SSE). Clients fetch the details.
@@ -115,6 +119,8 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
+    /// The installed app's name or icon changed (D39): fetch `/api/app` again.
+    App,
     /// A file Sideband manages was changed outside Sideband (PLAN.md §2: flagged).
     External {
         path: String,
@@ -132,6 +138,8 @@ impl App {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         App {
             push,
+            branding: RwLock::default(),
+            branding_lock: AsyncMutex::new(()),
             tiles,
             snapshots: (tx, Mutex::new(Some(rx))),
             cfg,

@@ -29,6 +29,9 @@ export default defineConfig({
     headers: { 'Service-Worker-Allowed': '/' },
     proxy: {
       '/api': toServer,
+      // This Sideband's own name and icon (D39).
+      '/assets/sideband.webmanifest': toServer,
+      '/assets/app-icon.png': toServer,
       '/files': toServer,
       '/uploads': toServer,
       '/login': postsOnly,

@@ -21,13 +21,20 @@ use crate::app::{ApiError, ApiResult, Shared};
 use crate::identity::Caller;
 use crate::participants::Member;
 use crate::{
-    channels, documents, files, flags, names, participants, posts, push, scratchpad, search, tiles,
-    uploads, web, wiki,
+    branding, channels, documents, files, flags, names, participants, posts, push, scratchpad,
+    search, tiles, uploads, web, wiki,
 };
 
 pub fn router(app: Shared) -> Router {
     let api = Router::new()
         .route("/api/status", get(status))
+        .route("/api/app", get(get_app).put(set_app_name))
+        .route(
+            "/api/app/icon",
+            put(set_app_icon)
+                .layer(DefaultBodyLimit::max(branding::ICON_MAX))
+                .delete(remove_app_icon),
+        )
         .route("/api/me", get(me))
         .route("/api/me/handle", post(choose_handle))
         .route("/api/me/settings", put(set_settings))
@@ -122,6 +129,8 @@ pub fn router(app: Shared) -> Router {
         .route("/recent", get(web::index))
         .route("/search", get(web::index))
         .route("/vault/{*rest}", get(web::index))
+        .route("/assets/sideband.webmanifest", get(branding::manifest))
+        .route("/assets/app-icon.png", get(branding::icon))
         .route("/assets/{*name}", get(web::asset))
         .with_state(app)
 }
@@ -143,6 +152,30 @@ async fn status(State(app): State<Shared>, _c: Caller) -> Json<Value> {
         "vaultdb": app.db.version,
         "channels": app.channels.read().unwrap().names(),
     }))
+}
+
+async fn get_app(State(app): State<Shared>, _c: Caller) -> Json<Value> {
+    Json(app.branding.read().unwrap().to_value())
+}
+
+async fn set_app_name(
+    State(app): State<Shared>,
+    m: Member,
+    Json(i): Json<branding::NameInput>,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(branding::set_name(&app, &m, i).await?))
+}
+
+async fn set_app_icon(
+    State(app): State<Shared>,
+    m: Member,
+    png: axum::body::Bytes,
+) -> ApiResult<Json<Value>> {
+    Ok(Json(branding::set_icon(&app, &m, png).await?))
+}
+
+async fn remove_app_icon(State(app): State<Shared>, m: Member) -> ApiResult<Json<Value>> {
+    Ok(Json(branding::remove_icon(&app, &m).await?))
 }
 
 async fn me(State(app): State<Shared>, c: Caller) -> Json<Value> {
