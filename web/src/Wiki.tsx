@@ -630,7 +630,7 @@ function History({
             {h.history.map((l, i) => (
               <li key={i}>
                 <time dateTime={l.at} title={full(l.at)}>
-                  {when(l.at)}
+                  {dated(l.at)}
                 </time>{' '}
                 <strong>{l.by}</strong> {said(l.what)}
               </li>
