@@ -264,6 +264,15 @@ fn join(base_dir: &str, rel: &str) -> Option<String> {
     }
 }
 
+/// A wikilink's target without the `\` that escapes its `|` in a table's row
+/// (`[[Name\|text]]`): the parser leaves it on the target.
+fn unescape_pothole<'a>(link_type: &LinkType, dest: CowStr<'a>) -> CowStr<'a> {
+    match (link_type, dest.strip_suffix('\\')) {
+        (LinkType::WikiLink { has_pothole: true }, Some(d)) => CowStr::from(d.to_string()),
+        _ => dest,
+    }
+}
+
 fn attr(s: &str) -> String {
     let mut out = String::new();
     pulldown_cmark_escape::escape_html(&mut out, s).ok();
@@ -325,6 +334,7 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
                 title,
                 id,
             }) => {
+                let dest_url = unescape_pothole(&link_type, dest_url);
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
                 strip_dot = matches!(link_type, LinkType::WikiLink { has_pothole: false })
                     && dest_url.starts_with("./");
@@ -382,6 +392,7 @@ pub fn to_html(md: &str, note_dir: &str, vault: &Vault) -> String {
                 title,
                 id,
             }) => {
+                let dest_url = unescape_pothole(&link_type, dest_url);
                 let wiki = matches!(link_type, LinkType::WikiLink { .. });
                 if !wiki && has_scheme(&dest_url) {
                     let lower = dest_url.to_ascii_lowercase();
@@ -580,6 +591,22 @@ mod tests {
             "Other/note.md".into(),
             ".vaultdb/server.token".into(),
         ])
+    }
+
+    /// In a table's row a wikilink's `|` is escaped, as Obsidian writes it.
+    #[test]
+    fn wikilinks_in_tables() {
+        let v = Vault::new(["Attachments/a/pic.png".to_string()]);
+        let md = "| a | b |\n|---|---|\n| [[Attachments/a/pic.png\\|the pic]] | ![[Attachments/a/pic.png\\|alt]] |\n";
+        let h = to_html(md, "Channels/c/Wiki", &v);
+        assert!(
+            h.contains(r#"<a href="/files/Attachments/a/pic.png">the pic</a>"#),
+            "{h}"
+        );
+        assert!(
+            h.contains(r#"<img src="/files/Attachments/a/pic.png?size=1024" alt="alt""#),
+            "{h}"
+        );
     }
 
     #[test]

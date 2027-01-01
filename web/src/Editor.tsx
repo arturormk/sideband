@@ -1,6 +1,6 @@
 // What writing a post and editing one share: the Markdown source beside its preview, rendered
 // by the server as the stream renders it (D12), and the summary, rationale and tags.
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type Ref } from 'react'
+import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { api, ApiError, type Kind } from './api'
 import { Html, type Opener } from './Html'
 import { t } from './i18n'
@@ -70,6 +70,7 @@ export function SplitEditor({
   onKeyDown,
   onPaste,
   textRef,
+  tools,
   wiki = false,
 }: {
   value: string
@@ -81,6 +82,8 @@ export function SplitEditor({
   onKeyDown?: (e: KeyboardEvent) => void
   onPaste?: (e: ClipboardEvent) => void
   textRef?: Ref<HTMLTextAreaElement>
+  /** Buttons that write in the source, shown while it is. */
+  tools?: ReactNode
   /** A wiki page's source: the preview resolves links from the wiki (D26). */
   wiki?: boolean
 }) {
@@ -112,6 +115,7 @@ export function SplitEditor({
   ]
   return (
     <div className={`split-editor ${layout}`}>
+      {tools && layout !== 'preview' && <div className="editor-tools">{tools}</div>}
       <div className="layout-choice" role="group" aria-label={t('Show')}>
         {choices.map(([l, name]) => (
           <button key={l} className="quiet" aria-pressed={layout === l} onClick={() => setLayout(l)}>

@@ -544,5 +544,11 @@
   "Notifications from Sideband are blocked. Allow them in the settings of this browser or device, then come back here.": "Las notificaciones de Sideband están bloqueadas. Permítelas en los ajustes de este navegador o dispositivo y vuelve aquí.",
   "A notification shows who posted, the channel and the summary, on the lock screen too if this device allows it. Signing out here ends them.": "Una notificación muestra quién ha publicado, el canal y el resumen, también en la pantalla de bloqueo si el dispositivo lo permite. Al cerrar la sesión aquí, dejan de llegar.",
   "Channels that don’t notify you ({n})": "Canales que no te notifican ({n})",
-  "On any of your devices.": "En ninguno de tus dispositivos."
+  "On any of your devices.": "En ninguno de tus dispositivos.",
+  "Insert document": "Insertar documento",
+  "Insert a document": "Insertar un documento",
+  "No documents here yet. Attach a file to a post, and it can be inserted.": "Aquí no hay documentos todavía. Adjunta un archivo a una publicación y podrás insertarlo.",
+  "Insert a link to {name}": "Insertar un enlace a {name}",
+  "Show {name} in the page": "Mostrar {name} en la página",
+  "Link": "Enlace"
 }

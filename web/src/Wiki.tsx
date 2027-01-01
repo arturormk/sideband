@@ -3,11 +3,12 @@
 // yet offers to make it. Each save keeps the page as it was, so its history shows who changed
 // what, and any version can be compared or brought back; arrows above the page step through them. A page is retitled (every link to it
 // follows) or deleted, its history kept or deleted for good.
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api, ApiError, wikiPageOf, type WikiHistory, type WikiList, type WikiPage } from './api'
 import { DiffLines, MAX_LINES, diffLines } from './Diff'
 import { SplitEditor } from './Editor'
 import { Html, type Opener } from './Html'
+import { InsertDocument, insertDocument } from './InsertDocument'
 import { IconButton } from './Icons'
 import { plural, t } from './i18n'
 import { dated, full, when } from './time'
@@ -376,6 +377,10 @@ function EditPage({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const set = (text: string) => onMode({ ...mode, text })
+  const [inserting, setInserting] = useState(false)
+  const area = useRef<HTMLTextAreaElement>(null)
+  // The source the caret was placed in: it is another one after a look at the preview alone.
+  const placed = useRef<EventTarget | null>(null)
 
   const save = async () => {
     if (busy) return
@@ -412,7 +417,10 @@ function EditPage({
     }
   }
   return (
-    <div className="wiki-edit">
+    <div className="wiki-edit" onFocus={(e) => {
+        const on: EventTarget = e.target
+        if (on === area.current) placed.current = on
+      }}>
       {mode.note && <p role="status" className="notice">{mode.note}</p>}
       <SplitEditor
         value={mode.text}
@@ -423,7 +431,23 @@ function EditPage({
         label={t('The page, in Markdown')}
         placeholder={t('Markdown. Link other pages as [[./Page name]].')}
         onKeyDown={keys}
+        textRef={area}
+        tools={
+          <button type="button" className="quiet" onClick={() => setInserting(true)}>
+            {t('Insert document')}
+          </button>
+        }
       />
+      {inserting && (
+        <InsertDocument
+          channel={channel}
+          onPick={(d, as) => {
+            setInserting(false)
+            if (area.current) insertDocument(area.current, d, as, placed.current === area.current)
+          }}
+          onClose={() => setInserting(false)}
+        />
+      )}
       {mode.theirs !== undefined && (
         <details className="wiki-theirs">
           <summary>{t('Their version')}</summary>
