@@ -106,4 +106,4 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
 | `mobile.ts`, `PhoneParts.tsx`, `mobile.css` | The phone layout: when it applies and its history entries; the bar at the foot and the sheet of actions; its styles. |
 | `ImageViewer.tsx` | An image over the whole window, zoomed and moved by mouse, touch or keys: opened from the pane's images and those in any rendered text. |
-| `Html.tsx` | Server-rendered HTML; vault links open in the side pane; a wiki's links to missing pages make them. |
+| `Html.tsx` | Server-rendered HTML; vault links open in the side pane, links to other sites in a new tab; a wiki's links to missing pages make them. |

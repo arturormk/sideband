@@ -1,5 +1,6 @@
 // HTML the server rendered from Markdown and sanitised (D12). Links into the vault open in
-// the side pane instead of leaving the page; images, in the viewer that fills the window.
+// the side pane instead of leaving the page; images, in the viewer that fills the window;
+// links to other sites, in a tab of their own.
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
 import { showImage } from './ImageViewer'
 
@@ -27,6 +28,11 @@ export function Html({ html, open, className }: { html: string; open: Opener; cl
       if (i.closest('a')) continue
       i.tabIndex = 0
       i.setAttribute('role', 'button')
+    }
+    // The server gives every link its `rel` (noopener, noreferrer); here, where our own
+    // origin is known, those that leave it get a new tab. `mailto:` and `#…` don't.
+    for (const a of box.current?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []) {
+      if (/^https?:$/.test(a.protocol) && a.origin !== location.origin) a.target = '_blank'
     }
   }, [html])
   const view = (e: MouseEvent | KeyboardEvent) => {
