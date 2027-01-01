@@ -1,7 +1,7 @@
 // A channel's wiki (D26): pages of Markdown that anyone edits in place, the channel's
 // maintained reference. Pages link to each other as `[[./Page]]`; a link to a page not written
 // yet offers to make it. Each save keeps the page as it was, so its history shows who changed
-// what, and any version can be compared or brought back. A page is retitled (every link to it
+// what, and any version can be compared or brought back; arrows above the page step through them. A page is retitled (every link to it
 // follows) or deleted, its history kept or deleted for good.
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { api, ApiError, wikiPageOf, type WikiHistory, type WikiList, type WikiPage } from './api'
@@ -10,12 +10,13 @@ import { SplitEditor } from './Editor'
 import { Html, type Opener } from './Html'
 import { IconButton } from './Icons'
 import { plural, t } from './i18n'
-import { full, when } from './time'
+import { dated, full, when } from './time'
 
 export const HOME = 'Home'
 
 type Mode =
-  | { m: 'view' }
+  /** `at`: an earlier version, by number; without it, the page as it is now. */
+  | { m: 'view'; at?: number }
   | { m: 'edit'; text: string; revision: string | null; note?: string; theirs?: string }
   | { m: 'pages' }
   | { m: 'history' }
@@ -122,6 +123,7 @@ export function Wiki({
 
   const current = loaded && 'page' in loaded ? loaded.page : null
   const missing = loaded && 'missing' in loaded ? loaded : null
+  const past = mode.m === 'view' && mode.at !== undefined
   const startEdit = () => {
     setProblem(null)
     setMode({ m: 'edit', text: current?.text ?? '', revision: current?.revision ?? null })
@@ -136,7 +138,12 @@ export function Wiki({
         {mode.m !== 'pages' && current && (
           <span className="wiki-actions">
             {!archived && mode.m !== 'edit' && (
-              <button className="quiet" onClick={startEdit}>
+              <button
+                className="quiet"
+                onClick={startEdit}
+                disabled={past}
+                title={past ? t('Go to the latest version to edit the page.') : undefined}
+              >
                 {t('Edit')}
               </button>
             )}
@@ -166,10 +173,15 @@ export function Wiki({
           {!loaded && <div aria-busy="true" />}
           {loaded && 'error' in loaded && <p role="alert" className="error">{loaded.error}</p>}
           {current && (
-            <>
-              <Html html={current.html} open={opener} className="wiki-page" />
-              {current.text.trim() === '' && <p className="hint">{t('This page is empty.')}</p>}
-            </>
+            <PageInTime
+              key={page}
+              channel={channel}
+              current={current}
+              version={version}
+              at={mode.at}
+              onAt={(at) => setMode({ m: 'view', at })}
+              open={opener}
+            />
           )}
           {missing && (
             <div className="wiki-missing">
@@ -247,6 +259,102 @@ export function Wiki({
         />
       )}
     </div>
+  )
+}
+
+/** The page now or as it was: arrows through its versions, and when the one shown was saved. */
+function PageInTime({
+  channel,
+  current,
+  version,
+  at,
+  onAt,
+  open,
+}: {
+  channel: string
+  current: WikiPage
+  /** Changes when the channel's wiki changes. */
+  version: number
+  /** The earlier version shown; undefined: the page now. */
+  at: number | undefined
+  onAt: (at: number | undefined) => void
+  open: Opener
+}) {
+  const [h, setH] = useState<WikiHistory | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  // The last earlier version loaded: it stays up while the next one loads.
+  const [old, setOld] = useState<{ n: number; text: string; html: string } | null>(null)
+  const name = current.name
+  useEffect(() => {
+    let gone = false
+    api
+      .pageHistory(channel, name)
+      .then((x) => {
+        if (!gone) setH(x)
+      })
+      .catch((e: ApiError) => {
+        if (!gone) setError(e.message)
+      })
+    return () => {
+      gone = true
+    }
+  }, [channel, name, version])
+  useEffect(() => {
+    setError(null)
+    if (at === undefined) return setOld(null)
+    let gone = false
+    api
+      .pageVersion(channel, name, at)
+      .then((v) => {
+        if (!gone) setOld({ n: at, text: v.text, html: v.html })
+      })
+      .catch((e: ApiError) => {
+        if (!gone) setError(e.message)
+      })
+    return () => {
+      gone = true
+    }
+  }, [channel, name, at])
+
+  const now = current.version
+  const n = at ?? now
+  // Newest first, as the server lists them.
+  const kept = h ? h.versions.map((v) => v.version).filter((v) => v < now) : []
+  const earlier = kept.find((v) => v < n)
+  const later = kept.findLast((v) => v > n)
+  const saved = h?.history.find((l) => l.what === `saved v${n}`)
+  const loading = at !== undefined && old?.n !== at
+  const shown = at === undefined ? current : (old ?? current)
+  return (
+    <>
+      <div className={`wiki-time${at === undefined ? '' : ' past'}`} role="group" aria-label={t('Versions')}>
+        {/* The arrows come first and never move, so they can be pressed repeatedly. */}
+        <IconButton icon="earlier" label={t('Earlier version')} disabled={earlier === undefined} onClick={() => onAt(earlier)} />
+        <IconButton icon="later" label={t('Later version')} disabled={at === undefined} onClick={() => onAt(later)} />
+        <IconButton icon="latest" label={t('Latest version')} disabled={at === undefined} onClick={() => onAt(undefined)} />
+        <p role="status">
+          {saved ? (
+            <>
+              <time dateTime={saved.at} title={full(saved.at)}>
+                {dated(saved.at)}
+              </time>
+              {` · ${saved.by}`}
+            </>
+          ) : (
+            h && t('Date not recorded')
+          )}
+          {h && ' · '}
+          {at === undefined ? t('version {n}, the latest', { n }) : t('version {n} of {count}', { n, count: now })}
+        </p>
+      </div>
+      {error && <p role="alert" className="error">{error}</p>}
+      {!(error && loading) && (
+        <div className="wiki-shown" aria-busy={loading || undefined}>
+          <Html html={shown.html} open={open} className="wiki-page" />
+          {shown.text.trim() === '' && <p className="hint">{t('This page is empty.')}</p>}
+        </div>
+      )}
+    </>
   )
 }
 

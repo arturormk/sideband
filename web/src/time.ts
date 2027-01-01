@@ -16,4 +16,10 @@ export function when(iso: string, now = new Date()): string {
   return `${d.toLocaleDateString(locale(), opts)} ${t}`
 }
 
+/** "26 Dec 2026, 14:02": always the date, for going back in time. */
+export const dated = (iso: string) => {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' })
+}
+
 export const full = (iso: string) => new Date(iso).toLocaleString(locale())

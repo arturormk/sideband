@@ -2381,6 +2381,33 @@ pre.diff .same {
   color: var(--ink);
   background: var(--wash);
 }
+/* The page's versions: arrows at the left, where they stay whatever the text after them says. */
+.wiki-time {
+  display: flex;
+  align-items: flex-start;
+  margin: -0.5rem 0 0 -0.35rem;
+  border-radius: 4px;
+}
+.wiki-time.past {
+  background: var(--wash);
+}
+.wiki-time .icon-button {
+  flex: none;
+}
+.wiki-time p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0.3rem 0.35rem;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.wiki-time.past p {
+  color: var(--ink);
+}
 .wiki-page {
   font-size: 0.9375rem;
 }

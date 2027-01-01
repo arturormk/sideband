@@ -458,6 +458,9 @@
   .channel-form {
     grid-template-columns: minmax(0, 1fr);
   }
+  .wiki-time p {
+    padding-block: 0.85rem;
+  }
   /* A property's key and type on one line, its value on the next. */
   .prop-row {
     grid-template-columns: auto minmax(0, 1fr) auto auto;

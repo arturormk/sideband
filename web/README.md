@@ -18,7 +18,7 @@ post. A channel's own properties and its map (D23) are shown and edited in its "
 and the rail finds channels by their words and properties, with the number of posts
 added since you last read each to the end (D27, D37; one button marks all read). Its "Wiki" tab (D26) holds pages
 anyone edits: linked as `[[./Page]]` (a link to a page not written yet makes it), saved
-against the version seen, with their history, a comparison, retitling and deleting.
+against the version seen, with their history, arrows that step through a page's versions, a comparison, retitling and deleting.
 
 ```sh
 npm install
@@ -73,7 +73,7 @@ web/e2e/run.sh --stop    # from the repository root
 Builds the server and the client, starts a scratch `vaultdb serve` and Sideband under
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
 document, the scratchpad (including an entry conflict), publishing with an image, a
-Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, history, retitle, delete), a phone-sized dark view, and
+Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, stepping through versions, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
 a vault and servers of its own (`run.sh phone` runs it alone, as `run.sh ui` does the first): nothing wider than the screen, and
 Back closing what is on top; and `push.mjs` (`run.sh push`) goes through notifications, with a
@@ -98,7 +98,7 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `Editor.tsx` | The full editor's parts: Markdown source beside its server-rendered preview; summary, rationale, tags. |
 | `PostEditor.tsx` | Editing your own post (D17); earlier versions are listed in the pane (`Pane.tsx`). |
 | `Documents.tsx`, `DocumentView.tsx` | A channel's documents (D22): the list, its filters and calendar; one document in the pane, its versions, a line diff (`Diff.tsx`), "Upload new version". |
-| `Wiki.tsx` | A channel's wiki (D26): Home and all pages, a page and its editor, history with a comparison and "bring back", retitle, delete. Wiki links from anywhere open here. |
+| `Wiki.tsx` | A channel's wiki (D26): Home and all pages, a page (now, or an earlier version by the arrows above it) and its editor, history with a comparison and "bring back", retitle, delete. Wiki links from anywhere open here. |
 | `Channels.tsx` | Making a channel; its "About" pane: topic, description, archiving (D13). |
 | `ChannelProperties.tsx` | A channel's own properties (D23): shown (emails, phones, http(s) links become links; a value finds the channels sharing it), and edited with peers' keys, values and types suggested. |
 | `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): still at rest (the vault's `map.png`, or a map that ignores the mouse), live after "Change the map" (Leaflet, loaded with the first map): storing the view; coordinates and map links parsed without a geocoder. |

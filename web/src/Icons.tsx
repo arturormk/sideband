@@ -100,6 +100,14 @@ const paths: Record<string, ReactNode> = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  earlier: <path d="M15 5l-7 7 7 7" />,
+  later: <path d="M9 5l7 7-7 7" />,
+  latest: (
+    <>
+      <path d="M6 5l7 7-7 7" />
+      <path d="M18 5v14" />
+    </>
+  ),
   move: (
     <>
       <path d="M5 12h14" />
