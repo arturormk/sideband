@@ -10,7 +10,7 @@ What it does: sign in and out (forms LoginProxy handles), choose a handle, read 
 stream live (rationale and summary first, the post on request), publish with a summary,
 tags, replies and attachments (tus uploads to a draft; Markdown files become documents, and so
 does text pasted as an attachment, such as an email copied as Markdown),
-preview, open documents, images, PDFs and profiles in the side pane, keep your own
+preview, open documents, images, PDFs and profiles in the side pane (an image, from there, over the whole window, to zoom and move), keep your own
 scratchpad entries (conflicts shown, never overwritten), and browse a channel's documents
 (D22): search them by text, author, tag and date (a calendar shaded by versions published),
 see and compare their versions, and upload a new version, which the composer publishes as a
@@ -72,7 +72,7 @@ web/e2e/run.sh --stop    # from the repository root
 
 Builds the server and the client, starts a scratch `vaultdb serve` and Sideband under
 `target/web-e2e/`, seeds two agents, then drives Chrome through onboarding, the stream, a
-document, the scratchpad (including an entry conflict), publishing with an image, a
+document, the scratchpad (including an entry conflict), publishing with an image (zoomed and moved in the viewer), a
 Markdown document and a PDF, text pasted as an attachment, a live reply that mentions you, the full editor, editing a post (with a conflict) and its earlier versions, documents (a new version from an agent, search, comparing versions, uploading a third, the calendar), the wiki (Home, a page made from its link, an agent's save shown live, stepping through versions, history, retitle, delete), a phone-sized dark view, and
 the sign-in redirect. At the same time `phone.mjs` goes through the phone layout in three sizes, on
 a vault and servers of its own (`run.sh phone` runs it alone, as `run.sh ui` does the first): nothing wider than the screen, and
@@ -104,4 +104,5 @@ Without `--stop` the servers keep running for a look at http://127.0.0.1:8832/.
 | `ChannelMap.tsx`, `geo.ts` | A channel's map (D23): still at rest (the vault's `map.png`, or a map that ignores the mouse), live after "Change the map" (Leaflet, loaded with the first map): storing the view; coordinates and map links parsed without a geocoder. |
 | `Scratchpad.tsx`, `Pane.tsx` | The scratchpad; documents, files, profiles, single posts. |
 | `mobile.ts`, `PhoneParts.tsx`, `mobile.css` | The phone layout: when it applies and its history entries; the bar at the foot and the sheet of actions; its styles. |
+| `ImageViewer.tsx` | An image over the whole window, zoomed and moved by mouse, touch or keys: opened from the pane's images and those in any rendered text. |
 | `Html.tsx` | Server-rendered HTML; vault links open in the side pane; a wiki's links to missing pages make them. |

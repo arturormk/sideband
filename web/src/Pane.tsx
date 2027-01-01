@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, encodePath, type Note, type Post as PostT, type PostVersion, type Profile } from './api'
 import { Html, type Opener } from './Html'
+import { ZoomableImage } from './ImageViewer'
 import { Post, type PostContext } from './Post'
 import { full, when } from './time'
 import { t } from './i18n'
@@ -76,7 +77,7 @@ export function FileView({ url, name }: { url: string; name: string }) {
         </p>
       </header>
       {image ? (
-        <img src={url} alt={name} className="full-image" />
+        <ZoomableImage src={url} alt={name} />
       ) : ext === 'pdf' ? (
         // Served with Sideband's sandboxing CSP (D12); the browser's own PDF viewer.
         <iframe src={url} title={name} className="pdf-frame" />

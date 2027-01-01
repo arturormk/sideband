@@ -1,6 +1,7 @@
 // HTML the server rendered from Markdown and sanitised (D12). Links into the vault open in
-// the side pane instead of leaving the page.
-import type { MouseEvent } from 'react'
+// the side pane instead of leaving the page; images, in the viewer that fills the window.
+import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from 'react'
+import { showImage } from './ImageViewer'
 
 export interface Opener {
   note: (path: string) => void
@@ -19,11 +20,27 @@ export function vaultPathOf(href: string): string | null {
 }
 
 export function Html({ html, open, className }: { html: string; open: Opener; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  // Images are reached and opened from the keyboard too; one inside a link is the link's.
+  useEffect(() => {
+    for (const i of box.current?.querySelectorAll('img') ?? []) {
+      if (i.closest('a')) continue
+      i.tabIndex = 0
+      i.setAttribute('role', 'button')
+    }
+  }, [html])
+  const view = (e: MouseEvent | KeyboardEvent) => {
+    const i = e.target
+    if (!(i instanceof HTMLImageElement) || i.closest('a')) return
+    e.preventDefault()
+    showImage(i.getAttribute('src') ?? '', i.alt)
+  }
   const click = (e: MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
     const a = (e.target as HTMLElement).closest('a')
     const href = a?.getAttribute('href')
-    if (!a || !href) return
+    if (!a) return view(e)
+    if (!href) return
     if (a.classList.contains('missing')) {
       // A wiki page not written yet: made where a wiki shows this, nothing elsewhere.
       e.preventDefault()
@@ -41,6 +58,12 @@ export function Html({ html, open, className }: { html: string; open: Opener; cl
     }
   }
   return (
-    <div className={`prose ${className ?? ''}`} onClick={click} dangerouslySetInnerHTML={{ __html: html }} />
+    <div
+      ref={box}
+      className={`prose ${className ?? ''}`}
+      onClick={click}
+      onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && view(e)}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   )
 }

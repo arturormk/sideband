@@ -898,6 +898,9 @@ body.resizing {
   max-width: 100%;
   border-radius: 4px;
 }
+.prose img[role='button'] {
+  cursor: zoom-in;
+}
 .prose video {
   max-width: 100%;
 }
@@ -1398,6 +1401,75 @@ button.edited {
 .full-image {
   max-width: 100%;
   border-radius: 4px;
+}
+button.image-button {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  cursor: zoom-in;
+}
+.image-button .full-image {
+  display: block;
+}
+/* An image over the whole window (ImageViewer.tsx). Dark in both themes; the image keeps the
+   page's own ground, for transparent ones drawn for it. */
+.image-viewer {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: rgb(0 0 0 / 0.88);
+}
+.image-viewer::backdrop {
+  background: none;
+}
+.image-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+.image-stage img {
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  background: var(--surface);
+  cursor: zoom-in;
+}
+.image-stage.zoomed {
+  cursor: grab;
+}
+.image-stage.zoomed img {
+  cursor: inherit;
+}
+.image-stage.zoomed.dragging {
+  cursor: grabbing;
+}
+.image-tools {
+  position: absolute;
+  top: calc(0.75rem + env(safe-area-inset-top));
+  right: calc(0.75rem + env(safe-area-inset-right));
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--rule-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.image-tools button.icon-button {
+  padding: 0.5rem;
+}
+.image-tools [aria-disabled='true'] {
+  opacity: 0.4;
 }
 .pdf-frame {
   width: 100%;

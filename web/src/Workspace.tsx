@@ -11,6 +11,7 @@ import { ChannelTree, OwnPlace, UnreadCount, type Naming } from './ChannelTree'
 import { byName, folderOf, shownName } from './layout'
 import { Composer } from './Composer'
 import { ActionSheet, TabBar, type Action, type MobileTab } from './PhoneParts'
+import { ImageViewer } from './ImageViewer'
 import { back, entry, isMobile, pushOver, useMobile, useOverlay, type PaneEntry } from './mobile'
 import { MovePost } from './MovePost'
 import { RemoveAttachments } from './RemoveAttachments'
@@ -1232,6 +1233,7 @@ export function Workspace({
           onSelect={selectView}
         />
       )}
+      <ImageViewer />
       {mobile && sheet.open && acting && <ActionSheet post={acting} actions={actionsFor(acting)} onClose={sheet.hide} />}
       {mobile && notice}
     </div>

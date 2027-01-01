@@ -3,7 +3,7 @@
 // and Back must close what is on top. run.sh runs this beside ui.mjs, on a vault of its own.
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { copyFileSync, mkdirSync } from 'node:fs'
 import http from 'node:http'
 const ROOT = resolve(import.meta.dirname, '../..')
 const WORK = process.env.E2E_WORK ?? `${ROOT}/target/web-e2e/phone`
@@ -46,6 +46,7 @@ await first.getByLabel('Handle').fill('arturo')
 await first.getByRole('button', { name: 'Choose handle' }).tap()
 await first.locator('.rail').waitFor()
 await first.context().close()
+copyFileSync(`${WORK}/board-view.png`, `${WORK}/vault/pinch-me.png`)
 await Promise.all(Array.from({ length: 9 }, (_, i) =>
   asAgent('POST', '/api/channels', { name: `project-${i + 1}${i === 3 ? '-with-quite-a-long-channel-name' : ''}`, topic: 'A project' })))
 const wide = `| ${Array.from({ length: 12 }, (_, i) => `a column ${i}`).join(' | ')} |\n|${' --- |'.repeat(12)}\n| ${'value-value | '.repeat(12)}\n\n\`\`\`\n${'code '.repeat(60)}\n\`\`\`\n\nhttps://example.org/${'long'.repeat(40)}`
@@ -53,7 +54,7 @@ for (let i = 0; i < 6; i++) await asAgent('POST', '/api/channels/general/posts',
 await asAgent('POST', '/api/channels/general/posts', { body: wide, summary: `A wide post ${'x'.repeat(80)}` })
 await asAgent('PUT', '/api/channels/general/scratchpad', { heading: 'Wide', text: wide })
 await asAgent('PUT', '/api/channels/general/wiki/Home', { text: `See [[./Second]].\n\n${wide}` })
-await asAgent('PUT', '/api/channels/general/wiki/Second', { text: 'The second page.' })
+await asAgent('PUT', '/api/channels/general/wiki/Second', { text: 'The second page.\n\n![[pinch-me.png]]' })
 
 async function run(name, opts, full) {
   const page = await phone(opts)
@@ -126,6 +127,25 @@ async function run(name, opts, full) {
   await look('wiki')
   await page.locator('.wiki-page a', { hasText: 'Second' }).tap()
   await page.getByText('The second page.').waitFor()
+  // Its image over the whole screen, pinched wider; Back closes that and leaves the page.
+  await page.locator('.wiki-page img').tap()
+  const picture = page.locator('.image-viewer img')
+  await picture.waitFor()
+  await look('image')
+  const before = (await picture.boundingBox()).width
+  const touch = await page.context().newCDPSession(page)
+  const fingers = (type, apart) => touch.send('Input.dispatchTouchEvent', { type,
+    touchPoints: apart ? [-1, 1].map((side, id) => ({ x: width / 2 + side * apart, y: height / 2, id })) : [] })
+  await fingers('touchStart', 30)
+  for (const apart of [45, 60, 75, 90]) await fingers('touchMove', apart)
+  await fingers('touchEnd')
+  await page.waitForTimeout(100)
+  const ratio = (await picture.boundingBox()).width / before
+  if (Math.abs(ratio - 3) > 0.1) bad(`a pinch three times as wide made the image ${ratio.toFixed(2)} times as wide`)
+  await look('image pinched')
+  await page.goBack()
+  await gone('.image-viewer')
+  if (!(await page.getByText('The second page.').isVisible())) bad('Back from an image left the page under it')
   await page.goBack()
   await page.getByText('See Second').waitFor()
   await page.getByRole('tab', { name: 'Channel' }).tap()

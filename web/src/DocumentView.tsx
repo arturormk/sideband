@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, type Doc, type DocVersion } from './api'
 import { Html, type Opener } from './Html'
+import { ZoomableImage } from './ImageViewer'
 import { t } from './i18n'
 import { full, when } from './time'
 import { DiffLines, MAX_LINES, diffLines, type Line } from './Diff'
@@ -178,7 +179,7 @@ function Content({ v, open }: { v: DocVersion; open: Opener }) {
   if (v.removed) return <p className="hint">{t('This version was deleted for good.')}</p>
   if (error) return <p role="alert" className="error">{error}</p>
   if (v.kind === 'markdown') return html !== null ? <Html html={html} open={open} className="document" /> : null
-  if (v.kind === 'image') return <img src={v.url} alt={v.name} className="full-image" />
+  if (v.kind === 'image' && v.url) return <ZoomableImage src={v.url} alt={v.name} />
   if (v.kind === 'pdf') return <iframe src={v.url} title={v.name} className="pdf-frame" />
   return (
     <p>
